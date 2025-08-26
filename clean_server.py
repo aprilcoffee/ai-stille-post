@@ -187,11 +187,11 @@ def check_status(generation_id: str) -> Tuple[Image.Image, str]:
     elif status['status'] == 'queued':
         return None, "Queued..."
     elif status['status'] == 'completed':
-        return status.get('image'), "Generation completed!"
+        return status.get('image'), "✅ Generation completed! Click Submit when ready."
     elif status['status'] == 'failed':
-        return None, f"Generation failed: {status.get('error', 'Unknown error')}"
+        return None, f"❌ Generation failed: {status.get('error', 'Unknown error')}"
     else:
-        return None, "Generating..."
+        return None, "🔄 Generating..."
 
 def submit_image(session_id: str, generation_id: str) -> str:
     """Submit the generated image"""
@@ -272,11 +272,6 @@ with gr.Blocks(
                 minimum=0, maximum=10, value=0, step=1,
                 label="Group (0-10)"
             )
-            group_status = gr.Textbox(
-                label="Status",
-                interactive=False,
-                lines=1
-            )
             
             # Image generation
             gr.Markdown("### 2. Generate Image")
@@ -287,20 +282,10 @@ with gr.Blocks(
             )
             
             generate_btn = gr.Button("🚀 Generate", variant="primary", size="lg")
-            generation_status = gr.Textbox(
-                label="Status",
-                interactive=False,
-                lines=1
-            )
             
             # Submit
             gr.Markdown("### 3. Submit Image")
             submit_btn = gr.Button("📤 Submit", variant="secondary", size="lg")
-            submit_status = gr.Textbox(
-                label="Status",
-                interactive=False,
-                lines=1
-            )
         
         with gr.Column(scale=1):
             # Image display
@@ -310,9 +295,6 @@ with gr.Blocks(
                 type="pil",
                 height=400
             )
-            
-            # Refresh button
-            refresh_btn = gr.Button("🔄 Check Status", variant="secondary")
     
     # Event handlers
     def handle_group(group):
@@ -330,6 +312,13 @@ with gr.Blocks(
     def handle_submit(session_id, generation_id):
         status = submit_image(session_id, generation_id)
         return status
+    
+    def auto_check_status(generation_id):
+        """Auto-check status for completed generations"""
+        if generation_id:
+            image, status = check_status(generation_id)
+            return image, status
+        return None, "No generation in progress"
     
     # Connect events
     group_selector.change(
@@ -354,6 +343,14 @@ with gr.Blocks(
         fn=handle_submit,
         inputs=[session_state, current_generation_id],
         outputs=[submit_status]
+    )
+    
+    # Auto-refresh every 2 seconds
+    demo.load(
+        fn=auto_check_status,
+        inputs=[current_generation_id],
+        outputs=[image_display, generation_status],
+        every=2
     )
 
 if __name__ == "__main__":
