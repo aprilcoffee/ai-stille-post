@@ -632,8 +632,7 @@ def create_interface():
                     label="Generation Status",
                     interactive=False,
                     value="",
-                    lines=1,
-                    scale=0.5
+                    lines=1
                 )
         
         # Image generation and display
@@ -740,18 +739,18 @@ def create_interface():
         )
         
         # Add JavaScript for keyboard shortcut
-        demo.load(None, None, _js="""
-        function() {
-            document.addEventListener('keydown', function(e) {
-                if (e.ctrlKey && e.key === 's') {
-                    e.preventDefault();
-                    const toggleBtn = document.querySelector('.server-toggle button');
-                    if (toggleBtn) {
-                        toggleBtn.click();
-                    }
+        gr.HTML("""
+        <script>
+        document.addEventListener('keydown', function(e) {
+            if (e.ctrlKey && e.key === 's') {
+                e.preventDefault();
+                const toggleBtn = document.querySelector('.server-toggle button');
+                if (toggleBtn) {
+                    toggleBtn.click();
                 }
-            });
-        }
+            }
+        });
+        </script>
         """)
     
     return demo
