@@ -360,7 +360,7 @@ class GenerationManager:
             if torch.cuda.is_available():
                 self.sd_pipeline = self.sd_pipeline.to("cuda")
                 
-                # VRAM-saving switches
+                # VRAM-saving switches for SDXL
                 try:
                     self.sd_pipeline.enable_attention_slicing()
                     print("✅ Enabled attention slicing")
@@ -401,6 +401,12 @@ class GenerationManager:
                 )
                 if torch.cuda.is_available():
                     self.sd_pipeline = self.sd_pipeline.to("cuda")
+                    # Only enable xformers for SD v1.5 (more compatible)
+                    try:
+                        self.sd_pipeline.enable_xformers_memory_efficient_attention()
+                        print("✅ Enabled xformers for SD v1.5")
+                    except:
+                        print("ℹ️ xformers not available for SD v1.5")
                 print("✅ SD v1.5 model loaded successfully as fallback")
                 return True
             except Exception as e2:

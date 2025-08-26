@@ -125,7 +125,7 @@ def load_models():
         if torch.cuda.is_available():
             sd_pipeline = sd_pipeline.to("cuda")
             
-            # VRAM-saving switches
+            # VRAM-saving switches for SDXL
             try:
                 sd_pipeline.enable_attention_slicing()
                 print("✓ Enabled attention slicing")
