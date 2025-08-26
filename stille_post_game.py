@@ -204,7 +204,7 @@ def select_group(group: int) -> Tuple[str, str]:
     
     return f"Group {group} selected.", session_id
 
-def resize_image_to_canvas(image: Image.Image, target_size: int = 300) -> Image.Image:
+def resize_image_to_canvas(image: Image.Image, target_size: int = 280) -> Image.Image:
     """Resize image to fit canvas while maintaining aspect ratio"""
     if image is None:
         return None
@@ -548,104 +548,297 @@ with gr.Blocks(
     title="Stille Post Game",
     theme=gr.themes.Soft(),
     css="""
+    /* Minimal Designer Style */
     .gradio-container {
-        max-width: 1400px !important;
+        max-width: 1200px !important;
         margin: 0 auto !important;
+        padding: 20px !important;
+        font-family: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif !important;
+        background: #fafafa !important;
+        color: #2c3e50 !important;
     }
+    
+    /* Clean Typography */
+    h1, h2, h3, h4, h5, h6 {
+        font-weight: 500 !important;
+        letter-spacing: -0.02em !important;
+        color: #1a202c !important;
+    }
+    
+    /* Minimal Panels */
+    .designer-panel {
+        background: white !important;
+        border-radius: 16px !important;
+        padding: 32px !important;
+        box-shadow: 0 1px 3px rgba(0,0,0,0.1) !important;
+        border: 1px solid #e2e8f0 !important;
+        margin-bottom: 24px !important;
+    }
+    
     .server-panel {
-        background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
-        color: white;
-        padding: 1rem;
-        border-radius: 10px;
-        margin-bottom: 1rem;
+        background: linear-gradient(135deg, #667eea 0%, #764ba2 100%) !important;
+        color: white !important;
+        border-radius: 16px !important;
+        padding: 24px !important;
+        box-shadow: 0 4px 12px rgba(102, 126, 234, 0.3) !important;
+        margin-bottom: 24px !important;
     }
-    .player-panel {
-        background: #f8f9fa;
-        padding: 1rem;
-        border-radius: 10px;
-        border: 2px solid #e9ecef;
-    }
+    
+    /* Elegant Image Containers */
     .image-container {
-        min-height: 300px !important;
-        min-width: 300px !important;
-        max-width: 300px !important;
+        min-height: 280px !important;
+        min-width: 280px !important;
+        max-width: 280px !important;
         display: flex !important;
         align-items: center !important;
         justify-content: center !important;
-        background: #f8f9fa !important;
-        border: 2px dashed #dee2e6 !important;
-        border-radius: 8px !important;
+        background: #f8fafc !important;
+        border: 2px solid #e2e8f0 !important;
+        border-radius: 12px !important;
         margin: 0 auto !important;
+        transition: all 0.2s ease !important;
     }
+    
+    .image-container:hover {
+        border-color: #cbd5e0 !important;
+        box-shadow: 0 2px 8px rgba(0,0,0,0.05) !important;
+    }
+    
     .image-container img {
         max-width: 100% !important;
         max-height: 100% !important;
         object-fit: contain !important;
+        border-radius: 8px !important;
     }
+    
+    /* Clean Buttons */
+    .designer-button {
+        background: #667eea !important;
+        color: white !important;
+        border: none !important;
+        border-radius: 8px !important;
+        padding: 12px 24px !important;
+        font-weight: 500 !important;
+        font-size: 14px !important;
+        transition: all 0.2s ease !important;
+        box-shadow: 0 1px 3px rgba(0,0,0,0.1) !important;
+    }
+    
+    .designer-button:hover {
+        background: #5a67d8 !important;
+        transform: translateY(-1px) !important;
+        box-shadow: 0 4px 12px rgba(102, 126, 234, 0.3) !important;
+    }
+    
+    .secondary-button {
+        background: #f7fafc !important;
+        color: #4a5568 !important;
+        border: 1px solid #e2e8f0 !important;
+        border-radius: 8px !important;
+        padding: 12px 24px !important;
+        font-weight: 500 !important;
+        font-size: 14px !important;
+        transition: all 0.2s ease !important;
+    }
+    
+    .secondary-button:hover {
+        background: #edf2f7 !important;
+        border-color: #cbd5e0 !important;
+    }
+    
+    /* Minimal Form Elements */
+    .designer-input {
+        border: 1px solid #e2e8f0 !important;
+        border-radius: 8px !important;
+        padding: 12px 16px !important;
+        font-size: 14px !important;
+        transition: all 0.2s ease !important;
+        background: white !important;
+    }
+    
+    .designer-input:focus {
+        border-color: #667eea !important;
+        box-shadow: 0 0 0 3px rgba(102, 126, 234, 0.1) !important;
+        outline: none !important;
+    }
+    
+    /* Layout */
     .dual-image-row {
         display: flex !important;
         flex-direction: row !important;
-        gap: 20px !important;
-        justify-content: space-between !important;
+        gap: 32px !important;
+        justify-content: center !important;
+        align-items: flex-start !important;
+    }
+    
+    .content-grid {
+        display: grid !important;
+        grid-template-columns: 1fr 1fr !important;
+        gap: 32px !important;
+        align-items: start !important;
+    }
+    
+    /* Server Toggle */
+    .server-toggle {
+        position: fixed !important;
+        bottom: 24px !important;
+        right: 24px !important;
+        z-index: 1000 !important;
+        opacity: 0.6 !important;
+        transition: all 0.3s ease !important;
+        border-radius: 50% !important;
+        width: 48px !important;
+        height: 48px !important;
+        min-width: 48px !important;
+        min-height: 48px !important;
+        background: #667eea !important;
+        color: white !important;
+        border: none !important;
+        box-shadow: 0 4px 12px rgba(102, 126, 234, 0.3) !important;
+    }
+    
+    .server-toggle:hover {
+        opacity: 1 !important;
+        transform: scale(1.05) !important;
+    }
+    
+    /* Mobile Responsive */
+    @media (max-width: 768px) {
+        .gradio-container {
+            padding: 16px !important;
+        }
+        
+        .designer-panel {
+            padding: 24px !important;
+            margin-bottom: 16px !important;
+        }
+        
+        .content-grid {
+            grid-template-columns: 1fr !important;
+            gap: 24px !important;
+        }
+        
+        .dual-image-row {
+            flex-direction: column !important;
+            gap: 24px !important;
+        }
+        
+        .image-container {
+            min-height: 240px !important;
+            min-width: 240px !important;
+            max-width: 240px !important;
+        }
+        
+        .server-toggle {
+            width: 56px !important;
+            height: 56px !important;
+            min-width: 56px !important;
+            min-height: 56px !important;
+            bottom: 20px !important;
+            right: 20px !important;
+        }
+    }
+    
+    @media (max-width: 480px) {
+        .image-container {
+            min-height: 200px !important;
+            min-width: 200px !important;
+            max-width: 200px !important;
+        }
+        
+        .designer-panel {
+            padding: 20px !important;
+        }
+    }
+    
+    /* Status Display */
+    .status-display {
+        background: #f8fafc !important;
+        border: 1px solid #e2e8f0 !important;
+        border-radius: 8px !important;
+        padding: 16px !important;
+        font-size: 14px !important;
+        color: #4a5568 !important;
+    }
+    
+    /* Section Headers */
+    .section-header {
+        font-size: 18px !important;
+        font-weight: 600 !important;
+        color: #1a202c !important;
+        margin-bottom: 16px !important;
+        letter-spacing: -0.01em !important;
+    }
+    
+    .subsection-header {
+        font-size: 14px !important;
+        font-weight: 500 !important;
+        color: #4a5568 !important;
+        margin-bottom: 12px !important;
+        text-transform: uppercase !important;
+        letter-spacing: 0.05em !important;
     }
     """
 ) as demo:
     
     gr.HTML("""
-    <div style="text-align: center; margin-bottom: 2rem;">
-        <h1>🎭 Stille Post Game</h1>
-        <p>Generate images, submit them, and see what others created!</p>
+    <div style="text-align: center; margin-bottom: 3rem; padding: 2rem 0;">
+        <h1 style="font-size: 2.5rem; font-weight: 300; color: #1a202c; margin-bottom: 0.5rem; letter-spacing: -0.02em;">Stille Post</h1>
+        <p style="font-size: 1.1rem; color: #718096; font-weight: 400; margin: 0;">Create. Share. Discover.</p>
     </div>
     """)
     
     # Hidden server control panel (initially hidden)
     server_interface = gr.Group(visible=False)
     with server_interface:
-        with gr.Row():
+        with gr.Row(elem_classes="content-grid"):
             with gr.Column(scale=1):
                 gr.HTML('<div class="server-panel">')
-                gr.Markdown("### 🎮 SERVER CONTROL PANEL")
+                gr.Markdown("### Game Control", elem_classes="section-header")
                 
                 stage_info = gr.Textbox(
                     label="Current Stage",
                     value="⏸️ Waiting for game to start...",
                     interactive=False,
-                    container=False
+                    container=False,
+                    elem_classes="status-display"
                 )
                 
-                advance_btn = gr.Button("🚀 ADVANCE STAGE", variant="primary", size="lg")
+                advance_btn = gr.Button("Advance Stage", variant="primary", size="lg", elem_classes="designer-button")
                 
-                gr.Markdown("### 📊 Game Statistics")
+                gr.Markdown("### Statistics", elem_classes="section-header")
                 stats_display = gr.Textbox(
-                    label="Statistics",
+                    label="Game Statistics",
                     value="No active sessions",
                     interactive=False,
                     lines=3,
-                    container=False
+                    container=False,
+                    elem_classes="status-display"
                 )
                 gr.HTML('</div>')
             
             with gr.Column(scale=1):
                 gr.HTML('<div class="server-panel">')
-                gr.Markdown("### 🎯 QUICK ACTIONS")
+                gr.Markdown("### Quick Actions", elem_classes="section-header")
                 
-                reset_btn = gr.Button("🔄 Reset Game", variant="secondary", size="lg")
+                reset_btn = gr.Button("Reset Game", variant="secondary", size="lg", elem_classes="secondary-button")
                 
-                gr.Markdown("### 📋 Active Players")
+                gr.Markdown("### Active Players", elem_classes="section-header")
                 players_display = gr.Textbox(
                     label="Connected Players",
                     value="No players connected",
                     interactive=False,
                     lines=5,
-                    container=False
+                    container=False,
+                    elem_classes="status-display"
                 )
                 gr.HTML('</div>')
     
-    # Player interface - Fixed layout
-    with gr.Row():
+    # Player interface - Clean designer layout
+    with gr.Row(elem_classes="content-grid"):
         with gr.Column(scale=1):
-            gr.HTML('<div class="player-panel">')
-            gr.Markdown("### 🎨 PLAYER INTERFACE")
+            gr.HTML('<div class="designer-panel">')
+            gr.Markdown("### Create", elem_classes="section-header")
             
             # Session state
             session_state = gr.State("")
@@ -653,69 +846,73 @@ with gr.Blocks(
             server_visible = gr.State(False)
             
             # Group selection
-            gr.Markdown("#### 1. Select Group")
+            gr.Markdown("Group", elem_classes="subsection-header")
             group_selector = gr.Slider(
                 minimum=0, maximum=10, value=0, step=1,
-                label="Group (0-10)"
+                label="Select your group number",
+                elem_classes="designer-input"
             )
             
             # Image generation
-            gr.Markdown("#### 2. Generate Image")
+            gr.Markdown("Prompt", elem_classes="subsection-header")
             prompt_input = gr.Textbox(
                 label="Describe your image",
-                placeholder="A beautiful sunset over mountains...",
-                lines=2
+                placeholder="A serene landscape with mountains and a lake...",
+                lines=3,
+                elem_classes="designer-input"
             )
             
-            generate_btn = gr.Button("🚀 Generate", variant="primary")
+            generate_btn = gr.Button("Generate Image", variant="primary", elem_classes="designer-button")
             gr.HTML('</div>')
         
         with gr.Column(scale=1):
-            gr.HTML('<div class="player-panel">')
-            gr.Markdown("### 📊 Status & Results")
+            gr.HTML('<div class="designer-panel">')
+            gr.Markdown("### Status", elem_classes="section-header")
             
             # Status display
             client_status = gr.Textbox(
-                label="Status",
+                label="Current Status",
                 interactive=False,
-                value="Select a group to start",
-                container=False
+                value="Select a group to begin",
+                container=False,
+                elem_classes="status-display"
             )
             
-            # Dual image display with fixed canvas sizes - Side by side
-            with gr.Row(equal_height=True):
-                with gr.Column(scale=1, min_width=320):
-                    gr.Markdown("#### 🎯 Prompt Image")
+            # Image display section
+            gr.Markdown("### Images", elem_classes="section-header")
+            with gr.Row(equal_height=True, elem_classes="dual-image-row"):
+                with gr.Column(scale=1):
+                    gr.Markdown("Prompt", elem_classes="subsection-header")
                     gr.HTML('<div class="image-container">')
                     prompt_image_display = gr.Image(
                         label="Prompt/Initial Image",
                         type="pil",
-                        height=300,
-                        width=300,
+                        height=280,
+                        width=280,
                         container=False,
                         show_label=False
                     )
                     gr.HTML('</div>')
                 
-                with gr.Column(scale=1, min_width=320):
-                    gr.Markdown("#### 🎨 Generated Image")
+                with gr.Column(scale=1):
+                    gr.Markdown("Generated", elem_classes="subsection-header")
                     gr.HTML('<div class="image-container">')
                     generated_image_display = gr.Image(
                         label="Generated Image",
                         type="pil",
-                        height=300,
-                        width=300,
+                        height=280,
+                        width=280,
                         container=False,
                         show_label=False
                     )
                     gr.HTML('</div>')
             
             # Submit button
-            submit_btn = gr.Button("📤 Submit", variant="secondary")
+            submit_btn = gr.Button("Submit Image", variant="secondary", elem_classes="secondary-button")
             gr.HTML('</div>')
     
-    # Server toggle button (subtle, at bottom)
-    server_toggle_btn = gr.Button("🔧", variant="secondary", size="sm", elem_classes="server-toggle")
+    # Server toggle button (minimal, at bottom)
+    server_toggle_btn = gr.Button("⚙", variant="secondary", size="sm", elem_classes="server-toggle")
     
     # Add CSS for the server toggle button and keyboard shortcut
     gr.HTML("""
@@ -736,6 +933,19 @@ with gr.Blocks(
     .server-toggle:hover {
         opacity: 1 !important;
     }
+    
+    /* Mobile-friendly server toggle */
+    @media (max-width: 768px) {
+        .server-toggle {
+            width: 50px !important;
+            height: 50px !important;
+            min-width: 50px !important;
+            min-height: 50px !important;
+            bottom: 15px !important;
+            right: 15px !important;
+            font-size: 20px !important;
+        }
+    }
     </style>
     <script>
     document.addEventListener('keydown', function(event) {
@@ -746,6 +956,21 @@ with gr.Blocks(
             if (toggleBtn) {
                 toggleBtn.click();
             }
+        }
+    });
+    
+    // Add touch-friendly behavior for mobile
+    document.addEventListener('DOMContentLoaded', function() {
+        const toggleBtn = document.querySelector('.server-toggle');
+        if (toggleBtn) {
+            toggleBtn.addEventListener('touchstart', function() {
+                this.style.opacity = '1';
+            });
+            toggleBtn.addEventListener('touchend', function() {
+                setTimeout(() => {
+                    this.style.opacity = '0.3';
+                }, 200);
+            });
         }
     });
     </script>
