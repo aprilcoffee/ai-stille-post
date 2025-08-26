@@ -85,7 +85,8 @@ class GenerationManager:
                     # Ensure directory exists
                     os.makedirs(f"round_{current_round}_generated", exist_ok=True)
                     
-                    image.save(filepath)
+                    # Save image with proper format
+                    image.save(filepath, format='PNG')
                     
                     self.generations[generation_id] = {
                         'status': 'completed',
@@ -146,10 +147,18 @@ def get_initial_images():
     image_files = []
     for file in os.listdir(initial_folder):
         if file.lower().endswith(('.png', '.jpg', '.jpeg', '.gif', '.bmp')):
-            image_files.append(os.path.join(initial_folder, file))
+            filepath = os.path.join(initial_folder, file)
+            # Verify file is readable
+            try:
+                with Image.open(filepath) as img:
+                    # Test if image can be loaded
+                    img.verify()
+                image_files.append(filepath)
+            except Exception as e:
+                print(f"Warning: Skipping corrupted image {file}: {e}")
     
     if not image_files:
-        print(f"❌ No images found in '{initial_folder}' folder")
+        print(f"❌ No valid images found in '{initial_folder}' folder")
         return []
     
     # Shuffle the images
@@ -283,12 +292,12 @@ def reset_game():
 
 def get_game_stats():
     """Get current game statistics"""
-    stage = game_state['current_stage']
-    round_num = game_state['stage_round']
+    game_status = game_state['game_status']
+    round_num = game_state['current_round']
     submitted = game_state['submitted_count']
     total = game_state['total_players']
     
-    stats = f"Stage: {stage.title()}\n"
+    stats = f"Status: {game_status.title()}\n"
     stats += f"Round: {round_num}\n"
     stats += f"Submitted: {submitted}/{total}"
     
@@ -369,6 +378,10 @@ def handle_submit(session_id, generation_id):
                     filename = f"initial_{session['group']}_{session_id}_{timestamp}.png"
                     dest_path = f"round_1_generated/{filename}"
                     
+                    # Ensure directory exists
+                    os.makedirs("round_1_generated", exist_ok=True)
+                    
+                    # Copy with proper handling
                     shutil.copy2(source_path, dest_path)
                     
                     # Also copy to submitted_images for backup
@@ -398,6 +411,10 @@ def handle_submit(session_id, generation_id):
         filename = f"generated_{session['group']}_{session_id}_{timestamp}.png"
         dest_path = f"submitted_images/{filename}"
         
+        # Ensure directory exists
+        os.makedirs("submitted_images", exist_ok=True)
+        
+        # Copy with proper handling
         shutil.copy2(source_path, dest_path)
         
         session['has_submitted'] = True
@@ -457,16 +474,49 @@ def load_prompt_image(session_id):
     
     current_round = game_state['current_round']
     
-    if game_state.get('current_prompt_images'):
-        user_index = list(user_sessions.keys()).index(session_id) % len(game_state['current_prompt_images'])
-        if user_index < len(game_state['current_prompt_images']):
-            image_path = game_state['current_prompt_images'][user_index]
-            if os.path.exists(image_path):
-                try:
-                    image = Image.open(image_path)
-                    return resize_image_to_canvas(image)
-                except Exception as e:
-                    print(f"Error loading prompt image {image_path}: {e}")
+    # Get fresh list of images for current round
+    if current_round == 1:
+        # Round 1: Use initial images
+        prompt_images = get_initial_images()
+    else:
+        # Round N: Use generated images from previous round
+        previous_round_folder = f"round_{current_round-1}_generated"
+        if not os.path.exists(previous_round_folder):
+            return None
+        
+        prompt_images = []
+        for file in os.listdir(previous_round_folder):
+            if file.lower().endswith(('.png', '.jpg', '.jpeg')):
+                filepath = os.path.join(previous_round_folder, file)
+                prompt_images.append(filepath)
+        
+        if not prompt_images:
+            return None
+        
+        # Shuffle the images
+        random.shuffle(prompt_images)
+    
+    # Distribute images to players
+    player_count = len(user_sessions)
+    if player_count == 0:
+        return None
+    
+    # Get image for this user
+    user_index = list(user_sessions.keys()).index(session_id) % len(prompt_images)
+    if user_index < len(prompt_images):
+        image_path = prompt_images[user_index]
+        if os.path.exists(image_path):
+            try:
+                # Load image with proper error handling
+                with Image.open(image_path) as img:
+                    # Convert to RGB if necessary
+                    if img.mode != 'RGB':
+                        img = img.convert('RGB')
+                    return resize_image_to_canvas(img)
+            except Exception as e:
+                print(f"Error loading prompt image {image_path}: {e}")
+                return None
+    
     return None
 
 # Create Gradio interface
@@ -602,18 +652,26 @@ def create_interface():
             outputs=[generated_image_display, generation_status]
         )
         
-        # Auto-update game status based on game stage - Much less frequent
+        # Auto-update game status and prompt images - Much less frequent
         stage_timer = gr.Timer(10.0)  # Check every 10 seconds
         stage_timer.tick(
             fn=update_game_status,
             inputs=[session_state],
             outputs=[game_status]
+        ).then(
+            fn=load_prompt_image,
+            inputs=[session_state],
+            outputs=[prompt_image_display]
         )
         
         submit_btn.click(
             fn=handle_submit,
             inputs=[session_state, current_generation_id],
             outputs=[session_state, game_status]
+        ).then(
+            fn=load_prompt_image,
+            inputs=[session_state],
+            outputs=[prompt_image_display]
         )
         
         # Server control events
