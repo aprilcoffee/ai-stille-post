@@ -357,8 +357,8 @@ def create_session(group: int) -> str:
 
 def handle_generate(prompt, group, session_id):
     """Handle image generation request"""
-    if game_state['current_stage'] != 'generating':
-        return session_id, None, "Game is not in generation phase. Please wait for the server to start the game."
+    if game_state['current_stage'] not in ['initial', 'generating']:
+        return session_id, None, f"Game is in '{game_state['current_stage']}' stage. Please wait for the server to advance to generation stage."
     
     if not prompt.strip():
         return session_id, None, "Please enter a prompt."
@@ -377,7 +377,7 @@ def handle_generate(prompt, group, session_id):
     
     generation_id = generation_manager.start_generation(session_id, prompt, group)
     user_sessions[session_id]['current_generation'] = generation_id
-    return session_id, generation_id, f"🚀 Started generating image for Group {group}..."
+    return session_id, generation_id, f"🚀 Started generating new image for Group {group}..."
 
 def handle_submit(session_id, generation_id):
     """Handle image submission"""
@@ -388,7 +388,7 @@ def handle_submit(session_id, generation_id):
         return session_id, "Session expired. Please select a group again."
     
     if user_sessions[session_id].get('has_submitted', False):
-        return session_id, "You have already submitted an image for this round."
+        return session_id, "You have already submitted an image for this round. Wait for next stage."
     
     session = user_sessions[session_id]
     stage = game_state['current_stage']
@@ -469,7 +469,7 @@ def update_game_status(session_id):
     session = user_sessions[session_id]
     
     if stage == 'waiting':
-        return "⏸️ Waiting for the game to start...", None, None
+        return "⏸️ Waiting for server to start the game... (Server needs to click 'Next Stage')", None, None
     
     elif stage == 'initial':
         if session.get('has_submitted', False):
@@ -484,7 +484,7 @@ def update_game_status(session_id):
                         try:
                             image = Image.open(image_path)
                             resized_image = resize_image_to_canvas(image)
-                            return "🎨 Here's your initial image! Submit it to continue.", resized_image, None
+                            return "🎨 Here's your initial image! Submit it when ready.", resized_image, None
                         except Exception as e:
                             print(f"Error loading initial image {image_path}: {e}")
                             return "🎨 Error loading initial image. Please contact admin.", None, None
@@ -534,7 +534,7 @@ def update_game_status(session_id):
                 
                 prompt_image = img
             
-            return "🎨 Generate and submit your image!", prompt_image, None
+            return "🎨 Generate multiple images and submit your best one!", prompt_image, None
     
     elif stage == 'showing':
         # Show shuffled image to this user
@@ -548,7 +548,7 @@ def update_game_status(session_id):
                     resized_image = resize_image_to_canvas(image)
                     return f"🎭 Here's your shuffled image! (Group {image_data.get('group', 'Unknown')})", resized_image, None
         
-        return "🎭 Showing shuffled images...", None, None
+        return "🎭 Viewing shuffled images from other players...", None, None
     
     return "Unknown stage", None, None
 
@@ -609,13 +609,20 @@ def create_interface():
         # Player interface
         gr.Markdown("## 🎨 Player Interface")
         
-        # Session management
+        # Join Game section
+        gr.Markdown("### 1. Join Game")
+        with gr.Row():
+            group_selector = gr.Slider(minimum=0, maximum=10, value=0, step=1, label="Select your group number")
+            join_btn = gr.Button("🎯 Join Game", variant="primary")
+            session_state = gr.State("")
+        
+        # Generate Image and Status section
+        gr.Markdown("### 2. Generate Image")
         with gr.Row():
             with gr.Column(scale=1):
-                gr.Markdown("### 1. Join Game")
-                group_selector = gr.Slider(minimum=0, maximum=10, value=0, step=1, label="Select your group number")
-                join_btn = gr.Button("🎯 Join Game", variant="primary")
-                session_state = gr.State("")
+                prompt_input = gr.Textbox(label="Describe your image", placeholder="A serene landscape with mountains and a lake...", lines=3)
+                generate_btn = gr.Button("🚀 Generate Image", variant="primary")
+                current_generation_id = gr.State("")
             
             with gr.Column(scale=1):
                 gr.Markdown("### 📊 Status")
@@ -635,24 +642,16 @@ def create_interface():
                     lines=1
                 )
         
-        # Image generation and display
+        # Images section
+        gr.Markdown("### 🖼️ Images")
         with gr.Row():
             with gr.Column(scale=1):
-                gr.Markdown("### 2. Generate Image")
-                prompt_input = gr.Textbox(label="Describe your image", placeholder="A serene landscape with mountains and a lake...", lines=3)
-                generate_btn = gr.Button("🚀 Generate Image", variant="primary")
-                current_generation_id = gr.State("")
-            
+                gr.Markdown("**Prompt Image**")
+                prompt_image_display = gr.Image(label="Prompt/Initial Image", type="pil", height=280, width=280)
             with gr.Column(scale=1):
-                gr.Markdown("### 🖼️ Images")
-                with gr.Row():
-                    with gr.Column(scale=1):
-                        gr.Markdown("**Prompt Image**")
-                        prompt_image_display = gr.Image(label="Prompt/Initial Image", type="pil", height=280, width=280)
-                    with gr.Column(scale=1):
-                        gr.Markdown("**Generated Image**")
-                        generated_image_display = gr.Image(label="Generated Image", type="pil", height=280, width=280)
-                submit_btn = gr.Button("📤 Submit Image", variant="secondary")
+                gr.Markdown("**Generated Image**")
+                generated_image_display = gr.Image(label="Generated Image", type="pil", height=280, width=280)
+        submit_btn = gr.Button("📤 Submit Image", variant="secondary")
         
         # Server toggle button
         server_toggle = gr.Button("⚙", elem_classes="server-toggle")
