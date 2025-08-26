@@ -21,11 +21,12 @@ generation_queue = queue.Queue()
 submitted_images: List[Dict] = []
 output_dir = "submitted_images"
 game_state = {
-    'current_stage': 'waiting',  # 'waiting', 'generating', 'showing'
+    'current_stage': 'waiting',  # 'waiting', 'initial', 'generating', 'showing'
     'stage_start_time': None,
     'required_submissions': 0,
     'current_submissions': 0,
     'shuffled_images': [],
+    'initial_images': [],
     'current_image_index': 0
 }
 
@@ -238,8 +239,8 @@ def advance_game_stage() -> str:
     global game_state
     
     if game_state['current_stage'] == 'waiting':
-        # Start generation stage
-        game_state['current_stage'] = 'generating'
+        # Start initial image stage (first round)
+        game_state['current_stage'] = 'initial'
         game_state['stage_start_time'] = datetime.now().isoformat()
         game_state['current_submissions'] = 0
         game_state['required_submissions'] = len([s for s in user_sessions.values() if s['group'] is not None])
@@ -248,7 +249,33 @@ def advance_game_stage() -> str:
         for session in user_sessions.values():
             session['has_submitted'] = False
         
-        return f"🎮 Game started! {game_state['required_submissions']} users can now generate images."
+        # Load and shuffle initial images
+        initial_images = get_initial_images()
+        if initial_images:
+            game_state['initial_images'] = shuffle_initial_images(game_state['required_submissions'])
+            return f"🎮 First round started! {game_state['required_submissions']} users will receive initial images."
+        else:
+            # Fallback to generation stage if no initial images
+            game_state['current_stage'] = 'generating'
+            return f"🎮 Game started! {game_state['required_submissions']} users can now generate images."
+    
+    elif game_state['current_stage'] == 'initial':
+        # Check if all users have submitted
+        submitted_count = len([s for s in user_sessions.values() if s.get('has_submitted', False)])
+        
+        if submitted_count >= game_state['required_submissions']:
+            # Move to showing stage
+            game_state['current_stage'] = 'showing'
+            game_state['stage_start_time'] = datetime.now().isoformat()
+            game_state['current_image_index'] = 0
+            
+            # Shuffle submitted images for distribution
+            game_state['shuffled_images'] = submitted_images.copy()
+            random.shuffle(game_state['shuffled_images'])
+            
+            return f"🎭 All images submitted! Showing shuffled images to users."
+        else:
+            return f"⏳ Waiting for more submissions. {submitted_count}/{game_state['required_submissions']} submitted."
     
     elif game_state['current_stage'] == 'generating':
         # Check if all users have submitted
@@ -273,6 +300,7 @@ def advance_game_stage() -> str:
         game_state['current_stage'] = 'waiting'
         game_state['stage_start_time'] = datetime.now().isoformat()
         game_state['shuffled_images'] = []
+        game_state['initial_images'] = []
         game_state['current_image_index'] = 0
         submitted_images.clear()
         
@@ -286,6 +314,10 @@ def get_current_stage_info() -> str:
     
     if stage == 'waiting':
         return "⏸️ Waiting for game to start..."
+    elif stage == 'initial':
+        submitted = len([s for s in user_sessions.values() if s.get('has_submitted', False)])
+        required = game_state['required_submissions']
+        return f"🎨 Initial image phase: {submitted}/{required} images submitted"
     elif stage == 'generating':
         submitted = len([s for s in user_sessions.values() if s.get('has_submitted', False)])
         required = game_state['required_submissions']
@@ -305,6 +337,21 @@ def get_client_status(session_id: str) -> Tuple[str, Optional[Image.Image], str]
     
     if stage == 'waiting':
         return "⏸️ Waiting for the game to start...", None, ""
+    
+    elif stage == 'initial':
+        if session.get('has_submitted', False):
+            return "✅ Initial image submitted! Waiting for other players...", None, ""
+        else:
+            # Show initial image to this user
+            if game_state.get('initial_images'):
+                user_index = list(user_sessions.keys()).index(session_id) % len(game_state['initial_images'])
+                if user_index < len(game_state['initial_images']):
+                    image_path = game_state['initial_images'][user_index]
+                    if os.path.exists(image_path):
+                        image = Image.open(image_path)
+                        return "🎨 Here's your initial image! Submit it to continue.", image, ""
+            
+            return "🎨 Loading your initial image...", None, ""
     
     elif stage == 'generating':
         if session.get('has_submitted', False):
@@ -370,11 +417,11 @@ def check_status(generation_id: str) -> Tuple[Image.Image, str]:
     else:
         return None, "🔄 Generating..."
 
-def submit_image(session_id: str, generation_id: str) -> str:
-    """Submit the generated image"""
+def submit_image(session_id: str, generation_id: str = None) -> str:
+    """Submit the generated image or initial image"""
     
-    if game_state['current_stage'] != 'generating':
-        return "Game is not in generation phase."
+    if game_state['current_stage'] not in ['generating', 'initial']:
+        return "Game is not in submission phase."
     
     if not session_id or session_id not in user_sessions:
         return "Session expired. Please select a group again."
@@ -382,47 +429,88 @@ def submit_image(session_id: str, generation_id: str) -> str:
     if user_sessions[session_id].get('has_submitted', False):
         return "You have already submitted an image for this round."
     
-    if not generation_id:
-        return "No image to submit. Please generate an image first."
-    
-    status = generation_manager.get_generation_status(generation_id)
-    
-    if status['status'] != 'completed':
-        return "Image generation not completed yet."
-    
-    if 'image' not in status:
-        return "No image available to submit."
-    
-    # Create timestamped filename
-    timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
     group = user_sessions[session_id]['group']
-    filename = f"group_{group}_{timestamp}.png"
-    filepath = os.path.join(output_dir, filename)
     
-    # Save image
-    status['image'].save(filepath)
+    if game_state['current_stage'] == 'initial':
+        # Submit initial image
+        if game_state.get('initial_images'):
+            user_index = list(user_sessions.keys()).index(session_id) % len(game_state['initial_images'])
+            if user_index < len(game_state['initial_images']):
+                image_path = game_state['initial_images'][user_index]
+                if os.path.exists(image_path):
+                    # Copy initial image to submissions
+                    timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
+                    filename = f"group_{group}_{timestamp}_initial.png"
+                    filepath = os.path.join(output_dir, filename)
+                    
+                    # Copy the image
+                    shutil.copy2(image_path, filepath)
+                    
+                    # Record submission
+                    submission = {
+                        'session_id': session_id,
+                        'generation_id': 'initial',
+                        'group': group,
+                        'prompt': 'Initial image',
+                        'filename': filename,
+                        'filepath': filepath,
+                        'submitted_at': datetime.now().isoformat(),
+                        'is_initial': True
+                    }
+                    
+                    submitted_images.append(submission)
+                    user_sessions[session_id]['has_submitted'] = True
+                    
+                    # Save submission log
+                    with open(os.path.join(output_dir, 'submissions.json'), 'w') as f:
+                        json.dump(submitted_images, f, indent=2)
+                    
+                    return f"✅ Initial image submitted! Waiting for other players..."
+        
+        return "No initial image available to submit."
     
-    # Record submission
-    submission = {
-        'session_id': session_id,
-        'generation_id': generation_id,
-        'group': group,
-        'prompt': status['prompt'],
-        'filename': filename,
-        'filepath': filepath,
-        'submitted_at': datetime.now().isoformat()
-    }
+    elif game_state['current_stage'] == 'generating':
+        # Submit generated image
+        if not generation_id:
+            return "No image to submit. Please generate an image first."
+        
+        status = generation_manager.get_generation_status(generation_id)
+        
+        if status['status'] != 'completed':
+            return "Image generation not completed yet."
+        
+        if 'image' not in status:
+            return "No image available to submit."
+        
+        # Create timestamped filename
+        timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
+        filename = f"group_{group}_{timestamp}.png"
+        filepath = os.path.join(output_dir, filename)
+        
+        # Save image
+        status['image'].save(filepath)
+        
+        # Record submission
+        submission = {
+            'session_id': session_id,
+            'generation_id': generation_id,
+            'group': group,
+            'prompt': status['prompt'],
+            'filename': filename,
+            'filepath': filepath,
+            'submitted_at': datetime.now().isoformat()
+        }
+        
+        submitted_images.append(submission)
+        user_sessions[session_id]['has_submitted'] = True
+        
+        # Save submission log
+        with open(os.path.join(output_dir, 'submissions.json'), 'w') as f:
+            json.dump(submitted_images, f, indent=2)
+        
+        return f"✅ Image submitted! Waiting for other players..."
     
-    submitted_images.append(submission)
-    
-    # Mark user as submitted
-    user_sessions[session_id]['has_submitted'] = True
-    
-    # Save submission log
-    with open(os.path.join(output_dir, 'submissions.json'), 'w') as f:
-        json.dump(submitted_images, f, indent=2)
-    
-    return f"✅ Image submitted! Waiting for other players..."
+    return "Invalid game stage."
 
 # Load models
 load_models()
@@ -433,16 +521,21 @@ with gr.Blocks(
     theme=gr.themes.Soft(),
     css="""
     .gradio-container {
-        max-width: 1200px !important;
+        max-width: 1400px !important;
         margin: 0 auto !important;
     }
-    .game-status {
+    .server-panel {
         background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
         color: white;
         padding: 1rem;
         border-radius: 10px;
         margin-bottom: 1rem;
-        text-align: center;
+    }
+    .player-panel {
+        background: #f8f9fa;
+        padding: 1rem;
+        border-radius: 10px;
+        border: 2px solid #e9ecef;
     }
     """
 ) as demo:
@@ -454,71 +547,99 @@ with gr.Blocks(
     </div>
     """)
     
-    # Server control panel
+    # Server control panel - Fixed position at top
     with gr.Row():
         with gr.Column(scale=1):
-            gr.Markdown("### 🎮 Server Control Panel")
+            gr.HTML('<div class="server-panel">')
+            gr.Markdown("### 🎮 SERVER CONTROL PANEL")
             
             stage_info = gr.Textbox(
                 label="Current Stage",
                 value="⏸️ Waiting for game to start...",
-                interactive=False
+                interactive=False,
+                container=False
             )
             
-            advance_btn = gr.Button("🚀 Advance Stage", variant="primary", size="lg")
+            advance_btn = gr.Button("🚀 ADVANCE STAGE", variant="primary", size="lg")
             
             gr.Markdown("### 📊 Game Statistics")
             stats_display = gr.Textbox(
                 label="Statistics",
                 value="No active sessions",
                 interactive=False,
-                lines=3
+                lines=3,
+                container=False
             )
+            gr.HTML('</div>')
         
-        with gr.Column(scale=2):
-            gr.Markdown("### 🎨 Player Interface")
+        with gr.Column(scale=1):
+            gr.HTML('<div class="server-panel">')
+            gr.Markdown("### 🎯 QUICK ACTIONS")
+            
+            reset_btn = gr.Button("🔄 Reset Game", variant="secondary", size="lg")
+            
+            gr.Markdown("### 📋 Active Players")
+            players_display = gr.Textbox(
+                label="Connected Players",
+                value="No players connected",
+                interactive=False,
+                lines=5,
+                container=False
+            )
+            gr.HTML('</div>')
+    
+    # Player interface - Fixed layout
+    with gr.Row():
+        with gr.Column(scale=1):
+            gr.HTML('<div class="player-panel">')
+            gr.Markdown("### 🎨 PLAYER INTERFACE")
             
             # Session state
             session_state = gr.State("")
             current_generation_id = gr.State("")
             
-            with gr.Row():
-                with gr.Column(scale=1):
-                    # Group selection
-                    gr.Markdown("#### 1. Select Group")
-                    group_selector = gr.Slider(
-                        minimum=0, maximum=10, value=0, step=1,
-                        label="Group (0-10)"
-                    )
-                    
-                    # Image generation
-                    gr.Markdown("#### 2. Generate Image")
-                    prompt_input = gr.Textbox(
-                        label="Describe your image",
-                        placeholder="A beautiful sunset over mountains...",
-                        lines=2
-                    )
-                    
-                    generate_btn = gr.Button("🚀 Generate", variant="primary")
-                
-                with gr.Column(scale=1):
-                    # Status display
-                    client_status = gr.Textbox(
-                        label="Status",
-                        interactive=False,
-                        value="Select a group to start"
-                    )
-                    
-                    # Image display
-                    gr.Markdown("#### Generated Image")
-                    image_display = gr.Image(
-                        label="Image",
-                        type="pil",
-                        height=300
-                    )
-                    
-                    # Submit button
-                    submit_btn = gr.Button("📤 Submit", variant="secondary")
+            # Group selection
+            gr.Markdown("#### 1. Select Group")
+            group_selector = gr.Slider(
+                minimum=0, maximum=10, value=0, step=1,
+                label="Group (0-10)"
+            )
+            
+            # Image generation
+            gr.Markdown("#### 2. Generate Image")
+            prompt_input = gr.Textbox(
+                label="Describe your image",
+                placeholder="A beautiful sunset over mountains...",
+                lines=2
+            )
+            
+            generate_btn = gr.Button("🚀 Generate", variant="primary")
+            gr.HTML('</div>')
+        
+        with gr.Column(scale=1):
+            gr.HTML('<div class="player-panel">')
+            gr.Markdown("### 📊 Status & Results")
+            
+            # Status display
+            client_status = gr.Textbox(
+                label="Status",
+                interactive=False,
+                value="Select a group to start",
+                container=False
+            )
+            
+            # Image display - Fixed height to prevent layout shifts
+            gr.Markdown("#### Generated Image")
+            image_display = gr.Image(
+                label="Image",
+                type="pil",
+                height=400,
+                container=False
+            )
+            
+            # Submit button
+            submit_btn = gr.Button("📤 Submit", variant="secondary")
+            gr.HTML('</div>')
     
     # Event handlers
     def handle_group(group):
@@ -613,6 +734,21 @@ with gr.Blocks(
         if stage == 'waiting':
             return "⏸️ Waiting for the game to start...", None
         
+        elif stage == 'initial':
+            if session.get('has_submitted', False):
+                return "✅ Initial image submitted! Waiting for other players...", None
+            else:
+                # Show initial image to this user
+                if game_state.get('initial_images'):
+                    user_index = list(user_sessions.keys()).index(session_id) % len(game_state['initial_images'])
+                    if user_index < len(game_state['initial_images']):
+                        image_path = game_state['initial_images'][user_index]
+                        if os.path.exists(image_path):
+                            image = Image.open(image_path)
+                            return "🎨 Here's your initial image! Submit it to continue.", image
+                
+                return "🎨 Loading your initial image...", None
+        
         elif stage == 'generating':
             if session.get('has_submitted', False):
                 return "✅ Image submitted! Waiting for other players...", None
@@ -650,12 +786,55 @@ with gr.Blocks(
         
         return stats
     
+    def update_players_display():
+        """Update active players display"""
+        active_players = []
+        for session_id, session in user_sessions.items():
+            if session['group'] is not None:
+                group = session['group']
+                submitted = "✅" if session.get('has_submitted', False) else "⏳"
+                active_players.append(f"Group {group}: {submitted}")
+        
+        if not active_players:
+            return "No players connected"
+        
+        return "\n".join(active_players)
+    
+    def reset_game():
+        """Reset the game to initial state"""
+        global game_state, submitted_images
+        game_state = {
+            'current_stage': 'waiting',
+            'stage_start_time': datetime.now().isoformat(),
+            'required_submissions': 0,
+            'current_submissions': 0,
+            'shuffled_images': [],
+            'initial_images': [],
+            'current_image_index': 0
+        }
+        submitted_images.clear()
+        
+        # Reset all session submission flags
+        for session in user_sessions.values():
+            session['has_submitted'] = False
+        
+        return "🔄 Game reset! Ready for new round."
+    
     def handle_advance_stage():
         """Handle stage advancement"""
         result = advance_game_stage()
         stage_info = get_current_stage_info()
         stats = update_server_stats()
-        return stage_info, stats
+        players = update_players_display()
+        return stage_info, stats, players
+    
+    def handle_reset_game():
+        """Handle game reset"""
+        result = reset_game()
+        stage_info = get_current_stage_info()
+        stats = update_server_stats()
+        players = update_players_display()
+        return stage_info, stats, players
     
     # Connect events
     group_selector.change(
@@ -670,7 +849,7 @@ with gr.Blocks(
         outputs=[session_state, current_generation_id, client_status]
     )
     
-    # Auto-poll for generation status using Timer
+    # Auto-poll for generation status using Timer - Only when generating
     timer = gr.Timer(2.0)  # Check every 2 seconds
     timer.tick(
         fn=poll_generation_status,
@@ -678,8 +857,8 @@ with gr.Blocks(
         outputs=[image_display, client_status]
     )
     
-    # Auto-update client status based on game stage
-    stage_timer = gr.Timer(3.0)  # Check every 3 seconds
+    # Auto-update client status based on game stage - Less frequent to prevent layout shifts
+    stage_timer = gr.Timer(5.0)  # Check every 5 seconds
     stage_timer.tick(
         fn=update_client_status,
         inputs=[session_state],
@@ -696,15 +875,21 @@ with gr.Blocks(
     advance_btn.click(
         fn=handle_advance_stage,
         inputs=[],
-        outputs=[stage_info, stats_display]
+        outputs=[stage_info, stats_display, players_display]
     )
     
-    # Auto-update server stats
-    stats_timer = gr.Timer(5.0)  # Check every 5 seconds
-    stats_timer.tick(
-        fn=update_server_stats,
+    reset_btn.click(
+        fn=handle_reset_game,
         inputs=[],
-        outputs=[stats_display]
+        outputs=[stage_info, stats_display, players_display]
+    )
+    
+    # Auto-update server stats and players - Less frequent
+    stats_timer = gr.Timer(8.0)  # Check every 8 seconds
+    stats_timer.tick(
+        fn=lambda: (update_server_stats(), update_players_display()),
+        inputs=[],
+        outputs=[stats_display, players_display]
     )
 
 if __name__ == "__main__":
