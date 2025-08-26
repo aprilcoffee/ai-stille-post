@@ -298,58 +298,78 @@ with gr.Blocks(
     
     # Event handlers
     def handle_group(group):
-        status, session_id = select_group(group)
-        return status, session_id
+        session_id = create_session()
+        user_sessions[session_id]['group'] = group
+        return session_id
     
     def handle_generate(prompt, group, session_id):
-        status, generation_id = generate_image(prompt, group, session_id)
-        return status, generation_id
-    
-    def handle_check(generation_id):
-        image, status = check_status(generation_id)
-        return image, status
+        if not prompt.strip():
+            return session_id
+        if session_id not in user_sessions:
+            return session_id
+        if sd_pipeline is None:
+            return session_id
+        
+        generation_id = generation_manager.start_generation(session_id, prompt, group)
+        user_sessions[session_id]['current_generation'] = generation_id
+        return session_id
     
     def handle_submit(session_id, generation_id):
-        status = submit_image(session_id, generation_id)
-        return status
+        if session_id and session_id in user_sessions and generation_id:
+            status = generation_manager.get_generation_status(generation_id)
+            if status['status'] == 'completed' and 'image' in status:
+                timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
+                group = user_sessions[session_id]['group']
+                filename = f"group_{group}_{timestamp}.png"
+                filepath = os.path.join(output_dir, filename)
+                status['image'].save(filepath)
+                
+                submission = {
+                    'session_id': session_id,
+                    'generation_id': generation_id,
+                    'group': group,
+                    'prompt': status['prompt'],
+                    'filename': filename,
+                    'filepath': filepath,
+                    'submitted_at': datetime.now().isoformat()
+                }
+                submitted_images.append(submission)
+                with open(os.path.join(output_dir, 'submissions.json'), 'w') as f:
+                    json.dump(submitted_images, f, indent=2)
+        return session_id
     
     def auto_check_status(generation_id):
         """Auto-check status for completed generations"""
         if generation_id:
-            image, status = check_status(generation_id)
-            return image, status
-        return None, "No generation in progress"
+            status = generation_manager.get_generation_status(generation_id)
+            if status['status'] == 'completed':
+                return status.get('image'), None
+        return None, None
     
     # Connect events
     group_selector.change(
         fn=handle_group,
         inputs=[group_selector],
-        outputs=[group_status, session_state]
+        outputs=[session_state]
     )
     
     generate_btn.click(
         fn=handle_generate,
         inputs=[prompt_input, group_selector, session_state],
-        outputs=[generation_status, current_generation_id]
-    )
-    
-    refresh_btn.click(
-        fn=handle_check,
-        inputs=[current_generation_id],
-        outputs=[image_display, generation_status]
+        outputs=[current_generation_id]
     )
     
     submit_btn.click(
         fn=handle_submit,
         inputs=[session_state, current_generation_id],
-        outputs=[submit_status]
+        outputs=[session_state]
     )
     
     # Auto-refresh every 2 seconds
     demo.load(
         fn=auto_check_status,
         inputs=[current_generation_id],
-        outputs=[image_display, generation_status],
+        outputs=[image_display],
         every=2
     )
 
