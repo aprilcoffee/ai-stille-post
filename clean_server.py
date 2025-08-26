@@ -283,14 +283,16 @@ with gr.Blocks(
             
             generate_btn = gr.Button("🚀 Generate", variant="primary", size="lg")
             
-            # Submit
-            gr.Markdown("### 3. Submit Image")
-            submit_btn = gr.Button("📤 Submit", variant="secondary", size="lg")
-            
-            # Refresh button
-            refresh_btn = gr.Button("🔄 Check Image", variant="secondary")
+            # Submit button will be moved below the image
         
         with gr.Column(scale=1):
+            # Status display
+            status_display = gr.Textbox(
+                label="Status",
+                interactive=False,
+                value="Ready to generate"
+            )
+            
             # Image display
             gr.Markdown("### Generated Image")
             image_display = gr.Image(
@@ -298,6 +300,10 @@ with gr.Blocks(
                 type="pil",
                 height=400
             )
+            
+            # Submit button below image
+            gr.Markdown("### Submit Image")
+            submit_btn = gr.Button("📤 Submit", variant="secondary", size="lg")
     
     # Event handlers
     def handle_group(group):
@@ -307,25 +313,25 @@ with gr.Blocks(
     
     def handle_generate(prompt, group, session_id):
         if not prompt.strip():
-            return session_id, None
+            return session_id, None, "Please enter a prompt."
         if session_id not in user_sessions:
-            return session_id, None
+            return session_id, None, "Session expired. Please select a group again."
         if sd_pipeline is None:
-            return session_id, None
+            return session_id, None, "Model not loaded. Please restart the server."
         
         generation_id = generation_manager.start_generation(session_id, prompt, group)
         user_sessions[session_id]['current_generation'] = generation_id
-        return session_id, generation_id
+        return session_id, generation_id, f"🚀 Started generating image for Group {group}..."
     
     def handle_submit(session_id, generation_id):
         if not session_id or session_id not in user_sessions:
-            return session_id
+            return session_id, "Session expired. Please select a group again."
         if not generation_id:
-            return session_id
+            return session_id, "No image to submit. Please generate an image first."
             
         status = generation_manager.get_generation_status(generation_id)
         if status['status'] != 'completed' or 'image' not in status:
-            return session_id
+            return session_id, "Image generation not completed yet."
             
         # Save the image
         timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
@@ -350,7 +356,7 @@ with gr.Blocks(
         with open(os.path.join(output_dir, 'submissions.json'), 'w') as f:
             json.dump(submitted_images, f, indent=2)
             
-        return session_id
+        return session_id, f"✅ Image submitted! Saved as: {filename}"
     
     def auto_check_status(generation_id):
         """Auto-check status for completed generations"""
@@ -359,6 +365,24 @@ with gr.Blocks(
             if status['status'] == 'completed':
                 return status.get('image')
         return None
+    
+    def poll_generation_status(generation_id):
+        """Poll generation status until complete"""
+        if not generation_id:
+            return None, "No generation in progress"
+        
+        status = generation_manager.get_generation_status(generation_id)
+        
+        if status['status'] == 'not_found':
+            return None, "Generation not found"
+        elif status['status'] == 'queued':
+            return None, "Queued..."
+        elif status['status'] == 'completed':
+            return status.get('image'), "✅ Generation completed! Click Submit when ready."
+        elif status['status'] == 'failed':
+            return None, f"❌ Generation failed: {status.get('error', 'Unknown error')}"
+        else:
+            return None, "🔄 Generating..."
     
     # Connect events
     group_selector.change(
@@ -370,25 +394,21 @@ with gr.Blocks(
     generate_btn.click(
         fn=handle_generate,
         inputs=[prompt_input, group_selector, session_state],
-        outputs=[session_state, current_generation_id]
+        outputs=[session_state, current_generation_id, status_display]
     ).then(
-        fn=auto_check_status,
+        fn=poll_generation_status,
         inputs=[current_generation_id],
-        outputs=[image_display]
+        outputs=[image_display, status_display],
+        every=2  # Poll every 2 seconds
     )
     
     submit_btn.click(
         fn=handle_submit,
         inputs=[session_state, current_generation_id],
-        outputs=[session_state]
+        outputs=[session_state, status_display]
     )
     
-    # Manual refresh button
-    refresh_btn.click(
-        fn=auto_check_status,
-        inputs=[current_generation_id],
-        outputs=[image_display]
-    )
+
 
 if __name__ == "__main__":
     demo.launch(
