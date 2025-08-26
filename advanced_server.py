@@ -111,20 +111,53 @@ def load_models():
     
     try:
         # Set environment variables to avoid CUDA allocator issues
-        os.environ['PYTORCH_CUDA_ALLOC_CONF'] = 'max_split_size_mb:128'
+        os.environ['PYTORCH_CUDA_ALLOC_CONF'] = 'max_split_size_mb:64'
+        os.environ['CUDA_LAUNCH_BLOCKING'] = '1'
         
-        # Simple SDXL Turbo loading without memory clearing
+        # Try loading with different approach
+        print("Loading SDXL Turbo with CUDA 12.6 optimizations...")
         sd_pipeline = AutoPipelineForText2Image.from_pretrained(
             "stabilityai/sdxl-turbo", 
             torch_dtype=torch.float16, 
-            variant="fp16"
+            variant="fp16",
+            device_map="auto"  # Let the model handle device placement
         )
         
-        if torch.cuda.is_available():
-            sd_pipeline = sd_pipeline.to("cuda")
-            print("✓ SDXL Turbo loaded successfully on GPU")
-        else:
-            print("✓ SDXL Turbo loaded on CPU")
+        print("✓ SDXL Turbo loaded successfully on GPU")
+        
+    except Exception as e:
+        print(f"✗ Failed to load SDXL Turbo: {e}")
+        print("Trying alternative loading method...")
+        
+        try:
+            # Alternative loading without device_map
+            sd_pipeline = AutoPipelineForText2Image.from_pretrained(
+                "stabilityai/sdxl-turbo", 
+                torch_dtype=torch.float16, 
+                variant="fp16"
+            )
+            
+            if torch.cuda.is_available():
+                sd_pipeline = sd_pipeline.to("cuda")
+                print("✓ SDXL Turbo loaded successfully on GPU (alternative method)")
+            else:
+                print("✓ SDXL Turbo loaded on CPU")
+                
+        except Exception as e2:
+            print(f"✗ Alternative method also failed: {e2}")
+            print("Trying CPU fallback...")
+            
+            try:
+                # CPU fallback
+                sd_pipeline = AutoPipelineForText2Image.from_pretrained(
+                    "stabilityai/sdxl-turbo", 
+                    torch_dtype=torch.float32
+                )
+                print("✓ SDXL Turbo loaded on CPU (slower but functional)")
+                
+            except Exception as e3:
+                print(f"✗ CPU fallback also failed: {e3}")
+                sd_pipeline = None
         
     except Exception as e:
         print(f"✗ Failed to load SDXL Turbo: {e}")
@@ -207,7 +240,7 @@ def select_group(group: int) -> Tuple[str, str]:
 
 def generate_image(prompt: str, group: int, session_id: str, 
                   negative_prompt: str = "", steps: int = 1, 
-                  guidance: float = 7.5) -> Tuple[str, str, gr.Progress]:
+                  guidance: float = 7.5) -> Tuple[str, str]:
     """Generate an image with progress tracking"""
     
     if not prompt.strip():

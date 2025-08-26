@@ -1,0 +1,365 @@
+import gradio as gr
+import torch
+from diffusers import StableDiffusionPipeline
+from PIL import Image
+import os
+import json
+import time
+from datetime import datetime
+from typing import Dict, List, Tuple
+import threading
+import queue
+import uuid
+
+# Global variables
+sd_pipeline = None
+user_sessions: Dict[str, Dict] = {}
+generation_queue = queue.Queue()
+submitted_images: List[Dict] = []
+output_dir = "submitted_images"
+
+# Ensure output directory exists
+os.makedirs(output_dir, exist_ok=True)
+
+class SimpleGenerationManager:
+    """Simple generation manager"""
+    
+    def __init__(self):
+        self.active_generations: Dict[str, Dict] = {}
+        self.generation_results: Dict[str, Dict] = {}
+    
+    def start_generation(self, session_id: str, prompt: str, group: int) -> str:
+        """Start an image generation task"""
+        generation_id = str(uuid.uuid4())
+        
+        self.active_generations[generation_id] = {
+            'session_id': session_id,
+            'prompt': prompt,
+            'group': group,
+            'status': 'queued',
+            'start_time': time.time()
+        }
+        
+        generation_queue.put(generation_id)
+        return generation_id
+    
+    def get_generation_status(self, generation_id: str) -> Dict:
+        """Get the current status of a generation"""
+        if generation_id in self.active_generations:
+            return self.active_generations[generation_id]
+        elif generation_id in self.generation_results:
+            return self.generation_results[generation_id]
+        else:
+            return {'status': 'not_found'}
+    
+    def complete_generation(self, generation_id: str, image: Image.Image, error: str = None):
+        """Mark generation as complete"""
+        if generation_id in self.active_generations:
+            generation_info = self.active_generations[generation_id]
+            generation_info['status'] = 'completed' if error is None else 'failed'
+            generation_info['end_time'] = time.time()
+            
+            if error is None:
+                generation_info['image'] = image
+            
+            self.generation_results[generation_id] = generation_info
+            del self.active_generations[generation_id]
+
+# Initialize manager
+generation_manager = SimpleGenerationManager()
+
+def load_models():
+    """Load Stable Diffusion model"""
+    global sd_pipeline
+    
+    print("Loading Stable Diffusion model...")
+    
+    if torch.cuda.is_available():
+        gpu_name = torch.cuda.get_device_name(0)
+        gpu_memory = torch.cuda.get_device_properties(0).total_memory / 1024**3
+        print(f"✅ GPU: {gpu_name} ({gpu_memory:.1f}GB)")
+    
+    try:
+        model_id = "runwayml/stable-diffusion-v1-5"
+        sd_pipeline = StableDiffusionPipeline.from_pretrained(
+            model_id, 
+            torch_dtype=torch.float16,
+            safety_checker=None,
+            requires_safety_checker=False
+        )
+        
+        if torch.cuda.is_available():
+            sd_pipeline = sd_pipeline.to("cuda")
+            print("✓ Model loaded on GPU")
+        else:
+            print("✓ Model loaded on CPU")
+        
+    except Exception as e:
+        print(f"✗ Failed to load model: {e}")
+        sd_pipeline = None
+
+def generate_image_worker(generation_id: str):
+    """Generate image in background"""
+    try:
+        generation_info = generation_manager.active_generations[generation_id]
+        
+        if sd_pipeline is None:
+            raise Exception("Model not loaded")
+        
+        with torch.no_grad():
+            image = sd_pipeline(
+                prompt=generation_info['prompt'],
+                num_inference_steps=20,
+                guidance_scale=7.5,
+                width=512,
+                height=512
+            ).images[0]
+        
+        generation_manager.complete_generation(generation_id, image)
+        
+    except Exception as e:
+        print(f"Generation error: {e}")
+        generation_manager.complete_generation(generation_id, None, str(e))
+
+def background_worker():
+    """Background worker"""
+    while True:
+        try:
+            generation_id = generation_queue.get(timeout=1)
+            if generation_id:
+                generate_image_worker(generation_id)
+        except queue.Empty:
+            continue
+        except Exception as e:
+            print(f"Worker error: {e}")
+
+# Start background worker
+worker_thread = threading.Thread(target=background_worker, daemon=True)
+worker_thread.start()
+
+def create_session() -> str:
+    """Create a new user session"""
+    session_id = str(uuid.uuid4())
+    user_sessions[session_id] = {
+        'created_at': datetime.now().isoformat(),
+        'current_generation': None
+    }
+    return session_id
+
+def select_group(group: int) -> Tuple[str, str]:
+    """Handle group selection"""
+    if not (0 <= group <= 10):
+        return "Invalid group number. Please select 0-10.", ""
+    
+    session_id = create_session()
+    user_sessions[session_id]['group'] = group
+    
+    return f"Group {group} selected.", session_id
+
+def generate_image(prompt: str, group: int, session_id: str) -> Tuple[str, str]:
+    """Generate an image"""
+    
+    if not prompt.strip():
+        return "Please enter a prompt.", ""
+    
+    if session_id not in user_sessions:
+        return "Session expired. Please select a group again.", ""
+    
+    if sd_pipeline is None:
+        return "Model not loaded. Please restart the server.", ""
+    
+    # Start generation
+    generation_id = generation_manager.start_generation(session_id, prompt, group)
+    user_sessions[session_id]['current_generation'] = generation_id
+    
+    return f"Generating image for Group {group}...", generation_id
+
+def check_status(generation_id: str) -> Tuple[Image.Image, str]:
+    """Check generation status"""
+    
+    if not generation_id:
+        return None, "No generation in progress"
+    
+    status = generation_manager.get_generation_status(generation_id)
+    
+    if status['status'] == 'not_found':
+        return None, "Generation not found"
+    elif status['status'] == 'queued':
+        return None, "Queued..."
+    elif status['status'] == 'completed':
+        return status.get('image'), "Generation completed!"
+    elif status['status'] == 'failed':
+        return None, f"Generation failed: {status.get('error', 'Unknown error')}"
+    else:
+        return None, "Generating..."
+
+def submit_image(session_id: str, generation_id: str) -> str:
+    """Submit the generated image"""
+    
+    if not session_id or session_id not in user_sessions:
+        return "Session expired. Please select a group again."
+    
+    if not generation_id:
+        return "No image to submit. Please generate an image first."
+    
+    status = generation_manager.get_generation_status(generation_id)
+    
+    if status['status'] != 'completed':
+        return "Image generation not completed yet."
+    
+    if 'image' not in status:
+        return "No image available to submit."
+    
+    # Create timestamped filename
+    timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
+    group = user_sessions[session_id]['group']
+    filename = f"group_{group}_{timestamp}.png"
+    filepath = os.path.join(output_dir, filename)
+    
+    # Save image
+    status['image'].save(filepath)
+    
+    # Record submission
+    submission = {
+        'session_id': session_id,
+        'generation_id': generation_id,
+        'group': group,
+        'prompt': status['prompt'],
+        'filename': filename,
+        'filepath': filepath,
+        'submitted_at': datetime.now().isoformat()
+    }
+    
+    submitted_images.append(submission)
+    
+    # Save submission log
+    with open(os.path.join(output_dir, 'submissions.json'), 'w') as f:
+        json.dump(submitted_images, f, indent=2)
+    
+    return f"Image submitted! Saved as: {filename}"
+
+# Load models
+load_models()
+
+# Create clean interface
+with gr.Blocks(
+    title="AI Image Generator",
+    theme=gr.themes.Soft(),
+    css="""
+    .gradio-container {
+        max-width: 800px !important;
+        margin: 0 auto !important;
+    }
+    """
+) as demo:
+    
+    gr.HTML("""
+    <div style="text-align: center; margin-bottom: 2rem;">
+        <h1>🎨 AI Image Generator</h1>
+        <p>Generate and submit images for your group</p>
+    </div>
+    """)
+    
+    # Session state
+    session_state = gr.State("")
+    current_generation_id = gr.State("")
+    
+    with gr.Row():
+        with gr.Column(scale=1):
+            # Group selection
+            gr.Markdown("### 1. Select Group")
+            group_selector = gr.Slider(
+                minimum=0, maximum=10, value=0, step=1,
+                label="Group (0-10)"
+            )
+            group_status = gr.Textbox(
+                label="Status",
+                interactive=False,
+                lines=1
+            )
+            
+            # Image generation
+            gr.Markdown("### 2. Generate Image")
+            prompt_input = gr.Textbox(
+                label="Describe your image",
+                placeholder="A beautiful sunset over mountains...",
+                lines=2
+            )
+            
+            generate_btn = gr.Button("🚀 Generate", variant="primary", size="lg")
+            generation_status = gr.Textbox(
+                label="Status",
+                interactive=False,
+                lines=1
+            )
+            
+            # Submit
+            gr.Markdown("### 3. Submit Image")
+            submit_btn = gr.Button("📤 Submit", variant="secondary", size="lg")
+            submit_status = gr.Textbox(
+                label="Status",
+                interactive=False,
+                lines=1
+            )
+        
+        with gr.Column(scale=1):
+            # Image display
+            gr.Markdown("### Generated Image")
+            image_display = gr.Image(
+                label="Image",
+                type="pil",
+                height=400
+            )
+            
+            # Refresh button
+            refresh_btn = gr.Button("🔄 Check Status", variant="secondary")
+    
+    # Event handlers
+    def handle_group(group):
+        status, session_id = select_group(group)
+        return status, session_id
+    
+    def handle_generate(prompt, group, session_id):
+        status, generation_id = generate_image(prompt, group, session_id)
+        return status, generation_id
+    
+    def handle_check(generation_id):
+        image, status = check_status(generation_id)
+        return image, status
+    
+    def handle_submit(session_id, generation_id):
+        status = submit_image(session_id, generation_id)
+        return status
+    
+    # Connect events
+    group_selector.change(
+        fn=handle_group,
+        inputs=[group_selector],
+        outputs=[group_status, session_state]
+    )
+    
+    generate_btn.click(
+        fn=handle_generate,
+        inputs=[prompt_input, group_selector, session_state],
+        outputs=[generation_status, current_generation_id]
+    )
+    
+    refresh_btn.click(
+        fn=handle_check,
+        inputs=[current_generation_id],
+        outputs=[image_display, generation_status]
+    )
+    
+    submit_btn.click(
+        fn=handle_submit,
+        inputs=[session_state, current_generation_id],
+        outputs=[submit_status]
+    )
+
+if __name__ == "__main__":
+    demo.launch(
+        server_name="0.0.0.0",
+        server_port=7860,
+        share=True,
+        show_error=True
+    )
