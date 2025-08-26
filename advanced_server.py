@@ -144,15 +144,15 @@ def generate_image_with_progress(generation_id: str):
         # Clear memory before generation
         clear_cuda_memory()
         
-        # Generate image with memory-efficient settings for multiple users
+        # Generate image with SDXL Turbo optimized settings
         with torch.no_grad():
             image = sd_pipeline(
                 prompt=generation_info['prompt'],
                 negative_prompt=generation_info['negative_prompt'],
-                num_inference_steps=min(generation_info['steps'], 30),  # Limit steps for memory
+                num_inference_steps=1,  # SDXL Turbo only needs 1 step
                 guidance_scale=generation_info['guidance'],
-                width=384,  # Smaller size for multiple users
-                height=384
+                width=512,  # SDXL Turbo works best at 512x512
+                height=512
             ).images[0]
         
         generation_manager.update_progress(generation_id, 100)
@@ -204,7 +204,7 @@ def select_group(group: int) -> Tuple[str, str]:
     return f"Group {group} selected. Session created.", session_id
 
 def generate_image(prompt: str, group: int, session_id: str, 
-                  negative_prompt: str = "", steps: int = 25, 
+                  negative_prompt: str = "", steps: int = 1, 
                   guidance: float = 7.5) -> Tuple[str, str, gr.Progress]:
     """Generate an image with progress tracking"""
     
@@ -377,8 +377,8 @@ with gr.Blocks(
             
             with gr.Row():
                 steps_slider = gr.Slider(
-                    minimum=10, maximum=30, value=25, step=5,
-                    label="Steps (optimized for multiple users)"
+                    minimum=1, maximum=4, value=1, step=1,
+                    label="Steps (SDXL Turbo: 1-4 steps)"
                 )
                 guidance_slider = gr.Slider(
                     minimum=1.0, maximum=20.0, value=7.5, step=0.5,
@@ -391,9 +391,6 @@ with gr.Blocks(
                 interactive=False,
                 lines=2
             )
-            
-            # Progress tracking
-            progress_bar = gr.Progress()
             
             # Manual refresh button
             refresh_btn = gr.Button("🔄 Check Status", variant="secondary")
@@ -471,13 +468,14 @@ with gr.Blocks(
     
     def manual_refresh_status(generation_id):
         if generation_id:
-            return handle_status_check(generation_id)
-        return None, "No generation in progress", 0
+            image, status, progress = handle_status_check(generation_id)
+            return image, status
+        return None, "No generation in progress"
     
     refresh_btn.click(
         fn=manual_refresh_status,
         inputs=[current_generation_id],
-        outputs=[image_display, generation_status, progress_bar]
+        outputs=[image_display, generation_status]
     )
     
     submit_btn.click(
