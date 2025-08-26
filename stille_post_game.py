@@ -92,9 +92,14 @@ class ConceptTracker:
             dest_path = os.path.join(concept_folder, filename)
             shutil.copy2(initial_image_path, dest_path)
             
+            # Also copy to main generated_images folder
+            main_dest_path = os.path.join("generated_images", filename)
+            shutil.copy2(initial_image_path, main_dest_path)
+            
             # Track this image
             self.image_to_concept[initial_image_path] = concept_id
             self.image_to_concept[dest_path] = concept_id
+            self.image_to_concept[main_dest_path] = concept_id
         
         # Store concept info
         self.concepts[concept_id] = {
@@ -129,9 +134,14 @@ class ConceptTracker:
             try:
                 shutil.copy2(image_path, dest_path)
                 
+                # Also copy to main generated_images folder
+                main_dest_path = os.path.join("generated_images", filename)
+                shutil.copy2(image_path, main_dest_path)
+                
                 # Track this image
                 self.image_to_concept[image_path] = concept_id
                 self.image_to_concept[dest_path] = concept_id
+                self.image_to_concept[main_dest_path] = concept_id
                 
                 # Update concept info
                 self.concepts[concept_id]['images'].append(dest_path)
@@ -262,13 +272,18 @@ class GenerationManager:
                     timestamp = int(time.time())
                     current_round = game_state['current_round']
                     filename = f"stage_{current_round}_group_{group}_{timestamp}.png"
-                    filepath = f"round_{current_round}_generated/{filename}"
                     
-                    # Ensure directory exists
+                    # Save to main generated images folder first
+                    main_filepath = f"generated_images/{filename}"
+                    os.makedirs("generated_images", exist_ok=True)
+                    image.save(main_filepath, format='PNG')
+                    
+                    # Also save to round-specific folder for compatibility
+                    round_filepath = f"round_{current_round}_generated/{filename}"
                     os.makedirs(f"round_{current_round}_generated", exist_ok=True)
+                    shutil.copy2(main_filepath, round_filepath)
                     
-                    # Save image with proper format
-                    image.save(filepath, format='PNG')
+                    filepath = main_filepath  # Use main filepath for tracking
                     
                     self.generations[generation_id] = {
                         'status': 'completed',
@@ -372,6 +387,23 @@ def get_prompt_images_for_round(round_number):
         return get_initial_images()
     else:
         # Round N: Use generated images from previous round
+        # First try main generated_images folder
+        main_folder = "generated_images"
+        if os.path.exists(main_folder):
+            image_files = []
+            for file in os.listdir(main_folder):
+                if file.lower().endswith(('.png', '.jpg', '.jpeg')):
+                    # Check if this is from the previous round
+                    if file.startswith(f"stage_{round_number-1}_"):
+                        image_files.append(os.path.join(main_folder, file))
+            
+            if image_files:
+                # Shuffle the images
+                random.shuffle(image_files)
+                print(f"✅ Loaded {len(image_files)} images from Round {round_number-1} (main folder)")
+                return image_files
+        
+        # Fallback to round-specific folder
         previous_round_folder = f"round_{round_number-1}_generated"
         if not os.path.exists(previous_round_folder):
             print(f"❌ Previous round folder '{previous_round_folder}' not found")
@@ -388,7 +420,7 @@ def get_prompt_images_for_round(round_number):
         
         # Shuffle the images
         random.shuffle(image_files)
-        print(f"✅ Loaded {len(image_files)} images from Round {round_number-1}")
+        print(f"✅ Loaded {len(image_files)} images from Round {round_number-1} (fallback)")
         return image_files
 
 # Distribute prompt images to players
@@ -462,6 +494,9 @@ def advance_round():
         # Set the session folder in concept tracker
         concept_tracker.set_session_folder(session_folder)
         
+        # Create session folder within generated_images
+        os.makedirs(session_folder, exist_ok=True)
+        
         # Reset all user sessions
         for session_id in user_sessions:
             user_sessions[session_id]['has_submitted'] = False
@@ -472,6 +507,10 @@ def advance_round():
         return f"🎮 Round 1 started! Session {timestamp} created. {len(game_state['current_prompt_images'])} initial images distributed to {len(user_sessions)} players"
     
     else:
+        # Check if previous round is complete
+        if game_state['submitted_count'] < game_state['total_players']:
+            return f"⚠️ Cannot advance: Only {game_state['submitted_count']}/{game_state['total_players']} players submitted"
+        
         # Advance to next round
         game_state['current_round'] += 1
         game_state['current_prompt_images'] = distribute_prompt_images(game_state['current_round'])
@@ -519,7 +558,28 @@ def get_game_stats():
     if session_id:
         stats += f"\nSession: {session_id}"
     
+    # Check if round is complete
+    if game_status == 'active' and total > 0 and submitted >= total:
+        stats += f"\n🎉 ROUND COMPLETE! Ready for next round."
+    
     return stats
+
+def check_round_completion():
+    """Check if current round is complete and ready for advancement"""
+    if game_state['game_status'] != 'active':
+        return "Game is not active"
+    
+    submitted = game_state['submitted_count']
+    total = game_state['total_players']
+    current_round = game_state['current_round']
+    
+    if total == 0:
+        return "No players in game"
+    
+    if submitted >= total:
+        return f"🎉 Round {current_round} Complete! All {submitted}/{total} players submitted. Ready for next round!"
+    else:
+        return f"⏳ Round {current_round} in progress: {submitted}/{total} players submitted"
 
 def get_active_players():
     """Get list of active players"""
@@ -696,27 +756,12 @@ def handle_submit(session_id, generation_id):
             if user_index < len(game_state['current_prompt_images']):
                 source_path = game_state['current_prompt_images'][user_index]
                 if os.path.exists(source_path):
-                    # Copy to round_1_generated folder
-                    timestamp = int(time.time())
-                    filename = f"initial_{session['group']}_{session_id}_{timestamp}.png"
-                    dest_path = f"round_1_generated/{filename}"
-                    
-                    # Ensure directory exists
-                    os.makedirs("round_1_generated", exist_ok=True)
-                    
-                    # Copy with proper handling
-                    shutil.copy2(source_path, dest_path)
-                    
-                    # Also copy to submitted_images for backup
-                    backup_path = f"submitted_images/{filename}"
-                    shutil.copy2(source_path, backup_path)
-                    
                     # Create new concept for this initial image
                     concept_id = concept_tracker.create_new_concept(source_path, current_round, session['group'])
                     session['concept_id'] = concept_id
                     
                     session['has_submitted'] = True
-                    session['submitted_image'] = dest_path
+                    session['submitted_image'] = source_path  # Use original path
                     game_state['submitted_count'] += 1
                     
                     return session_id, f"✅ Initial image submitted! Concept {concept_id} created. ({game_state['submitted_count']}/{game_state['total_players']} players)"
@@ -817,51 +862,80 @@ def load_prompt_image(session_id):
     current_round = game_state['current_round']
     game_status = game_state['game_status']
     
-    # Get fresh list of images for current round
-    if current_round == 1:
-        # Round 1: Use initial images
-        prompt_images = get_initial_images()
-    else:
-        # Round N: Use generated images from previous round
-        previous_round_folder = f"round_{current_round-1}_generated"
-        if not os.path.exists(previous_round_folder):
-            return None
-        
+    # For Round 1, use the pre-distributed images from game_state
+    if current_round == 1 and game_status == 'active':
+        if game_state['current_prompt_images']:
+            user_index = list(user_sessions.keys()).index(session_id) % len(game_state['current_prompt_images'])
+            if user_index < len(game_state['current_prompt_images']):
+                image_path = game_state['current_prompt_images'][user_index]
+                if os.path.exists(image_path):
+                    try:
+                        # Store the prompt image path in the session for concept tracking
+                        user_sessions[session_id]['current_prompt_image'] = image_path
+                        
+                        # Load image with proper error handling
+                        with Image.open(image_path) as img:
+                            # Convert to RGB if necessary
+                            if img.mode != 'RGB':
+                                img = img.convert('RGB')
+                            return resize_image_to_canvas(img)
+                    except Exception as e:
+                        print(f"Error loading prompt image {image_path}: {e}")
+                        return None
+        return None
+    
+    # For other rounds, get images from previous round
+    if current_round > 1:
+        # First try main generated_images folder
+        main_folder = "generated_images"
         prompt_images = []
-        for file in os.listdir(previous_round_folder):
-            if file.lower().endswith(('.png', '.jpg', '.jpeg')):
-                filepath = os.path.join(previous_round_folder, file)
-                prompt_images.append(filepath)
+        
+        if os.path.exists(main_folder):
+            for file in os.listdir(main_folder):
+                if file.lower().endswith(('.png', '.jpg', '.jpeg')):
+                    # Check if this is from the previous round
+                    if file.startswith(f"stage_{current_round-1}_"):
+                        filepath = os.path.join(main_folder, file)
+                        prompt_images.append(filepath)
+        
+        # If no images found in main folder, try round-specific folder
+        if not prompt_images:
+            previous_round_folder = f"round_{current_round-1}_generated"
+            if os.path.exists(previous_round_folder):
+                for file in os.listdir(previous_round_folder):
+                    if file.lower().endswith(('.png', '.jpg', '.jpeg')):
+                        filepath = os.path.join(previous_round_folder, file)
+                        prompt_images.append(filepath)
         
         if not prompt_images:
             return None
         
         # Shuffle the images
         random.shuffle(prompt_images)
-    
-    # Distribute images to players
-    player_count = len(user_sessions)
-    if player_count == 0:
-        return None
-    
-    # Get image for this user
-    user_index = list(user_sessions.keys()).index(session_id) % len(prompt_images)
-    if user_index < len(prompt_images):
-        image_path = prompt_images[user_index]
-        if os.path.exists(image_path):
-            try:
-                # Store the prompt image path in the session for concept tracking
-                user_sessions[session_id]['current_prompt_image'] = image_path
-                
-                # Load image with proper error handling
-                with Image.open(image_path) as img:
-                    # Convert to RGB if necessary
-                    if img.mode != 'RGB':
-                        img = img.convert('RGB')
-                    return resize_image_to_canvas(img)
-            except Exception as e:
-                print(f"Error loading prompt image {image_path}: {e}")
-                return None
+        
+        # Distribute images to players
+        player_count = len(user_sessions)
+        if player_count == 0:
+            return None
+        
+        # Get image for this user
+        user_index = list(user_sessions.keys()).index(session_id) % len(prompt_images)
+        if user_index < len(prompt_images):
+            image_path = prompt_images[user_index]
+            if os.path.exists(image_path):
+                try:
+                    # Store the prompt image path in the session for concept tracking
+                    user_sessions[session_id]['current_prompt_image'] = image_path
+                    
+                    # Load image with proper error handling
+                    with Image.open(image_path) as img:
+                        # Convert to RGB if necessary
+                        if img.mode != 'RGB':
+                            img = img.convert('RGB')
+                        return resize_image_to_canvas(img)
+                except Exception as e:
+                    print(f"Error loading prompt image {image_path}: {e}")
+                    return None
     
     return None
 
@@ -963,6 +1037,11 @@ def create_interface():
                 with gr.Column(scale=1):
                     gr.Markdown("### Quick Actions")
                     reset_btn = gr.Button("🔄 Reset Game", variant="secondary", size="lg")
+                    gr.Markdown("### Manual Refresh")
+                    with gr.Row():
+                        refresh_stats_btn = gr.Button("📊 Stats", variant="secondary", size="sm")
+                        refresh_players_btn = gr.Button("👥 Players", variant="secondary", size="sm")
+                        check_round_btn = gr.Button("✅ Check Round", variant="secondary", size="sm")
                     gr.Markdown("### Active Players")
                     players_display = gr.Textbox(label="Connected Players", value="No players connected", interactive=False, lines=5)
             
@@ -973,6 +1052,7 @@ def create_interface():
                 export_concept_btn = gr.Button("📤 Export Concept Data", variant="secondary")
                 folder_structure_btn = gr.Button("📂 Show Folder Structure", variant="secondary")
                 initial_image_btn = gr.Button("🖼️ Check Initial Images", variant="secondary")
+                refresh_concepts_btn = gr.Button("🔄 Refresh", variant="secondary")
         
         # Player interface
         gr.Markdown("## 🎨 Player Interface")
@@ -1019,7 +1099,10 @@ def create_interface():
             with gr.Column(scale=1):
                 gr.Markdown("**Generated Image**")
                 generated_image_display = gr.Image(label="Generated Image", type="pil", height=280, width=280)
-        submit_btn = gr.Button("📤 Submit Image", variant="secondary")
+        with gr.Row():
+            submit_btn = gr.Button("📤 Submit Image", variant="secondary")
+            refresh_image_btn = gr.Button("🔄 Refresh Image", variant="secondary")
+            check_status_btn = gr.Button("📊 Check Status", variant="secondary")
         
         # Server toggle button
         server_toggle = gr.Button("⚙", elem_classes="server-toggle")
@@ -1045,34 +1128,58 @@ def create_interface():
             outputs=[session_state, current_generation_id, generation_status]
         )
         
-        # Auto-poll for generation status using Timer - Only when generating
-        timer = gr.Timer(3.0)  # Check every 3 seconds
-        timer.tick(
-            fn=poll_generation_status,
-            inputs=[current_generation_id],
-            outputs=[generated_image_display, generation_status]
-        )
+        # Manual generation status check - no automatic polling
+        # Users can check status manually by clicking generate again or using refresh
         
-        # Auto-update game status and prompt images - Much less frequent
-        stage_timer = gr.Timer(10.0)  # Check every 10 seconds
-        stage_timer.tick(
-            fn=update_game_status,
-            inputs=[session_state],
-            outputs=[game_status]
-        ).then(
-            fn=load_prompt_image,
-            inputs=[session_state],
-            outputs=[prompt_image_display]
-        )
+        # Manual game status update - no automatic refreshing
+        # Users can check status manually by clicking refresh
         
         submit_btn.click(
             fn=handle_submit,
             inputs=[session_state, current_generation_id],
             outputs=[session_state, game_status]
-        ).then(
-            fn=load_prompt_image,
+        )
+        
+        # Manual refresh button - tries both functions
+        def refresh_image_manual(session_id):
+            """Manually refresh image display"""
+            if not session_id:
+                return None
+            
+            # Try loading prompt image first (for active games)
+            result = load_prompt_image(session_id)
+            if result is not None:
+                return result
+            
+            # If that fails, try loading initial image (for waiting games)
+            return load_initial_image_for_join(session_id)
+        
+        refresh_image_btn.click(
+            fn=refresh_image_manual,
             inputs=[session_state],
             outputs=[prompt_image_display]
+        )
+        
+        # Manual status check button
+        def check_status_manual(session_id, generation_id):
+            """Manually check generation status and game status"""
+            if not session_id:
+                return None, "No session"
+            
+            # Check generation status if there's a generation ID
+            if generation_id:
+                image, status_msg = poll_generation_status(generation_id)
+                if image is not None:
+                    return image, status_msg
+            
+            # Update game status
+            game_status_msg = update_game_status(session_id)
+            return None, game_status_msg
+        
+        check_status_btn.click(
+            fn=check_status_manual,
+            inputs=[session_state, current_generation_id],
+            outputs=[generated_image_display, generation_status]
         )
         
         # Server control events
@@ -1088,11 +1195,12 @@ def create_interface():
         ).then(
             fn=get_concept_tracking_info,
             outputs=[concept_display]
-        ).then(
-            fn=load_prompt_image,
-            inputs=[session_state],
-            outputs=[prompt_image_display]
         )
+        
+        # Add manual refresh buttons for server
+        refresh_stats_btn = gr.Button("📊 Refresh Stats", variant="secondary", size="sm")
+        refresh_players_btn = gr.Button("👥 Refresh Players", variant="secondary", size="sm")
+        refresh_concepts_btn = gr.Button("📁 Refresh Concepts", variant="secondary", size="sm")
         
         reset_btn.click(
             fn=reset_game,
@@ -1123,18 +1231,29 @@ def create_interface():
             outputs=[concept_display]
         )
         
-        # Update displays periodically
-        update_timer = gr.Timer(5.0)
-        update_timer.tick(
+        # Manual refresh button event handlers
+        refresh_stats_btn.click(
             fn=get_game_stats,
             outputs=[stats_display]
-        ).then(
+        )
+        
+        refresh_players_btn.click(
             fn=get_active_players,
             outputs=[players_display]
-        ).then(
+        )
+        
+        refresh_concepts_btn.click(
             fn=get_concept_tracking_info,
             outputs=[concept_display]
         )
+        
+        check_round_btn.click(
+            fn=check_round_completion,
+            outputs=[stage_info]
+        )
+        
+        # Manual updates only - no automatic refreshing
+        # Server can manually refresh stats using the buttons
         
         # Server toggle functionality
         def toggle_server():
