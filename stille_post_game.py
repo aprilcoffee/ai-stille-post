@@ -475,19 +475,32 @@ def get_prompt_images_for_round(round_number):
         # Round N: Use generated images from previous round
         # First try main generated_images folder
         main_folder = f"{current_session_image_folder}/generated_images"
+        print(f"🔍 Looking for Round {round_number-1} images in: {main_folder}")
+        
         if os.path.exists(main_folder):
+            all_files = os.listdir(main_folder)
+            print(f"📁 Found {len(all_files)} total files in generated_images folder: {all_files}")
+            
             image_files = []
-            for file in os.listdir(main_folder):
+            for file in all_files:
                 if file.lower().endswith(('.png', '.jpg', '.jpeg')):
                     # Check if this is from the previous round
-                    if file.startswith(f"stage_{round_number-1}_"):
+                    expected_prefix = f"stage_{round_number-1}_"
+                    if file.startswith(expected_prefix):
                         image_files.append(os.path.join(main_folder, file))
+                        print(f"   ✅ Found matching image: {file}")
+                    else:
+                        print(f"   ⚠️ Skipped file (wrong prefix): {file} (expected: {expected_prefix})")
             
             if image_files:
                 # Sort for consistent ordering
                 image_files = sorted(image_files)
                 print(f"✅ Loaded {len(image_files)} images from Round {round_number-1} (main folder)")
                 return image_files
+            else:
+                print(f"❌ No images found with prefix 'stage_{round_number-1}_' in main folder")
+        else:
+            print(f"❌ Generated images folder not found: {main_folder}")
         
         # No fallback needed - all images are in the main generated_images folder
         print(f"❌ No images found for Round {round_number-1} in main folder")
@@ -498,6 +511,7 @@ def distribute_prompt_images(round_number):
     """Distribute prompt images to players for current round with rotation"""
     print(f"🔄 Distributing prompt images for Round {round_number}")
     prompt_images = get_prompt_images_for_round(round_number)
+    print(f"📊 Retrieved {len(prompt_images)} prompt images for Round {round_number}")
     if not prompt_images:
         print(f"❌ No prompt images found for Round {round_number}")
         return []
@@ -633,7 +647,9 @@ def advance_round():
         
         # Advance to next round
         game_state['current_round'] += 1
+        print(f"🔄 Advancing to Round {game_state['current_round']}")
         game_state['current_prompt_images'] = distribute_prompt_images(game_state['current_round'])
+        print(f"📁 Round {game_state['current_round']} prompt images: {len(game_state['current_prompt_images'])} images")
         game_state['submitted_count'] = 0
         
         # Reset submission status for new round
@@ -1120,6 +1136,8 @@ def handle_submit(session_id, generation_id):
         
         # Use the generated image directly (no need to copy)
         source_path = status['filepath']
+        print(f"🔄 Round 1 submission - Source image: {source_path}")
+        print(f"   File exists: {os.path.exists(source_path)}")
         
         # Get the concept ID from the prompt image (rotated initial image)
         prompt_image_path = session.get('current_prompt_image')
@@ -1158,6 +1176,8 @@ def handle_submit(session_id, generation_id):
         
         # Use the generated image directly (no need to copy)
         source_path = status['filepath']
+        print(f"🔄 Round {current_round} submission - Source image: {source_path}")
+        print(f"   File exists: {os.path.exists(source_path)}")
         
         # Add to existing concept based on prompt image
         prompt_image_path = session.get('current_prompt_image')
@@ -1396,9 +1416,17 @@ def create_interface():
     
     /* Mobile-friendly text boxes */
     .status-box {
-        font-size: 12px !important;
-        padding: 8px !important;
-        margin: 4px 0 !important;
+        font-size: 11px !important;
+        padding: 6px !important;
+        margin: 2px 0 !important;
+        min-height: 24px !important;
+    }
+    
+    /* Smaller image labels */
+    .image-label {
+        font-size: 10px !important;
+        font-weight: normal !important;
+        color: #666 !important;
     }
     
     /* Mobile-friendly buttons */
@@ -1463,8 +1491,12 @@ def create_interface():
             padding: 5px !important;
         }
         .status-box {
-            font-size: 11px !important;
-            padding: 6px !important;
+            font-size: 10px !important;
+            padding: 4px !important;
+            min-height: 20px !important;
+        }
+        .image-label {
+            font-size: 9px !important;
         }
         .mobile-btn {
             font-size: 13px !important;
@@ -1529,9 +1561,9 @@ def create_interface():
         
         # 3. Prompt Image section
         gr.Markdown("### 3. Prompt Image", elem_classes="compact-section")
-        prompt_image_display = gr.Image(label="Prompt/Initial Image", type="pil", height=200, width=200)
+        prompt_image_display = gr.Image(label="Prompt/Initial Image", type="pil", height=280, width=280, elem_classes="image-label")
         
-        # 4. Generate Status and Image Generation section
+        # 4. Generate Image section
         gr.Markdown("### 4. Generate Image", elem_classes="compact-section")
         with gr.Row():
             with gr.Column(scale=1):
@@ -1541,16 +1573,16 @@ def create_interface():
                 generate_btn = gr.Button("🚀 Generate", variant="primary", size="sm", elem_classes="mobile-btn")
                 current_generation_id = gr.State("")
             with gr.Column(scale=1):
-                # 4-3. Generate status
+                # 4-3. Generated image
+                generated_image_display = gr.Image(label="Generated Image", type="pil", height=280, width=280, elem_classes="image-label")
+                # 4-4. Generate status (moved below image)
                 generation_status = gr.Textbox(
-                    label="Status",
+                    label="Generation Status",
                     interactive=False,
                     value="",
                     lines=1,
                     elem_classes="status-box"
                 )
-                # 4-4. Generated image
-                generated_image_display = gr.Image(label="Generated Image", type="pil", height=200, width=200)
         
         # 5. Action Buttons section
         gr.Markdown("### 5. Actions", elem_classes="compact-section")
@@ -1744,12 +1776,15 @@ def create_interface():
         # Server can manually refresh stats using the buttons
         
         # Server toggle functionality
-        def toggle_server():
-            return gr.Group(visible=True)
+        server_visible = gr.State(False)
+        
+        def toggle_server(current_visible):
+            return gr.Group(visible=not current_visible), not current_visible
         
         server_toggle.click(
             fn=toggle_server,
-            outputs=[server_interface]
+            inputs=[server_visible],
+            outputs=[server_interface, server_visible]
         )
         
         # Add JavaScript for keyboard shortcut and submit confirmation
