@@ -204,7 +204,7 @@ def select_group(group: int) -> Tuple[str, str]:
     
     return f"Group {group} selected.", session_id
 
-def resize_image_to_canvas(image: Image.Image, target_size: int = 400) -> Image.Image:
+def resize_image_to_canvas(image: Image.Image, target_size: int = 300) -> Image.Image:
     """Resize image to fit canvas while maintaining aspect ratio"""
     if image is None:
         return None
@@ -566,19 +566,27 @@ with gr.Blocks(
         border: 2px solid #e9ecef;
     }
     .image-container {
-        min-height: 400px !important;
-        min-width: 400px !important;
+        min-height: 300px !important;
+        min-width: 300px !important;
+        max-width: 300px !important;
         display: flex !important;
         align-items: center !important;
         justify-content: center !important;
         background: #f8f9fa !important;
         border: 2px dashed #dee2e6 !important;
         border-radius: 8px !important;
+        margin: 0 auto !important;
     }
     .image-container img {
         max-width: 100% !important;
         max-height: 100% !important;
         object-fit: contain !important;
+    }
+    .dual-image-row {
+        display: flex !important;
+        flex-direction: row !important;
+        gap: 20px !important;
+        justify-content: space-between !important;
     }
     """
 ) as demo:
@@ -674,29 +682,29 @@ with gr.Blocks(
                 container=False
             )
             
-            # Dual image display with fixed canvas sizes
-            with gr.Row():
-                with gr.Column(scale=1):
+            # Dual image display with fixed canvas sizes - Side by side
+            with gr.Row(equal_height=True):
+                with gr.Column(scale=1, min_width=320):
                     gr.Markdown("#### 🎯 Prompt Image")
                     gr.HTML('<div class="image-container">')
                     prompt_image_display = gr.Image(
                         label="Prompt/Initial Image",
                         type="pil",
-                        height=400,
-                        width=400,
+                        height=300,
+                        width=300,
                         container=False,
                         show_label=False
                     )
                     gr.HTML('</div>')
                 
-                with gr.Column(scale=1):
+                with gr.Column(scale=1, min_width=320):
                     gr.Markdown("#### 🎨 Generated Image")
                     gr.HTML('<div class="image-container">')
                     generated_image_display = gr.Image(
                         label="Generated Image",
                         type="pil",
-                        height=400,
-                        width=400,
+                        height=300,
+                        width=300,
                         container=False,
                         show_label=False
                     )
@@ -863,11 +871,11 @@ with gr.Blocks(
                 prompt_image = None
                 if session.get('current_prompt'):
                     # Create a properly sized prompt image
-                    from PIL import Image, ImageDraw, ImageFont
-                    img = Image.new('RGB', (400, 400), color='white')
+                    from PIL import ImageDraw, ImageFont
+                    img = Image.new('RGB', (300, 300), color='white')
                     draw = ImageDraw.Draw(img)
                     try:
-                        font = ImageFont.truetype("arial.ttf", 20)
+                        font = ImageFont.truetype("arial.ttf", 16)
                     except:
                         font = ImageFont.load_default()
                     
@@ -878,7 +886,7 @@ with gr.Blocks(
                     current_line = ""
                     for word in words:
                         test_line = current_line + " " + word if current_line else word
-                        if draw.textlength(test_line, font=font) < 380:
+                        if draw.textlength(test_line, font=font) < 280:
                             current_line = test_line
                         else:
                             if current_line:
@@ -888,13 +896,13 @@ with gr.Blocks(
                         lines.append(current_line)
                     
                     # Draw text centered
-                    y = 50
-                    for line in lines[:12]:  # Limit to 12 lines
+                    y = 40
+                    for line in lines[:10]:  # Limit to 10 lines
                         # Center the text
                         text_width = draw.textlength(line, font=font)
-                        x = (400 - text_width) // 2
+                        x = (300 - text_width) // 2
                         draw.text((x, y), line, fill='black', font=font)
-                        y += 30
+                        y += 25
                     
                     prompt_image = img
                 
