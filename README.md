@@ -48,7 +48,7 @@ The server will start on `http://localhost:7860` and create a shareable link.
 
 ### First Run
 
-On the first run, the application will download the SD Turbo model (~2GB). This may take several minutes depending on your internet connection.
+On the first run, the application will download the Stable Diffusion 2.1 model (~4GB). This may take several minutes depending on your internet connection.
 
 ### Using the Interface
 
@@ -84,15 +84,15 @@ A `submissions.json` file tracks all submissions with metadata.
 
 ## Technical Details
 
-- **Model**: SD Turbo (ultra-fast Stable Diffusion)
-- **Image Size**: 512x512 pixels
-- **Inference Steps**: 1 (ultra-fast generation)
-- **Guidance Scale**: 0.0 (no guidance for maximum speed)
+- **Model**: Stable Diffusion 2.1 with DPM-Solver++ scheduler
+- **Image Size**: 768x768 pixels (higher resolution)
+- **Inference Steps**: 20 (optimized for DPM-Solver++)
+- **Guidance Scale**: 7.5 (balanced creativity/prompt adherence)
 - **Auto-polling**: Checks for completed images every 2 seconds
 
 ## Troubleshooting
 
-- **Model Loading Issues**: Ensure you have sufficient disk space (~2GB) and a stable internet connection
+- **Model Loading Issues**: Ensure you have sufficient disk space (~4GB) and a stable internet connection
 - **GPU Issues**: The server will fall back to CPU if CUDA is not available
 - **Memory Issues**: Close other applications to free up VRAM
 
