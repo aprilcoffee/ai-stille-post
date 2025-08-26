@@ -357,6 +357,10 @@ with gr.Blocks(
         fn=handle_generate,
         inputs=[prompt_input, group_selector, session_state],
         outputs=[current_generation_id]
+    ).then(
+        fn=auto_check_status,
+        inputs=[current_generation_id],
+        outputs=[image_display]
     )
     
     submit_btn.click(
@@ -365,12 +369,12 @@ with gr.Blocks(
         outputs=[session_state]
     )
     
-    # Auto-refresh every 2 seconds
-    demo.load(
+    # Manual refresh button (hidden but functional)
+    refresh_btn = gr.Button("🔄", visible=False)
+    refresh_btn.click(
         fn=auto_check_status,
         inputs=[current_generation_id],
-        outputs=[image_display],
-        every=2
+        outputs=[image_display]
     )
 
 if __name__ == "__main__":
