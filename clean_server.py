@@ -343,8 +343,8 @@ with gr.Blocks(
         if generation_id:
             status = generation_manager.get_generation_status(generation_id)
             if status['status'] == 'completed':
-                return status.get('image'), None
-        return None, None
+                return status.get('image')
+        return None
     
     # Connect events
     group_selector.change(
