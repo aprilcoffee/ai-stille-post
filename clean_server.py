@@ -1,6 +1,6 @@
 import gradio as gr
 import torch
-from diffusers import AutoPipelineForText2Image
+from diffusers import StableDiffusionPipeline, DPMSolverMultistepScheduler
 from PIL import Image
 import os
 import json
@@ -99,10 +99,10 @@ def cleanup_old_sessions():
         print(f"Cleaned up expired session: {session_id}")
 
 def load_models():
-    """Load SD Turbo model"""
+    """Load Stable Diffusion 2.1 model with DPM-Solver++ scheduler"""
     global sd_pipeline
     
-    print("Loading SD Turbo model...")
+    print("Loading Stable Diffusion 2.1 model...")
     
     if torch.cuda.is_available():
         gpu_name = torch.cuda.get_device_name(0)
@@ -110,12 +110,14 @@ def load_models():
         print(f"✅ GPU: {gpu_name} ({gpu_memory:.1f}GB)")
     
     try:
-        model_id = "stabilityai/sd-turbo"
-        sd_pipeline = AutoPipelineForText2Image.from_pretrained(
+        model_id = "stabilityai/stable-diffusion-2-1"
+        sd_pipeline = StableDiffusionPipeline.from_pretrained(
             model_id, 
-            torch_dtype=torch.float16,
-            variant="fp16"
+            torch_dtype=torch.float16
         )
+        
+        # Use the DPMSolverMultistepScheduler (DPM-Solver++) scheduler
+        sd_pipeline.scheduler = DPMSolverMultistepScheduler.from_config(sd_pipeline.scheduler.config)
         
         if torch.cuda.is_available():
             sd_pipeline = sd_pipeline.to("cuda")
@@ -125,12 +127,12 @@ def load_models():
                 print("✓ Enabled xformers memory efficient attention")
             except:
                 print("ℹ️ xformers not available, using standard attention")
-            print("✓ SD Turbo model loaded on GPU")
+            print("✓ Stable Diffusion 2.1 with DPM-Solver++ loaded on GPU")
         else:
-            print("✓ SD Turbo model loaded on CPU")
+            print("✓ Stable Diffusion 2.1 with DPM-Solver++ loaded on CPU")
         
     except Exception as e:
-        print(f"✗ Failed to load SD Turbo model: {e}")
+        print(f"✗ Failed to load Stable Diffusion 2.1 model: {e}")
         sd_pipeline = None
 
 def generate_image_worker(generation_id: str):
@@ -142,13 +144,13 @@ def generate_image_worker(generation_id: str):
             raise Exception("Model not loaded")
         
         with torch.no_grad():
-            print(f"🔄 Generating with SD Turbo: {generation_info['prompt'][:50]}...")
+            print(f"🔄 Generating with SD 2.1 + DPM-Solver++: {generation_info['prompt'][:50]}...")
             image = sd_pipeline(
                 prompt=generation_info['prompt'],
-                num_inference_steps=1,  # SD Turbo works with just 1 step!
-                guidance_scale=0.0,     # No guidance for maximum speed
-                width=512,
-                height=512
+                num_inference_steps=20,  # DPM-Solver++ works well with 20 steps
+                guidance_scale=7.5,      # Standard guidance for good quality
+                width=768,               # SD 2.1 default resolution
+                height=768
             ).images[0]
         
         generation_manager.complete_generation(generation_id, image)

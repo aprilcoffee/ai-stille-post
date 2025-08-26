@@ -9,7 +9,7 @@ from pathlib import Path
 from typing import Dict, List, Optional, Tuple
 from PIL import Image
 import gradio as gr
-from diffusers import AutoPipelineForText2Image
+from diffusers import StableDiffusionPipeline, DPMSolverMultistepScheduler
 import torch
 
 # Initialize game state
@@ -342,14 +342,17 @@ class GenerationManager:
         self.sd_pipeline = None
     
     def load_model(self):
-        """Load SD Turbo model"""
+        """Load Stable Diffusion 2.1 model with DPM-Solver++ scheduler"""
         try:
-            print("🔄 Loading SD Turbo model...")
-            self.sd_pipeline = AutoPipelineForText2Image.from_pretrained(
-                "stabilityai/sd-turbo",
-                torch_dtype=torch.float16,
-                variant="fp16"
+            print("🔄 Loading Stable Diffusion 2.1 model...")
+            self.sd_pipeline = StableDiffusionPipeline.from_pretrained(
+                "stabilityai/stable-diffusion-2-1",
+                torch_dtype=torch.float16
             )
+            
+            # Use the DPMSolverMultistepScheduler (DPM-Solver++) scheduler
+            self.sd_pipeline.scheduler = DPMSolverMultistepScheduler.from_config(self.sd_pipeline.scheduler.config)
+            
             if torch.cuda.is_available():
                 self.sd_pipeline = self.sd_pipeline.to("cuda")
                 # Enable xformers if available for memory efficiency
@@ -358,10 +361,10 @@ class GenerationManager:
                     print("✅ Enabled xformers memory efficient attention")
                 except:
                     print("ℹ️ xformers not available, using standard attention")
-            print("✅ SD Turbo model loaded successfully")
+            print("✅ Stable Diffusion 2.1 with DPM-Solver++ loaded successfully")
             return True
         except Exception as e:
-            print(f"❌ Error loading SD Turbo model: {e}")
+            print(f"❌ Error loading Stable Diffusion 2.1 model: {e}")
             return False
     
     def _worker(self):
@@ -384,14 +387,14 @@ class GenerationManager:
                 try:
                     self.generations[generation_id] = {'status': 'generating'}
                     
-                    # Generate image with SD Turbo parameters (ultra-fast)
-                    print(f"🔄 Generating with SD Turbo: {prompt[:50]}...")
+                    # Generate image with SD 2.1 and DPM-Solver++ parameters
+                    print(f"🔄 Generating with SD 2.1 + DPM-Solver++: {prompt[:50]}...")
                     image = self.sd_pipeline(
                         prompt,
-                        num_inference_steps=1,  # SD Turbo works with just 1 step!
-                        guidance_scale=0.0,     # No guidance for maximum speed
-                        width=512,
-                        height=512
+                        num_inference_steps=20,  # DPM-Solver++ works well with 20 steps
+                        guidance_scale=7.5,      # Standard guidance for good quality
+                        width=768,               # SD 2.1 default resolution
+                        height=768
                     ).images[0]
                     
                     # Save generated image with unified naming convention
