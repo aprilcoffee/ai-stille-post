@@ -1575,10 +1575,7 @@ def create_interface():
             outputs=[concept_display]
         )
         
-        # Add manual refresh buttons for server
-        refresh_stats_btn = gr.Button("📊 Refresh Stats", variant="secondary", size="sm")
-        refresh_players_btn = gr.Button("👥 Refresh Players", variant="secondary", size="sm")
-        refresh_concepts_btn = gr.Button("📁 Refresh Concepts", variant="secondary", size="sm")
+
         
         reset_btn.click(
             fn=reset_game,
