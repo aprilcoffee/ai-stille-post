@@ -108,6 +108,9 @@ def load_models():
         gpu_name = torch.cuda.get_device_name(0)
         gpu_memory = torch.cuda.get_device_properties(0).total_memory / 1024**3
         print(f"✅ GPU: {gpu_name} ({gpu_memory:.1f}GB)")
+        # Clear GPU cache before loading
+        torch.cuda.empty_cache()
+        print("🧹 Cleared GPU cache before loading")
     
     try:
         print("🔄 Loading SDXL model...")
@@ -133,8 +136,17 @@ def load_models():
         
     except Exception as e:
         print(f"✗ Failed to load SDXL model: {e}")
+        # Clear GPU cache before fallback
+        if torch.cuda.is_available():
+            torch.cuda.empty_cache()
+            print("🧹 Cleared GPU cache before fallback")
+        
         print("🔄 Falling back to Stable Diffusion v1.5...")
         try:
+            # Add a small delay to let GPU memory settle
+            import time
+            time.sleep(2)
+            
             model_id = "runwayml/stable-diffusion-v1-5"
             sd_pipeline = StableDiffusionPipeline.from_pretrained(
                 model_id, 
@@ -151,7 +163,17 @@ def load_models():
                 
         except Exception as e2:
             print(f"✗ Failed to load fallback model: {e2}")
-            sd_pipeline = None
+            # Try one more time with CPU fallback
+            try:
+                print("🔄 Trying CPU fallback...")
+                sd_pipeline = StableDiffusionPipeline.from_pretrained(
+                    "runwayml/stable-diffusion-v1-5",
+                    torch_dtype=torch.float32  # Use float32 for CPU
+                )
+                print("✓ SD v1.5 model loaded on CPU as final fallback")
+            except Exception as e3:
+                print(f"✗ All model loading attempts failed: {e3}")
+                sd_pipeline = None
 
 def generate_image_worker(generation_id: str):
     """Generate image in background"""

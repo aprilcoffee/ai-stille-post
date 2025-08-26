@@ -343,6 +343,11 @@ class GenerationManager:
     
     def load_model(self):
         """Load Stable Diffusion XL model with fallback to SD v1.5"""
+        # Clear GPU cache before loading
+        if torch.cuda.is_available():
+            torch.cuda.empty_cache()
+            print("🧹 Cleared GPU cache before loading")
+        
         try:
             print("🔄 Loading SDXL model...")
             self.sd_pipeline = DiffusionPipeline.from_pretrained(
@@ -363,8 +368,17 @@ class GenerationManager:
             return True
         except Exception as e:
             print(f"❌ Error loading SDXL model: {e}")
+            # Clear GPU cache before fallback
+            if torch.cuda.is_available():
+                torch.cuda.empty_cache()
+                print("🧹 Cleared GPU cache before fallback")
+            
             print("🔄 Falling back to Stable Diffusion v1.5...")
             try:
+                # Add a small delay to let GPU memory settle
+                import time
+                time.sleep(2)
+                
                 self.sd_pipeline = StableDiffusionPipeline.from_pretrained(
                     "runwayml/stable-diffusion-v1-5",
                     torch_dtype=torch.float16,
@@ -376,7 +390,18 @@ class GenerationManager:
                 return True
             except Exception as e2:
                 print(f"❌ Error loading fallback model: {e2}")
-                return False
+                # Try one more time with CPU fallback
+                try:
+                    print("🔄 Trying CPU fallback...")
+                    self.sd_pipeline = StableDiffusionPipeline.from_pretrained(
+                        "runwayml/stable-diffusion-v1-5",
+                        torch_dtype=torch.float32  # Use float32 for CPU
+                    )
+                    print("✅ SD v1.5 model loaded on CPU as final fallback")
+                    return True
+                except Exception as e3:
+                    print(f"❌ All model loading attempts failed: {e3}")
+                    return False
     
     def _worker(self):
         """Background worker for image generation"""
