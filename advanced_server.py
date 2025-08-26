@@ -1,6 +1,6 @@
 import gradio as gr
 import torch
-from diffusers import StableDiffusionPipeline, EulerDiscreteScheduler
+from diffusers import AutoPipelineForText2Image
 import numpy as np
 from PIL import Image
 import os
@@ -93,50 +93,40 @@ def clear_cuda_memory():
         torch.cuda.synchronize()
 
 def load_models():
-    """Load the AI models for image generation with better error handling"""
+    """Load the AI models for image generation with simple SDXL Turbo"""
     global sd_pipeline
     
-    print("Loading lightweight Stable Diffusion model...")
+    print("Loading SDXL Turbo model...")
     
     try:
         # Clear CUDA memory first
         clear_cuda_memory()
         
-        # Use a smaller model for multiple concurrent users
-        model_id = "CompVis/stable-diffusion-v1-4"
-        
-        # Load with memory optimization for multiple users
-        sd_pipeline = StableDiffusionPipeline.from_pretrained(
-            model_id, 
-            torch_dtype=torch.float16,
-            safety_checker=None,  # Disable safety checker to save memory
-            requires_safety_checker=False
+        # Simple SDXL Turbo loading
+        sd_pipeline = AutoPipelineForText2Image.from_pretrained(
+            "stabilityai/sdxl-turbo", 
+            torch_dtype=torch.float16, 
+            variant="fp16"
         )
         
         if torch.cuda.is_available():
-            # Enable memory optimization for multiple concurrent users
-            sd_pipeline.enable_attention_slicing(slice_size="max")
             sd_pipeline = sd_pipeline.to("cuda")
-            
             # Clear memory after loading
             clear_cuda_memory()
             
-        print("✓ Lightweight Stable Diffusion v1.4 loaded for multiple users")
+        print("✓ SDXL Turbo loaded successfully")
         
     except Exception as e:
-        print(f"✗ Failed to load Stable Diffusion 2.1: {e}")
+        print(f"✗ Failed to load SDXL Turbo: {e}")
         print("Trying to load with CPU fallback...")
         
         try:
             # Try loading on CPU as fallback
-            sd_pipeline = StableDiffusionPipeline.from_pretrained(
-                model_id, 
-                torch_dtype=torch.float32,
-                safety_checker=None,
-                requires_safety_checker=False
+            sd_pipeline = AutoPipelineForText2Image.from_pretrained(
+                "stabilityai/sdxl-turbo", 
+                torch_dtype=torch.float32
             )
-            sd_pipeline.enable_attention_slicing(slice_size="max")
-            print("✓ Lightweight Stable Diffusion v1.4 loaded on CPU (slower but functional)")
+            print("✓ SDXL Turbo loaded on CPU (slower but functional)")
             
         except Exception as e2:
             print(f"✗ CPU fallback also failed: {e2}")
@@ -405,6 +395,9 @@ with gr.Blocks(
             # Progress tracking
             progress_bar = gr.Progress()
             
+            # Manual refresh button
+            refresh_btn = gr.Button("🔄 Check Status", variant="secondary")
+            
             # Submit section
             gr.Markdown("### 3. Submit Image")
             submit_btn = gr.Button("📤 Submit Image", variant="secondary")
@@ -473,24 +466,18 @@ with gr.Blocks(
         outputs=[generation_status, current_generation_id]
     )
     
-    # Auto-refresh status
-    demo.load(
-        fn=lambda: None,
-        outputs=None,
-        every=2
-    )
+    # Manual refresh button for status checking
+    refresh_btn = gr.Button("🔄 Check Status", variant="secondary")
     
-    # Status checking with auto-refresh
-    def auto_check_status(generation_id):
+    def manual_refresh_status(generation_id):
         if generation_id:
             return handle_status_check(generation_id)
         return None, "No generation in progress", 0
     
-    demo.load(
-        fn=auto_check_status,
+    refresh_btn.click(
+        fn=manual_refresh_status,
         inputs=[current_generation_id],
-        outputs=[image_display, generation_status, progress_bar],
-        every=2
+        outputs=[image_display, generation_status, progress_bar]
     )
     
     submit_btn.click(
@@ -500,12 +487,6 @@ with gr.Blocks(
     )
     
     stats_btn.click(
-        fn=handle_stats,
-        outputs=[stats_display]
-    )
-    
-    # Initial stats load
-    demo.load(
         fn=handle_stats,
         outputs=[stats_display]
     )
