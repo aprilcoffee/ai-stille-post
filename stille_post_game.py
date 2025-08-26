@@ -14,10 +14,9 @@ import torch
 
 # Initialize game state
 game_state = {
-    'current_stage': 'waiting',  # waiting, initial, generation, showing
-    'stage_round': 1,  # Which round we're in
-    'initial_images': [],
-    'shuffled_images': [],
+    'current_round': 1,  # Which round we're in
+    'game_status': 'waiting',  # waiting, active
+    'current_prompt_images': [],  # Images from previous round to use as prompts
     'submitted_count': 0,
     'total_players': 0
 }
@@ -80,10 +79,11 @@ class GenerationManager:
                     # Save generated image
                     timestamp = int(time.time())
                     filename = f"generated_{group}_{session_id}_{timestamp}.png"
-                    filepath = f"stage_2_generation/{filename}"
+                    current_round = game_state['current_round']
+                    filepath = f"round_{current_round}_generated/{filename}"
                     
                     # Ensure directory exists
-                    os.makedirs("stage_2_generation", exist_ok=True)
+                    os.makedirs(f"round_{current_round}_generated", exist_ok=True)
                     
                     image.save(filepath)
                     
@@ -124,16 +124,18 @@ generation_manager = GenerationManager()
 def create_game_directories():
     """Create all necessary directories for the game"""
     directories = [
-        "stage_1_initial",
-        "stage_2_generation", 
-        "stage_3_showing",
+        "round_1_generated",
+        "round_2_generated", 
+        "round_3_generated",
+        "round_4_generated",
+        "round_5_generated",
         "submitted_images"
     ]
     for directory in directories:
         os.makedirs(directory, exist_ok=True)
     print("✅ Game directories created")
 
-# Load initial images
+# Load initial images for Round 1
 def get_initial_images():
     """Load and shuffle initial images from initual_image folder"""
     initial_folder = "initual_image"
@@ -155,11 +157,38 @@ def get_initial_images():
     print(f"✅ Loaded {len(image_files)} initial images")
     return image_files
 
-# Shuffle initial images for distribution
-def shuffle_initial_images():
-    """Shuffle initial images for distribution to players"""
-    initial_images = get_initial_images()
-    if not initial_images:
+# Get prompt images for current round
+def get_prompt_images_for_round(round_number):
+    """Get images from previous round to use as prompts for current round"""
+    if round_number == 1:
+        # Round 1: Use initial images
+        return get_initial_images()
+    else:
+        # Round N: Use generated images from previous round
+        previous_round_folder = f"round_{round_number-1}_generated"
+        if not os.path.exists(previous_round_folder):
+            print(f"❌ Previous round folder '{previous_round_folder}' not found")
+            return []
+        
+        image_files = []
+        for file in os.listdir(previous_round_folder):
+            if file.lower().endswith(('.png', '.jpg', '.jpeg')):
+                image_files.append(os.path.join(previous_round_folder, file))
+        
+        if not image_files:
+            print(f"❌ No images found in '{previous_round_folder}' folder")
+            return []
+        
+        # Shuffle the images
+        random.shuffle(image_files)
+        print(f"✅ Loaded {len(image_files)} images from Round {round_number-1}")
+        return image_files
+
+# Distribute prompt images to players
+def distribute_prompt_images(round_number):
+    """Distribute prompt images to players for current round"""
+    prompt_images = get_prompt_images_for_round(round_number)
+    if not prompt_images:
         return []
     
     # Create copies for each player
@@ -170,49 +199,10 @@ def shuffle_initial_images():
     # Distribute images cyclically
     distributed_images = []
     for i in range(player_count):
-        image_index = i % len(initial_images)
-        distributed_images.append(initial_images[image_index])
+        image_index = i % len(prompt_images)
+        distributed_images.append(prompt_images[image_index])
     
     random.shuffle(distributed_images)  # Shuffle the distribution order
-    return distributed_images
-
-# Shuffle generated images for showing stage
-def shuffle_generated_images():
-    """Shuffle generated images for the showing stage"""
-    generation_folder = "stage_2_generation"
-    if not os.path.exists(generation_folder):
-        return []
-    
-    # Get all generated images
-    generated_images = []
-    for file in os.listdir(generation_folder):
-        if file.lower().endswith(('.png', '.jpg', '.jpeg')):
-            filepath = os.path.join(generation_folder, file)
-            # Parse filename to get metadata
-            parts = file.replace('.png', '').split('_')
-            if len(parts) >= 3:
-                group = parts[1]
-                session_id = parts[2]
-                generated_images.append({
-                    'filepath': filepath,
-                    'group': group,
-                    'session_id': session_id,
-                    'filename': file
-                })
-    
-    if not generated_images:
-        return []
-    
-    # Shuffle and distribute to players
-    random.shuffle(generated_images)
-    player_count = len(user_sessions)
-    
-    # Distribute images cyclically
-    distributed_images = []
-    for i in range(player_count):
-        image_index = i % len(generated_images)
-        distributed_images.append(generated_images[image_index])
-    
     return distributed_images
 
 # Image resizing utility
@@ -244,15 +234,15 @@ def resize_image_to_canvas(image: Image.Image, target_size: int = 280) -> Image.
     return canvas
 
 # Game control functions
-def advance_stage():
-    """Advance to the next game stage"""
-    current_stage = game_state['current_stage']
+def advance_round():
+    """Advance to the next round"""
+    current_round = game_state['current_round']
     
-    if current_stage == 'waiting':
-        # Start initial stage
-        game_state['current_stage'] = 'initial'
-        game_state['initial_images'] = shuffle_initial_images()
-        game_state['stage_round'] = 1
+    if game_state['game_status'] == 'waiting':
+        # Start Round 1
+        game_state['game_status'] = 'active'
+        game_state['current_round'] = 1
+        game_state['current_prompt_images'] = distribute_prompt_images(1)
         game_state['submitted_count'] = 0
         game_state['total_players'] = len(user_sessions)
         
@@ -262,37 +252,12 @@ def advance_stage():
             user_sessions[session_id]['current_prompt'] = None
             user_sessions[session_id]['current_generation'] = None
         
-        return f"🎮 Stage 1: Initial Stage started! {len(game_state['initial_images'])} images distributed to {len(user_sessions)} players"
+        return f"🎮 Round 1 started! {len(game_state['current_prompt_images'])} initial images distributed to {len(user_sessions)} players"
     
-    elif current_stage == 'initial':
-        # Move to generation stage
-        game_state['current_stage'] = 'generating'
-        game_state['submitted_count'] = 0
-        
-        # Reset submission status for generation stage
-        for session_id in user_sessions:
-            user_sessions[session_id]['has_submitted'] = False
-            user_sessions[session_id]['current_prompt'] = None
-            user_sessions[session_id]['current_generation'] = None
-        
-        return f"🎨 Stage 2: Generation Stage started! Players can now generate AI images"
-    
-    elif current_stage == 'generating':
-        # Move to showing stage
-        game_state['current_stage'] = 'showing'
-        game_state['shuffled_images'] = shuffle_generated_images()
-        game_state['submitted_count'] = 0
-        
-        # Reset submission status for showing stage
-        for session_id in user_sessions:
-            user_sessions[session_id]['has_submitted'] = False
-        
-        return f"🎭 Stage 3: Showing Stage started! {len(game_state['shuffled_images'])} images shuffled and distributed"
-    
-    elif current_stage == 'showing':
-        # Start new round - back to generation stage
-        game_state['current_stage'] = 'generating'
-        game_state['stage_round'] += 1
+    else:
+        # Advance to next round
+        game_state['current_round'] += 1
+        game_state['current_prompt_images'] = distribute_prompt_images(game_state['current_round'])
         game_state['submitted_count'] = 0
         
         # Reset submission status for new round
@@ -301,14 +266,13 @@ def advance_stage():
             user_sessions[session_id]['current_prompt'] = None
             user_sessions[session_id]['current_generation'] = None
         
-        return f"🔄 Round {game_state['stage_round']}: Generation Stage started! New round begins"
+        return f"🔄 Round {game_state['current_round']} started! Using images from Round {game_state['current_round']-1} as prompts"
 
 def reset_game():
     """Reset the game to waiting state"""
-    game_state['current_stage'] = 'waiting'
-    game_state['stage_round'] = 1
-    game_state['initial_images'] = []
-    game_state['shuffled_images'] = []
+    game_state['game_status'] = 'waiting'
+    game_state['current_round'] = 1
+    game_state['current_prompt_images'] = []
     game_state['submitted_count'] = 0
     game_state['total_players'] = 0
     
@@ -357,8 +321,8 @@ def create_session(group: int) -> str:
 
 def handle_generate(prompt, group, session_id):
     """Handle image generation request"""
-    if game_state['current_stage'] not in ['initial', 'generating']:
-        return session_id, None, f"Game is in '{game_state['current_stage']}' stage. Please wait for the server to advance to generation stage."
+    if game_state['game_status'] != 'active':
+        return session_id, None, "Game is not active. Please wait for the server to start the game."
     
     if not prompt.strip():
         return session_id, None, "Please enter a prompt."
@@ -381,29 +345,29 @@ def handle_generate(prompt, group, session_id):
 
 def handle_submit(session_id, generation_id):
     """Handle image submission"""
-    if game_state['current_stage'] not in ['initial', 'generating']:
-        return session_id, "Game is not in submission phase. Please wait for the server to start the game."
+    if game_state['game_status'] != 'active':
+        return session_id, "Game is not active. Please wait for the server to start the game."
     
     if not session_id or session_id not in user_sessions:
         return session_id, "Session expired. Please select a group again."
     
     if user_sessions[session_id].get('has_submitted', False):
-        return session_id, "You have already submitted an image for this round. Wait for next stage."
+        return session_id, "You have already submitted an image for this round. Wait for next round."
     
     session = user_sessions[session_id]
-    stage = game_state['current_stage']
+    current_round = game_state['current_round']
     
-    if stage == 'initial':
-        # Submit initial image
-        if game_state['initial_images']:
-            user_index = list(user_sessions.keys()).index(session_id) % len(game_state['initial_images'])
-            if user_index < len(game_state['initial_images']):
-                source_path = game_state['initial_images'][user_index]
+    if current_round == 1:
+        # Submit initial image (Round 1)
+        if game_state['current_prompt_images']:
+            user_index = list(user_sessions.keys()).index(session_id) % len(game_state['current_prompt_images'])
+            if user_index < len(game_state['current_prompt_images']):
+                source_path = game_state['current_prompt_images'][user_index]
                 if os.path.exists(source_path):
-                    # Copy to stage_1_initial folder
+                    # Copy to round_1_generated folder
                     timestamp = int(time.time())
                     filename = f"initial_{session['group']}_{session_id}_{timestamp}.png"
-                    dest_path = f"stage_1_initial/{filename}"
+                    dest_path = f"round_1_generated/{filename}"
                     
                     shutil.copy2(source_path, dest_path)
                     
@@ -419,8 +383,8 @@ def handle_submit(session_id, generation_id):
         
         return session_id, "❌ Error: No initial image available"
     
-    elif stage == 'generating':
-        # Submit generated image
+    else:
+        # Submit generated image (Round N)
         if not generation_id:
             return session_id, "❌ No generation in progress"
         
@@ -463,94 +427,47 @@ def poll_generation_status(generation_id):
 def update_game_status(session_id):
     """Update game status based on current game stage"""
     if not session_id or session_id not in user_sessions:
-        return "Session expired", None, None
+        return "Session expired"
     
-    stage = game_state['current_stage']
+    game_status = game_state['game_status']
+    current_round = game_state['current_round']
     session = user_sessions[session_id]
     
-    if stage == 'waiting':
-        return "⏸️ Waiting for server to start the game... (Server needs to click 'Next Stage')", None, None
+    if game_status == 'waiting':
+        return "⏸️ Waiting for server to start the game... (Server needs to click 'Next Round')"
     
-    elif stage == 'initial':
+    elif game_status == 'active':
         if session.get('has_submitted', False):
-            return "✅ Initial image submitted! Waiting for other players...", None, None
+            return f"✅ Round {current_round} image submitted! Waiting for other players..."
         else:
-            # Show initial image to this user
-            if game_state.get('initial_images'):
-                user_index = list(user_sessions.keys()).index(session_id) % len(game_state['initial_images'])
-                if user_index < len(game_state['initial_images']):
-                    image_path = game_state['initial_images'][user_index]
-                    if os.path.exists(image_path):
-                        try:
-                            image = Image.open(image_path)
-                            resized_image = resize_image_to_canvas(image)
-                            return "🎨 Here's your initial image! Submit it when ready.", resized_image, None
-                        except Exception as e:
-                            print(f"Error loading initial image {image_path}: {e}")
-                            return "🎨 Error loading initial image. Please contact admin.", None, None
-            
-            return "🎨 Waiting for initial image...", None, None
+            if current_round == 1:
+                return "🎨 Here's your initial image! Submit it when ready."
+            else:
+                return f"🎨 Round {current_round}: Generate images based on the prompt image! Submit your best one."
     
-    elif stage == 'generating':
-        if session.get('has_submitted', False):
-            return "✅ Image submitted! Waiting for other players...", None, None
-        else:
-            # Show prompt image if available
-            prompt_image = None
-            if session.get('current_prompt'):
-                # Create a properly sized prompt image
-                from PIL import ImageDraw, ImageFont
-                img = Image.new('RGB', (280, 280), color='white')
-                draw = ImageDraw.Draw(img)
+    return "Unknown status"
+
+def load_prompt_image(session_id):
+    """Load prompt image for current round (only called when needed)"""
+    if not session_id or session_id not in user_sessions:
+        return None
+    
+    if game_state['game_status'] != 'active':
+        return None
+    
+    current_round = game_state['current_round']
+    
+    if game_state.get('current_prompt_images'):
+        user_index = list(user_sessions.keys()).index(session_id) % len(game_state['current_prompt_images'])
+        if user_index < len(game_state['current_prompt_images']):
+            image_path = game_state['current_prompt_images'][user_index]
+            if os.path.exists(image_path):
                 try:
-                    font = ImageFont.truetype("arial.ttf", 16)
-                except:
-                    font = ImageFont.load_default()
-                
-                # Wrap text
-                text = session['current_prompt']
-                lines = []
-                words = text.split()
-                current_line = ""
-                for word in words:
-                    test_line = current_line + " " + word if current_line else word
-                    if draw.textlength(test_line, font=font) < 260:
-                        current_line = test_line
-                    else:
-                        if current_line:
-                            lines.append(current_line)
-                        current_line = word
-                if current_line:
-                    lines.append(current_line)
-                
-                # Draw text centered
-                y = 40
-                for line in lines[:10]:  # Limit to 10 lines
-                    # Center the text
-                    text_width = draw.textlength(line, font=font)
-                    x = (280 - text_width) // 2
-                    draw.text((x, y), line, fill='black', font=font)
-                    y += 25
-                
-                prompt_image = img
-            
-            return "🎨 Generate multiple images and submit your best one!", prompt_image, None
-    
-    elif stage == 'showing':
-        # Show shuffled image to this user
-        if game_state['shuffled_images']:
-            # Get image for this user's position
-            user_index = list(user_sessions.keys()).index(session_id) % len(game_state['shuffled_images'])
-            if user_index < len(game_state['shuffled_images']):
-                image_data = game_state['shuffled_images'][user_index]
-                if 'filepath' in image_data and os.path.exists(image_data['filepath']):
-                    image = Image.open(image_data['filepath'])
-                    resized_image = resize_image_to_canvas(image)
-                    return f"🎭 Here's your shuffled image! (Group {image_data.get('group', 'Unknown')})", resized_image, None
-        
-        return "🎭 Viewing shuffled images from other players...", None, None
-    
-    return "Unknown stage", None, None
+                    image = Image.open(image_path)
+                    return resize_image_to_canvas(image)
+                except Exception as e:
+                    print(f"Error loading prompt image {image_path}: {e}")
+    return None
 
 # Create Gradio interface
 def create_interface():
@@ -596,8 +513,8 @@ def create_interface():
             with gr.Row():
                 with gr.Column(scale=1):
                     gr.Markdown("### Game Control")
-                    stage_info = gr.Textbox(label="Current Stage", value="⏸️ Waiting for game to start...", interactive=False)
-                    advance_btn = gr.Button("🚀 Next Stage", variant="primary", size="lg")
+                    stage_info = gr.Textbox(label="Current Round", value="⏸️ Waiting for game to start...", interactive=False)
+                    advance_btn = gr.Button("🚀 Next Round", variant="primary", size="lg")
                     gr.Markdown("### Game Statistics")
                     stats_display = gr.Textbox(label="Statistics", value="No active sessions", interactive=False, lines=3)
                 with gr.Column(scale=1):
@@ -617,9 +534,9 @@ def create_interface():
             session_state = gr.State("")
         
         # Generate Image and Status section
-        gr.Markdown("### 2. Generate Image")
         with gr.Row():
             with gr.Column(scale=1):
+                gr.Markdown("### 2. Generate Image")
                 prompt_input = gr.Textbox(label="Describe your image", placeholder="A serene landscape with mountains and a lake...", lines=3)
                 generate_btn = gr.Button("🚀 Generate Image", variant="primary")
                 current_generation_id = gr.State("")
@@ -665,6 +582,10 @@ def create_interface():
             fn=lambda x: f"✅ Joined Group {x}",
             inputs=[group_selector],
             outputs=[game_status]
+        ).then(
+            fn=load_prompt_image,
+            inputs=[session_state],
+            outputs=[prompt_image_display]
         )
         
         generate_btn.click(
@@ -686,7 +607,7 @@ def create_interface():
         stage_timer.tick(
             fn=update_game_status,
             inputs=[session_state],
-            outputs=[game_status, prompt_image_display, generated_image_display]
+            outputs=[game_status]
         )
         
         submit_btn.click(
@@ -697,7 +618,7 @@ def create_interface():
         
         # Server control events
         advance_btn.click(
-            fn=advance_stage,
+            fn=advance_round,
             outputs=[stage_info]
         ).then(
             fn=get_game_stats,
@@ -705,6 +626,10 @@ def create_interface():
         ).then(
             fn=get_active_players,
             outputs=[players_display]
+        ).then(
+            fn=load_prompt_image,
+            inputs=[session_state],
+            outputs=[prompt_image_display]
         )
         
         reset_btn.click(
