@@ -96,34 +96,35 @@ def load_models():
     """Load the AI models for image generation with better error handling"""
     global sd_pipeline
     
-    print("Loading Stable Diffusion model...")
+    print("Loading lightweight Stable Diffusion model...")
     
     try:
         # Clear CUDA memory first
         clear_cuda_memory()
         
-        model_id = "stabilityai/stable-diffusion-2-1"
-        scheduler = EulerDiscreteScheduler.from_pretrained(model_id, subfolder="scheduler")
+        # Use a lighter model - CompVis/stable-diffusion-v1-4 is more memory efficient
+        model_id = "CompVis/stable-diffusion-v1-4"
         
-        # Load with memory optimization
+        # Load with maximum memory optimization
         sd_pipeline = StableDiffusionPipeline.from_pretrained(
             model_id, 
-            scheduler=scheduler, 
             torch_dtype=torch.float16,
             safety_checker=None,  # Disable safety checker to save memory
-            requires_safety_checker=False
+            requires_safety_checker=False,
+            revision="fp16"  # Use fp16 revision for less memory
         )
         
         if torch.cuda.is_available():
-            # Enable memory efficient attention
-            sd_pipeline.enable_attention_slicing()
+            # Enable maximum memory optimization
+            sd_pipeline.enable_attention_slicing(slice_size="max")
             sd_pipeline.enable_sequential_cpu_offload()
+            sd_pipeline.enable_model_cpu_offload()
             sd_pipeline = sd_pipeline.to("cuda")
             
             # Clear memory after loading
             clear_cuda_memory()
             
-        print("✓ Stable Diffusion 2.1 loaded successfully")
+        print("✓ Lightweight Stable Diffusion v1.4 loaded successfully")
         
     except Exception as e:
         print(f"✗ Failed to load Stable Diffusion 2.1: {e}")
@@ -133,13 +134,13 @@ def load_models():
             # Try loading on CPU as fallback
             sd_pipeline = StableDiffusionPipeline.from_pretrained(
                 model_id, 
-                scheduler=scheduler, 
                 torch_dtype=torch.float32,
                 safety_checker=None,
-                requires_safety_checker=False
+                requires_safety_checker=False,
+                revision="fp16"
             )
-            sd_pipeline.enable_attention_slicing()
-            print("✓ Stable Diffusion 2.1 loaded on CPU (slower but functional)")
+            sd_pipeline.enable_attention_slicing(slice_size="max")
+            print("✓ Lightweight Stable Diffusion v1.4 loaded on CPU (slower but functional)")
             
         except Exception as e2:
             print(f"✗ CPU fallback also failed: {e2}")
@@ -157,15 +158,15 @@ def generate_image_with_progress(generation_id: str):
         # Clear memory before generation
         clear_cuda_memory()
         
-        # Generate image with error handling
+        # Generate image with error handling and reduced memory usage
         with torch.no_grad():
             image = sd_pipeline(
                 prompt=generation_info['prompt'],
                 negative_prompt=generation_info['negative_prompt'],
-                num_inference_steps=generation_info['steps'],
+                num_inference_steps=min(generation_info['steps'], 30),  # Limit steps for memory
                 guidance_scale=generation_info['guidance'],
-                width=512,
-                height=512
+                width=384,  # Smaller image size for less memory
+                height=384
             ).images[0]
         
         generation_manager.update_progress(generation_id, 100)
@@ -217,7 +218,7 @@ def select_group(group: int) -> Tuple[str, str]:
     return f"Group {group} selected. Session created.", session_id
 
 def generate_image(prompt: str, group: int, session_id: str, 
-                  negative_prompt: str = "", steps: int = 50, 
+                  negative_prompt: str = "", steps: int = 20, 
                   guidance: float = 7.5) -> Tuple[str, str, gr.Progress]:
     """Generate an image with progress tracking"""
     
@@ -390,8 +391,8 @@ with gr.Blocks(
             
             with gr.Row():
                 steps_slider = gr.Slider(
-                    minimum=10, maximum=100, value=50, step=5,
-                    label="Steps"
+                    minimum=10, maximum=30, value=20, step=5,
+                    label="Steps (max 30 for memory efficiency)"
                 )
                 guidance_slider = gr.Slider(
                     minimum=1.0, maximum=20.0, value=7.5, step=0.5,
