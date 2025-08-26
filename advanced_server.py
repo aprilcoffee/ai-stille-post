@@ -102,10 +102,10 @@ def load_models():
         # Clear CUDA memory first
         clear_cuda_memory()
         
-        # Use a lighter model - CompVis/stable-diffusion-v1-4 is more memory efficient
+        # Use a smaller model for multiple concurrent users
         model_id = "CompVis/stable-diffusion-v1-4"
         
-        # Load with maximum memory optimization
+        # Load with memory optimization for multiple users
         sd_pipeline = StableDiffusionPipeline.from_pretrained(
             model_id, 
             torch_dtype=torch.float16,
@@ -115,16 +115,15 @@ def load_models():
         )
         
         if torch.cuda.is_available():
-            # Enable maximum memory optimization
+            # Enable memory optimization for multiple concurrent users
             sd_pipeline.enable_attention_slicing(slice_size="max")
             sd_pipeline.enable_sequential_cpu_offload()
-            sd_pipeline.enable_model_cpu_offload()
             sd_pipeline = sd_pipeline.to("cuda")
             
             # Clear memory after loading
             clear_cuda_memory()
             
-        print("✓ Lightweight Stable Diffusion v1.4 loaded successfully")
+        print("✓ Lightweight Stable Diffusion v1.4 loaded for multiple users")
         
     except Exception as e:
         print(f"✗ Failed to load Stable Diffusion 2.1: {e}")
@@ -158,14 +157,14 @@ def generate_image_with_progress(generation_id: str):
         # Clear memory before generation
         clear_cuda_memory()
         
-        # Generate image with error handling and reduced memory usage
+        # Generate image with memory-efficient settings for multiple users
         with torch.no_grad():
             image = sd_pipeline(
                 prompt=generation_info['prompt'],
                 negative_prompt=generation_info['negative_prompt'],
                 num_inference_steps=min(generation_info['steps'], 30),  # Limit steps for memory
                 guidance_scale=generation_info['guidance'],
-                width=384,  # Smaller image size for less memory
+                width=384,  # Smaller size for multiple users
                 height=384
             ).images[0]
         
@@ -218,7 +217,7 @@ def select_group(group: int) -> Tuple[str, str]:
     return f"Group {group} selected. Session created.", session_id
 
 def generate_image(prompt: str, group: int, session_id: str, 
-                  negative_prompt: str = "", steps: int = 20, 
+                  negative_prompt: str = "", steps: int = 25, 
                   guidance: float = 7.5) -> Tuple[str, str, gr.Progress]:
     """Generate an image with progress tracking"""
     
@@ -391,8 +390,8 @@ with gr.Blocks(
             
             with gr.Row():
                 steps_slider = gr.Slider(
-                    minimum=10, maximum=30, value=20, step=5,
-                    label="Steps (max 30 for memory efficiency)"
+                    minimum=10, maximum=30, value=25, step=5,
+                    label="Steps (optimized for multiple users)"
                 )
                 guidance_slider = gr.Slider(
                     minimum=1.0, maximum=20.0, value=7.5, step=0.5,
