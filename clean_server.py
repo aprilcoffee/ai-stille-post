@@ -1,6 +1,6 @@
 import gradio as gr
 import torch
-from diffusers import StableDiffusionPipeline
+from diffusers import AutoPipelineForText2Image
 from PIL import Image
 import os
 import json
@@ -99,10 +99,10 @@ def cleanup_old_sessions():
         print(f"Cleaned up expired session: {session_id}")
 
 def load_models():
-    """Load Stable Diffusion v1.5 model"""
+    """Load SD Turbo model"""
     global sd_pipeline
     
-    print("Loading Stable Diffusion v1.5 model...")
+    print("Loading SD Turbo model...")
     
     if torch.cuda.is_available():
         gpu_name = torch.cuda.get_device_name(0)
@@ -110,12 +110,11 @@ def load_models():
         print(f"✅ GPU: {gpu_name} ({gpu_memory:.1f}GB)")
     
     try:
-        model_id = "runwayml/stable-diffusion-v1-5"
-        sd_pipeline = StableDiffusionPipeline.from_pretrained(
+        model_id = "stabilityai/sd-turbo"
+        sd_pipeline = AutoPipelineForText2Image.from_pretrained(
             model_id, 
             torch_dtype=torch.float16,
-            safety_checker=None,
-            requires_safety_checker=False
+            variant="fp16"
         )
         
         if torch.cuda.is_available():
@@ -126,12 +125,12 @@ def load_models():
                 print("✓ Enabled xformers memory efficient attention")
             except:
                 print("ℹ️ xformers not available, using standard attention")
-            print("✓ SD v1.5 model loaded on GPU")
+            print("✓ SD Turbo model loaded on GPU")
         else:
-            print("✓ SD v1.5 model loaded on CPU")
+            print("✓ SD Turbo model loaded on CPU")
         
     except Exception as e:
-        print(f"✗ Failed to load model: {e}")
+        print(f"✗ Failed to load SD Turbo model: {e}")
         sd_pipeline = None
 
 def generate_image_worker(generation_id: str):
@@ -143,11 +142,11 @@ def generate_image_worker(generation_id: str):
             raise Exception("Model not loaded")
         
         with torch.no_grad():
-            print(f"🔄 Generating with SD v1.5: {generation_info['prompt'][:50]}...")
+            print(f"🔄 Generating with SD Turbo: {generation_info['prompt'][:50]}...")
             image = sd_pipeline(
                 prompt=generation_info['prompt'],
-                num_inference_steps=20,
-                guidance_scale=7.5,
+                num_inference_steps=1,  # SD Turbo works with just 1 step!
+                guidance_scale=0.0,     # No guidance for maximum speed
                 width=512,
                 height=512
             ).images[0]
