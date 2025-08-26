@@ -286,6 +286,9 @@ with gr.Blocks(
             # Submit
             gr.Markdown("### 3. Submit Image")
             submit_btn = gr.Button("📤 Submit", variant="secondary", size="lg")
+            
+            # Refresh button
+            refresh_btn = gr.Button("🔄 Check Image", variant="secondary")
         
         with gr.Column(scale=1):
             # Image display
@@ -304,38 +307,49 @@ with gr.Blocks(
     
     def handle_generate(prompt, group, session_id):
         if not prompt.strip():
-            return session_id
+            return session_id, None
         if session_id not in user_sessions:
-            return session_id
+            return session_id, None
         if sd_pipeline is None:
-            return session_id
+            return session_id, None
         
         generation_id = generation_manager.start_generation(session_id, prompt, group)
         user_sessions[session_id]['current_generation'] = generation_id
-        return session_id
+        return session_id, generation_id
     
     def handle_submit(session_id, generation_id):
-        if session_id and session_id in user_sessions and generation_id:
-            status = generation_manager.get_generation_status(generation_id)
-            if status['status'] == 'completed' and 'image' in status:
-                timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
-                group = user_sessions[session_id]['group']
-                filename = f"group_{group}_{timestamp}.png"
-                filepath = os.path.join(output_dir, filename)
-                status['image'].save(filepath)
-                
-                submission = {
-                    'session_id': session_id,
-                    'generation_id': generation_id,
-                    'group': group,
-                    'prompt': status['prompt'],
-                    'filename': filename,
-                    'filepath': filepath,
-                    'submitted_at': datetime.now().isoformat()
-                }
-                submitted_images.append(submission)
-                with open(os.path.join(output_dir, 'submissions.json'), 'w') as f:
-                    json.dump(submitted_images, f, indent=2)
+        if not session_id or session_id not in user_sessions:
+            return session_id
+        if not generation_id:
+            return session_id
+            
+        status = generation_manager.get_generation_status(generation_id)
+        if status['status'] != 'completed' or 'image' not in status:
+            return session_id
+            
+        # Save the image
+        timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
+        group = user_sessions[session_id]['group']
+        filename = f"group_{group}_{timestamp}.png"
+        filepath = os.path.join(output_dir, filename)
+        status['image'].save(filepath)
+        
+        # Record submission
+        submission = {
+            'session_id': session_id,
+            'generation_id': generation_id,
+            'group': group,
+            'prompt': status['prompt'],
+            'filename': filename,
+            'filepath': filepath,
+            'submitted_at': datetime.now().isoformat()
+        }
+        submitted_images.append(submission)
+        
+        # Save submission log
+        with open(os.path.join(output_dir, 'submissions.json'), 'w') as f:
+            json.dump(submitted_images, f, indent=2)
+            
         return session_id
     
     def auto_check_status(generation_id):
@@ -356,7 +370,7 @@ with gr.Blocks(
     generate_btn.click(
         fn=handle_generate,
         inputs=[prompt_input, group_selector, session_state],
-        outputs=[current_generation_id]
+        outputs=[session_state, current_generation_id]
     ).then(
         fn=auto_check_status,
         inputs=[current_generation_id],
@@ -369,8 +383,7 @@ with gr.Blocks(
         outputs=[session_state]
     )
     
-    # Manual refresh button (hidden but functional)
-    refresh_btn = gr.Button("🔄", visible=False)
+    # Manual refresh button
     refresh_btn.click(
         fn=auto_check_status,
         inputs=[current_generation_id],
