@@ -85,15 +85,18 @@ class ConceptTracker:
         except Exception as e:
             print(f"❌ Error saving concept data: {e}")
     
-    def create_new_concept(self, initial_image_path: str, round_number: int = 1, group: int = 0) -> str:
+    def create_new_concept(self, initial_image_path: str, round_number: int = 0, group: int = 0) -> str:
         """Create a new concept and organize the initial image"""
         self.concept_counter += 1
         concept_id = f"concept_{self.concept_counter:03d}"
         
-        # Create concept folder within session folder
-        if self.current_session_folder:
-            concept_folder = os.path.join(self.current_session_folder, concept_id)
-        elif self.concepts_folder:
+        # Create concept folder within concepts folder
+        if self.concepts_folder:
+            concept_folder = os.path.join(self.concepts_folder, concept_id)
+        elif self.current_session_folder:
+            # Fallback: create concepts folder and then concept folder
+            self.concepts_folder = os.path.join(self.current_session_folder, "concepts")
+            os.makedirs(self.concepts_folder, exist_ok=True)
             concept_folder = os.path.join(self.concepts_folder, concept_id)
         else:
             print("❌ No session folder or concepts folder set")
@@ -101,28 +104,17 @@ class ConceptTracker:
         
         os.makedirs(concept_folder, exist_ok=True)
         
-        # Copy initial image to concept folder with new naming convention
+        # Track the initial image without duplicating it
         if os.path.exists(initial_image_path):
-            timestamp = int(time.time())
-            filename = f"stage_{round_number}_group_{group}_{timestamp}.png"
-            dest_path = os.path.join(concept_folder, filename)
-            shutil.copy2(initial_image_path, dest_path)
-            
-            # Also copy to main generated_images folder
-            main_dest_path = os.path.join("generated_images", filename)
-            shutil.copy2(initial_image_path, main_dest_path)
-            
-            # Track this image
+            # Track this image - it's already saved in the appropriate folder
             self.image_to_concept[initial_image_path] = concept_id
-            self.image_to_concept[dest_path] = concept_id
-            self.image_to_concept[main_dest_path] = concept_id
         
         # Store concept info
         self.concepts[concept_id] = {
             'created_round': round_number,
             'initial_image': initial_image_path,
             'folder': concept_folder,
-            'images': [dest_path] if os.path.exists(initial_image_path) else [],
+            'images': [initial_image_path] if os.path.exists(initial_image_path) else [],
             'last_updated': time.time(),
             'group': group
         }
@@ -137,39 +129,18 @@ class ConceptTracker:
             print(f"❌ Concept {concept_id} not found")
             return False
         
-        concept_folder = self.concepts[concept_id]['folder']
-        timestamp = int(time.time())
-        filename = f"stage_{round_number}_group_{group}_{timestamp}.png"
-        dest_path = os.path.join(concept_folder, filename)
-        
-        # Ensure concept folder exists
-        os.makedirs(concept_folder, exist_ok=True)
-        
-        # Copy image to concept folder
+        # Track the image without duplicating it
         if os.path.exists(image_path):
             try:
-                shutil.copy2(image_path, dest_path)
-                
-                # Also copy to main generated_images folder if it exists
-                if current_session_image_folder:
-                    main_dest_path = os.path.join(f"{current_session_image_folder}/generated_images", filename)
-                    os.makedirs(f"{current_session_image_folder}/generated_images", exist_ok=True)
-                    shutil.copy2(image_path, main_dest_path)
-                else:
-                    main_dest_path = os.path.join("generated_images", filename)
-                    shutil.copy2(image_path, main_dest_path)
-                
-                # Track this image
+                # Track this image - it's already saved in the appropriate folder
                 self.image_to_concept[image_path] = concept_id
-                self.image_to_concept[dest_path] = concept_id
-                self.image_to_concept[main_dest_path] = concept_id
                 
                 # Update concept info
-                self.concepts[concept_id]['images'].append(dest_path)
+                self.concepts[concept_id]['images'].append(image_path)
                 self.concepts[concept_id]['last_updated'] = time.time()
                 
                 self.save_concept_data()
-                print(f"✅ Added image to concept {concept_id}: {dest_path}")
+                print(f"✅ Added image to concept {concept_id}: {image_path}")
                 return True
             except Exception as e:
                 print(f"❌ Error adding image to concept: {e}")
@@ -186,6 +157,76 @@ class ConceptTracker:
         if concept_id in self.concepts:
             return self.concepts[concept_id]['images']
         return []
+    
+    def replace_image_in_concept(self, new_image_path: str, concept_id: str, round_number: int, group: int):
+        """Replace the initial image in a concept (for initial stage)"""
+        if concept_id not in self.concepts:
+            print(f"❌ Concept {concept_id} not found")
+            return False
+        
+        # Update concept info with new image
+        if os.path.exists(new_image_path):
+            try:
+                # Update concept info - replace the first image (initial image)
+                if self.concepts[concept_id]['images']:
+                    # Remove old image from tracking
+                    old_image = self.concepts[concept_id]['images'][0]
+                    if old_image in self.image_to_concept:
+                        del self.image_to_concept[old_image]
+                    
+                    # Replace with new image
+                    self.concepts[concept_id]['images'][0] = new_image_path
+                else:
+                    # If no images exist, add as first image
+                    self.concepts[concept_id]['images'].append(new_image_path)
+                
+                # Update tracking
+                self.image_to_concept[new_image_path] = concept_id
+                self.concepts[concept_id]['last_updated'] = time.time()
+                
+                self.save_concept_data()
+                print(f"✅ Replaced initial image in concept {concept_id}: {new_image_path}")
+                return True
+            except Exception as e:
+                print(f"❌ Error replacing image in concept: {e}")
+                return False
+        
+        return False
+    
+    def replace_last_image_in_concept(self, new_image_path: str, concept_id: str, round_number: int, group: int):
+        """Replace the last image in a concept (for active rounds)"""
+        if concept_id not in self.concepts:
+            print(f"❌ Concept {concept_id} not found")
+            return False
+        
+        # Update concept info with new image
+        if os.path.exists(new_image_path):
+            try:
+                # Update concept info - replace the last image
+                if self.concepts[concept_id]['images']:
+                    # Remove old image from tracking
+                    old_image = self.concepts[concept_id]['images'][-1]
+                    if old_image in self.image_to_concept:
+                        del self.image_to_concept[old_image]
+                    
+                    # Replace with new image
+                    self.concepts[concept_id]['images'][-1] = new_image_path
+                else:
+                    # If no images exist, add as first image
+                    self.concepts[concept_id]['images'].append(new_image_path)
+                
+                # Update tracking
+                self.image_to_concept[new_image_path] = concept_id
+                self.concepts[concept_id]['last_updated'] = time.time()
+                
+                self.save_concept_data()
+                print(f"✅ Replaced last image in concept {concept_id}: {new_image_path}")
+                return True
+            except Exception as e:
+                print(f"❌ Error replacing image in concept: {e}")
+                return False
+        
+        return False
     
     def get_all_concepts(self) -> Dict:
         """Get all concept information"""
@@ -292,22 +333,27 @@ class GenerationManager:
                         guidance_scale=7.5
                     ).images[0]
                     
-                    # Save generated image with new naming convention
+                    # Save generated image with unified naming convention
                     timestamp = int(time.time())
                     current_round = game_state['current_round']
+                    
+                    # Use unified naming: stage_{round}_group_{group}_{timestamp}.png
                     filename = f"stage_{current_round}_group_{group}_{timestamp}.png"
                     
-                    # Save to main generated images folder first
-                    main_filepath = f"{current_session_image_folder}/generated_images/{filename}"
-                    os.makedirs(f"{current_session_image_folder}/generated_images", exist_ok=True)
-                    image.save(main_filepath, format='PNG')
-                    
-                    # Also save to round-specific folder for compatibility
-                    round_filepath = f"{current_session_image_folder}/round_{current_round}_generated/{filename}"
-                    os.makedirs(f"{current_session_image_folder}/round_{current_round}_generated", exist_ok=True)
-                    shutil.copy2(main_filepath, round_filepath)
-                    
-                    filepath = main_filepath  # Use main filepath for tracking
+                    if current_round == 0:
+                        # Initial stage: save to round_0_generated folder
+                        main_filepath = f"{current_session_image_folder}/round_0_generated/{filename}"
+                        os.makedirs(f"{current_session_image_folder}/round_0_generated", exist_ok=True)
+                        image.save(main_filepath, format='PNG')
+                        filepath = main_filepath
+                        print(f"✅ Saved round 0 image: {filename}")
+                    else:
+                        # Active rounds: save to generated_images folder only
+                        main_filepath = f"{current_session_image_folder}/generated_images/{filename}"
+                        os.makedirs(f"{current_session_image_folder}/generated_images", exist_ok=True)
+                        image.save(main_filepath, format='PNG')
+                        filepath = main_filepath
+                        print(f"✅ Saved round {current_round} image: {filename}")
                     
                     self.generations[generation_id] = {
                         'status': 'completed',
@@ -352,15 +398,9 @@ def create_game_directories():
     # Create all subdirectories within the main image folder
     directories = [
         main_image_folder,
-        f"{main_image_folder}/initial_generation",  # Free generation before game starts
-        f"{main_image_folder}/round_1_generated",
-        f"{main_image_folder}/round_2_generated", 
-        f"{main_image_folder}/round_3_generated",
-        f"{main_image_folder}/round_4_generated",
-        f"{main_image_folder}/round_5_generated",
-        f"{main_image_folder}/submitted_images",
-        f"{main_image_folder}/concepts",
-        f"{main_image_folder}/generated_images"
+        f"{main_image_folder}/round_0_generated",   # Initial generation (Round 0)
+        f"{main_image_folder}/generated_images",    # All generated images from active rounds (Round 1+)
+        f"{main_image_folder}/concepts"             # Concept tracking data
     ]
     
     for directory in directories:
@@ -377,44 +417,7 @@ def create_game_directories():
 # Global variable to store current session image folder
 current_session_image_folder = None
 
-# Load initial images for Round 1 (DEPRECATED - now using initial_generation)
-def get_initial_images():
-    """Load and shuffle initial images from initial_generation folder"""
-    global current_session_image_folder
-    
-    if current_session_image_folder is None:
-        print("❌ No session image folder initialized")
-        return []
-    
-    initial_folder = f"{current_session_image_folder}/initial_generation"
-    if not os.path.exists(initial_folder):
-        print(f"❌ Initial generation folder '{initial_folder}' not found")
-        return []
-    
-    image_files = []
-    for file in os.listdir(initial_folder):
-        if file.lower().endswith(('.png', '.jpg', '.jpeg', '.gif', '.bmp')):
-            filepath = os.path.join(initial_folder, file)
-            # Verify file is readable
-            try:
-                with Image.open(filepath) as img:
-                    # Test if image can be loaded
-                    img.verify()
-                image_files.append(filepath)
-            except Exception as e:
-                print(f"Warning: Skipping corrupted image {file}: {e}")
-    
-    if not image_files:
-        print(f"❌ No valid images found in '{initial_folder}' folder")
-        return []
-    
-    # Sort files by name to ensure consistent ordering for numbered files
-    image_files.sort()
-    
-    # Shuffle the images
-    random.shuffle(image_files)
-    print(f"✅ Loaded {len(image_files)} initial images: {[os.path.basename(f) for f in image_files]}")
-    return image_files
+
 
 def get_placeholder_image():
     """Get the placeholder image from root initual_image folder"""
@@ -442,25 +445,31 @@ def get_prompt_images_for_round(round_number):
         return []
     
     if round_number == 1:
-        # Round 1: Use submitted initial images from initial_generation folder
-        initial_generation_folder = f"{current_session_image_folder}/initial_generation"
-        if os.path.exists(initial_generation_folder):
+        # Round 1: Use submitted initial images from round_0_generated folder
+        round_0_folder = f"{current_session_image_folder}/round_0_generated"
+        print(f"🔍 Looking for round 0 images in: {round_0_folder}")
+        
+        if os.path.exists(round_0_folder):
             submitted_images = []
-            for file in os.listdir(initial_generation_folder):
+            all_files = os.listdir(round_0_folder)
+            print(f"📁 Found {len(all_files)} files in folder: {all_files}")
+            
+            for file in all_files:
                 if file.lower().endswith(('.png', '.jpg', '.jpeg')):
-                    filepath = os.path.join(initial_generation_folder, file)
+                    filepath = os.path.join(round_0_folder, file)
                     submitted_images.append(filepath)
+                    print(f"   ✅ Found image: {file}")
             
             if submitted_images:
                 # Sort for consistent ordering
                 submitted_images = sorted(submitted_images)
-                print(f"✅ Loaded {len(submitted_images)} submitted initial images for Round 1")
+                print(f"✅ Loaded {len(submitted_images)} submitted round 0 images for Round 1")
                 return submitted_images
             else:
-                print(f"❌ No submitted initial images found in '{initial_generation_folder}'")
+                print(f"❌ No submitted round 0 images found in '{round_0_folder}'")
                 return []
         else:
-            print(f"❌ Initial generation folder '{initial_generation_folder}' not found")
+            print(f"❌ Round 0 folder '{round_0_folder}' not found")
             return []
     else:
         # Round N: Use generated images from previous round
@@ -480,31 +489,17 @@ def get_prompt_images_for_round(round_number):
                 print(f"✅ Loaded {len(image_files)} images from Round {round_number-1} (main folder)")
                 return image_files
         
-        # Fallback to round-specific folder
-        previous_round_folder = f"{current_session_image_folder}/round_{round_number-1}_generated"
-        if not os.path.exists(previous_round_folder):
-            print(f"❌ Previous round folder '{previous_round_folder}' not found")
-            return []
-        
-        image_files = []
-        for file in os.listdir(previous_round_folder):
-            if file.lower().endswith(('.png', '.jpg', '.jpeg')):
-                image_files.append(os.path.join(previous_round_folder, file))
-        
-        if not image_files:
-            print(f"❌ No images found in '{previous_round_folder}' folder")
-            return []
-        
-        # Sort for consistent ordering
-        image_files = sorted(image_files)
-        print(f"✅ Loaded {len(image_files)} images from Round {round_number-1} (fallback)")
-        return image_files
+        # No fallback needed - all images are in the main generated_images folder
+        print(f"❌ No images found for Round {round_number-1} in main folder")
+        return []
 
 # Distribute prompt images to players with rotation
 def distribute_prompt_images(round_number):
     """Distribute prompt images to players for current round with rotation"""
+    print(f"🔄 Distributing prompt images for Round {round_number}")
     prompt_images = get_prompt_images_for_round(round_number)
     if not prompt_images:
+        print(f"❌ No prompt images found for Round {round_number}")
         return []
     
     # Get the list of active players (sorted by session_id for consistency)
@@ -604,23 +599,23 @@ def advance_round():
         game_state['total_players'] = len(user_sessions)
         
         # Get submitted initial images to use as prompts for Round 1 with rotation
+        print(f"🎮 Starting Round 1 - looking for submitted initial images...")
         game_state['current_prompt_images'] = distribute_prompt_images(1)
         if not game_state['current_prompt_images']:
             return "❌ No submitted initial images found. Players must submit images first."
         
         print(f"✅ Using {len(game_state['current_prompt_images'])} submitted initial images as Round 1 prompts with rotation")
+        print(f"   Images: {[os.path.basename(img) for img in game_state['current_prompt_images']]}")
         
-        # Create new game session folder with timestamp
+        # Set the session ID and folder (use the existing main image folder)
         timestamp = int(time.time())
         game_state['game_session_id'] = timestamp
-        session_folder = f"{current_session_image_folder}/session_{timestamp}"
-        game_state['game_session_folder'] = session_folder
+        game_state['game_session_folder'] = current_session_image_folder
         
         # Set the session folder in concept tracker
-        concept_tracker.set_session_folder(session_folder)
+        concept_tracker.set_session_folder(current_session_image_folder)
         
-        # Create session folder within the main image folder
-        os.makedirs(session_folder, exist_ok=True)
+        print(f"✅ Session folder set: {current_session_image_folder}")
         
         # Reset submission status for Round 1
         for session_id in user_sessions:
@@ -666,8 +661,9 @@ def reset_game():
     # Clear all user sessions
     user_sessions.clear()
     
-    # Reset concept tracker session folder
+    # Reset concept tracker
     concept_tracker.current_session_folder = None
+    concept_tracker.concepts_folder = None
     
     return "🔄 Game reset to initial stage"
 
@@ -872,33 +868,44 @@ def get_session_folder_structure():
                 if file.endswith('.png'):
                     structure += f"{sub_indent}🖼️ {file}\n"
         
+        # Also show the current session image folder
+        structure += f"\n🔍 Current Session Image Folder: {current_session_image_folder}\n"
+        if current_session_image_folder and os.path.exists(current_session_image_folder):
+            structure += f"✅ Exists: Yes\n"
+            round_0_folder = f"{current_session_image_folder}/round_0_generated"
+            if os.path.exists(round_0_folder):
+                round_0_files = [f for f in os.listdir(round_0_folder) if f.endswith('.png')]
+                structure += f"📁 Round 0 Generated: {len(round_0_files)} files\n"
+                for file in round_0_files:
+                    structure += f"   🖼️ {file}\n"
+        
         return structure
     except Exception as e:
         return f"Error reading folder structure: {e}"
 
 def get_initial_image_status():
-    """Get status of initial images"""
+    """Get status of round 0 images"""
     global current_session_image_folder
     
     if current_session_image_folder is None:
         return "❌ No session image folder initialized"
     
-    initial_folder = f"{current_session_image_folder}/initial_generation"
-    if not os.path.exists(initial_folder):
-        return f"❌ Initial generation folder not found: {initial_folder}"
+    round_0_folder = f"{current_session_image_folder}/round_0_generated"
+    if not os.path.exists(round_0_folder):
+        return f"❌ Round 0 folder not found: {round_0_folder}"
     
     image_files = []
-    for file in os.listdir(initial_folder):
+    for file in os.listdir(round_0_folder):
         if file.lower().endswith(('.png', '.jpg', '.jpeg', '.gif', '.bmp')):
             image_files.append(file)
     
     if not image_files:
-        return f"❌ No images found in initial generation folder: {initial_folder}"
+        return f"❌ No images found in round 0 folder: {round_0_folder}"
     
     # Sort files to show numbered files in order
     image_files.sort()
     
-    status = f"✅ Found {len(image_files)} submitted initial images in {initial_folder}:\n"
+    status = f"✅ Found {len(image_files)} submitted round 0 images in {round_0_folder}:\n"
     for i, filename in enumerate(image_files, 1):
         status += f"  {i}. {filename}\n"
     
@@ -919,19 +926,19 @@ def refresh_all_prompt_images():
     return f"✅ Refreshed prompt images for {refreshed_count}/{len(user_sessions)} players"
 
 def validate_player_image_count():
-    """Validate that the number of players matches the number of submitted initial images"""
+    """Validate that the number of players matches the number of submitted round 0 images"""
     global current_session_image_folder
     
     if current_session_image_folder is None:
         return "❌ No session image folder initialized"
     
-    initial_folder = f"{current_session_image_folder}/initial_generation"
-    if not os.path.exists(initial_folder):
-        return f"❌ Initial generation folder not found: {initial_folder}"
+    round_0_folder = f"{current_session_image_folder}/round_0_generated"
+    if not os.path.exists(round_0_folder):
+        return f"❌ Round 0 folder not found: {round_0_folder}"
     
-    # Count submitted initial images
+    # Count submitted round 0 images
     image_files = []
-    for file in os.listdir(initial_folder):
+    for file in os.listdir(round_0_folder):
         if file.lower().endswith(('.png', '.jpg', '.jpeg', '.gif', '.bmp')):
             image_files.append(file)
     
@@ -939,10 +946,10 @@ def validate_player_image_count():
     image_count = len(image_files)
     
     if player_count == 0:
-        return f"ℹ️ No players connected. Found {image_count} submitted initial images."
+        return f"ℹ️ No players connected. Found {image_count} submitted round 0 images."
     
     if player_count == image_count:
-        return f"✅ Perfect match! {player_count} players and {image_count} submitted initial images."
+        return f"✅ Perfect match! {player_count} players and {image_count} submitted round 0 images."
     elif player_count < image_count:
         return f"⚠️ More images than players: {player_count} players, {image_count} images. Some images won't be used."
     else:
@@ -969,6 +976,8 @@ def validate_game_flow():
             issues.append(f"❌ Submitted count ({submitted_count}) exceeds player count ({total_players})")
         elif submitted_count == total_players and total_players > 0:
             issues.append("✅ Initial stage complete - ready to start Round 1")
+        else:
+            issues.append(f"ℹ️ {submitted_count}/{total_players} players have submitted (multiple submissions allowed)")
     
     # Check active game
     elif game_status == 'active':
@@ -1026,9 +1035,8 @@ def handle_generate(prompt, group, session_id):
     if session_id not in user_sessions:
         return session_id, None, "Session expired. Please select a group again."
     
-    # Allow generation during initial stage, but check submission status during active game
-    if game_state['game_status'] == 'active' and user_sessions[session_id].get('has_submitted', False):
-        return session_id, None, "You have already submitted an image for this round."
+    # Allow generation at any time - players can generate multiple images and submit the best one
+    # No submission status check needed since multiple submissions are allowed
     
     if generation_manager.sd_pipeline is None:
         return session_id, None, "Model not loaded. Please restart the server."
@@ -1060,7 +1068,7 @@ def handle_submit(session_id, generation_id):
     current_round = game_state['current_round']
     
     if current_round == 0:
-        # Submit initial generated image (Initial stage)
+        # Submit initial generated image (Initial stage) - allow multiple submissions
         if not generation_id:
             return session_id, "❌ No generation in progress"
         
@@ -1068,33 +1076,38 @@ def handle_submit(session_id, generation_id):
         if status['status'] != 'completed':
             return session_id, f"❌ Generation not complete: {status['status']}"
         
-        # Move generated image to initial_generation folder
+        # The image is already saved in round_0_generated folder by GenerationManager
         source_path = status['filepath']
-        timestamp = int(time.time())
-        filename = f"initial_{session['group']}_{session_id}_{timestamp}.png"
-        dest_path = f"{current_session_image_folder}/initial_generation/{filename}"
         
-        # Ensure directory exists
-        os.makedirs(f"{current_session_image_folder}/initial_generation", exist_ok=True)
+        # Check if this is a replacement submission
+        was_previously_submitted = session.get('has_submitted', False)
         
-        # Copy with proper handling
-        shutil.copy2(source_path, dest_path)
-        
-        # Create new concept for this initial image
-        concept_id = concept_tracker.create_new_concept(dest_path, 0, session['group'])
-        session['concept_id'] = concept_id
+        if was_previously_submitted:
+            # Replace existing concept with new image
+            old_concept_id = session.get('concept_id')
+            if old_concept_id:
+                # Remove old image from concept and add new one
+                concept_tracker.replace_image_in_concept(source_path, old_concept_id, 0, session['group'])
+                print(f"🔄 Replaced image in concept {old_concept_id}")
+            else:
+                # Create new concept if none exists
+                concept_id = concept_tracker.create_new_concept(source_path, 0, session['group'])
+                session['concept_id'] = concept_id
+                print(f"✅ Created new concept {concept_id} for replacement")
+        else:
+            # First submission - create new concept
+            concept_id = concept_tracker.create_new_concept(source_path, 0, session['group'])
+            session['concept_id'] = concept_id
+            game_state['submitted_count'] += 1
+            print(f"✅ Created new concept {concept_id} for first submission")
         
         session['has_submitted'] = True
-        session['submitted_image'] = dest_path
-        game_state['submitted_count'] += 1
+        session['submitted_image'] = source_path
         
-        return session_id, f"✅ Initial image submitted! Concept {concept_id} created. ({game_state['submitted_count']}/{len(user_sessions)} players)"
+        return session_id, f"✅ Initial image {'replaced' if was_previously_submitted else 'submitted'}! Concept {session['concept_id']} updated. ({game_state['submitted_count']}/{len(user_sessions)} players)"
     
     elif current_round == 1:
-        # Submit generated image for Round 1 (based on rotated initial images)
-        if user_sessions[session_id].get('has_submitted', False):
-            return session_id, "You have already submitted an image for this round. Wait for next round."
-        
+        # Submit generated image for Round 1 (based on rotated initial images) - allow multiple submissions
         if not generation_id:
             return session_id, "❌ No generation in progress"
         
@@ -1102,39 +1115,37 @@ def handle_submit(session_id, generation_id):
         if status['status'] != 'completed':
             return session_id, f"❌ Generation not complete: {status['status']}"
         
-        # Move generated image to round_1_generated folder
+        # Check if this is a replacement submission
+        was_previously_submitted = session.get('has_submitted', False)
+        
+        # Use the generated image directly (no need to copy)
         source_path = status['filepath']
-        timestamp = int(time.time())
-        filename = f"stage_{current_round}_group_{session['group']}_{timestamp}.png"
-        dest_path = f"{current_session_image_folder}/round_{current_round}_generated/{filename}"
-        
-        # Ensure directory exists
-        os.makedirs(f"{current_session_image_folder}/round_{current_round}_generated", exist_ok=True)
-        
-        # Copy with proper handling
-        shutil.copy2(source_path, dest_path)
         
         # Get the concept ID from the prompt image (rotated initial image)
         prompt_image_path = session.get('current_prompt_image')
         if prompt_image_path:
             concept_id = concept_tracker.get_concept_for_image(prompt_image_path)
             if concept_id:
-                concept_tracker.add_image_to_concept(dest_path, concept_id, current_round, session['group'], "generated")
+                if was_previously_submitted:
+                    # Replace the last image in the concept
+                    concept_tracker.replace_last_image_in_concept(source_path, concept_id, current_round, session['group'])
+                    print(f"🔄 Replaced image in concept {concept_id}")
+                else:
+                    # Add new image to concept
+                    concept_tracker.add_image_to_concept(source_path, concept_id, current_round, session['group'], "generated")
+                    game_state['submitted_count'] += 1
+                    print(f"✅ Added new image to concept {concept_id}")
                 session['concept_id'] = concept_id
             else:
                 print(f"⚠️ Could not find concept for prompt image: {prompt_image_path}")
         
         session['has_submitted'] = True
-        session['submitted_image'] = dest_path
-        game_state['submitted_count'] += 1
+        session['submitted_image'] = source_path
         
-        return session_id, f"✅ Round 1 image submitted! ({game_state['submitted_count']}/{game_state['total_players']} players)"
+        return session_id, f"✅ Round 1 image {'replaced' if was_previously_submitted else 'submitted'}! ({game_state['submitted_count']}/{game_state['total_players']} players)"
     
     else:
-        # Submit generated image (Round N)
-        if user_sessions[session_id].get('has_submitted', False):
-            return session_id, "You have already submitted an image for this round. Wait for next round."
-        
+        # Submit generated image (Round N) - allow multiple submissions
         if not generation_id:
             return session_id, "❌ No generation in progress"
         
@@ -1142,33 +1153,34 @@ def handle_submit(session_id, generation_id):
         if status['status'] != 'completed':
             return session_id, f"❌ Generation not complete: {status['status']}"
         
-        # Move generated image to submitted_images folder
+        # Check if this is a replacement submission
+        was_previously_submitted = session.get('has_submitted', False)
+        
+        # Use the generated image directly (no need to copy)
         source_path = status['filepath']
-        timestamp = int(time.time())
-        filename = f"generated_{session['group']}_{session_id}_{timestamp}.png"
-        dest_path = f"{current_session_image_folder}/submitted_images/{filename}"
-        
-        # Ensure directory exists
-        os.makedirs(f"{current_session_image_folder}/submitted_images", exist_ok=True)
-        
-        # Copy with proper handling
-        shutil.copy2(source_path, dest_path)
         
         # Add to existing concept based on prompt image
         prompt_image_path = session.get('current_prompt_image')
         if prompt_image_path:
             concept_id = concept_tracker.get_concept_for_image(prompt_image_path)
             if concept_id:
-                concept_tracker.add_image_to_concept(dest_path, concept_id, current_round, session['group'], "generated")
+                if was_previously_submitted:
+                    # Replace the last image in the concept
+                    concept_tracker.replace_last_image_in_concept(source_path, concept_id, current_round, session['group'])
+                    print(f"🔄 Replaced image in concept {concept_id}")
+                else:
+                    # Add new image to concept
+                    concept_tracker.add_image_to_concept(source_path, concept_id, current_round, session['group'], "generated")
+                    game_state['submitted_count'] += 1
+                    print(f"✅ Added new image to concept {concept_id}")
                 session['concept_id'] = concept_id
             else:
                 print(f"⚠️ Could not find concept for prompt image: {prompt_image_path}")
         
         session['has_submitted'] = True
-        session['submitted_image'] = dest_path
-        game_state['submitted_count'] += 1
+        session['submitted_image'] = source_path
         
-        return session_id, f"✅ Generated image submitted! ({game_state['submitted_count']}/{game_state['total_players']} players)"
+        return session_id, f"✅ Round {current_round} image {'replaced' if was_previously_submitted else 'submitted'}! ({game_state['submitted_count']}/{game_state['total_players']} players)"
 
 def poll_generation_status(generation_id):
     """Poll generation status until complete"""
@@ -1208,7 +1220,7 @@ def update_game_status(session_id):
     if game_status == 'initial':
         # Initial stage: players can generate freely
         if session.get('has_submitted', False):
-            return "✅ Initial image submitted! Waiting for other players to submit..."
+            return "✅ Initial image submitted! You can generate and submit again to replace it."
         else:
             return "🎨 Initial Stage: Generate any image you like! Submit your best one when ready."
     
@@ -1218,7 +1230,7 @@ def update_game_status(session_id):
             concept_info = f" (Concept: {session['concept_id']})"
         
         if session.get('has_submitted', False):
-            return f"✅ Round {current_round} image submitted! Waiting for other players...{concept_info}"
+            return f"✅ Round {current_round} image submitted! You can generate and submit again to replace it.{concept_info}"
         else:
             if current_round == 1:
                 return "🎨 Here's your prompt image! Generate a new image based on it and submit when ready."
@@ -1235,13 +1247,25 @@ def load_prompt_image(session_id):
     current_round = game_state['current_round']
     game_status = game_state['game_status']
     
+    # For initial stage (Round 0), show placeholder image
+    if current_round == 0 and game_status == 'initial':
+        print(f"🖼️ Loading placeholder image for session {session_id} (Initial Stage)")
+        placeholder_image = get_placeholder_image()
+        if placeholder_image:
+            return resize_image_to_canvas(placeholder_image)
+        else:
+            print(f"❌ Could not load placeholder image for session {session_id}")
+        return None
+    
     # For Round 1, use the pre-distributed images from game_state with rotation
     if current_round == 1 and game_status == 'active':
+        print(f"🖼️ Loading Round 1 prompt image for session {session_id}")
         if game_state['current_prompt_images']:
             # Use the player-image mapping from rotation
             player_image_mapping = game_state.get('player_image_mapping', {})
             if session_id in player_image_mapping:
                 image_path = player_image_mapping[session_id]
+                print(f"   Using mapped image: {os.path.basename(image_path)}")
                 if os.path.exists(image_path):
                     try:
                         # Store the prompt image path in the session for concept tracking
@@ -1256,7 +1280,10 @@ def load_prompt_image(session_id):
                     except Exception as e:
                         print(f"Error loading prompt image {image_path}: {e}")
                         return None
+                else:
+                    print(f"❌ Mapped image not found: {image_path}")
             else:
+                print(f"⚠️ No image mapping found for session {session_id}")
                 # Fallback to old method if mapping not available
                 user_index = list(user_sessions.keys()).index(session_id) % len(game_state['current_prompt_images'])
                 if user_index < len(game_state['current_prompt_images']):
@@ -1287,14 +1314,7 @@ def load_prompt_image(session_id):
                         filepath = os.path.join(main_folder, file)
                         prompt_images.append(filepath)
         
-        # If no images found in main folder, try round-specific folder
-        if not prompt_images:
-            previous_round_folder = f"{current_session_image_folder}/round_{current_round-1}_generated"
-            if os.path.exists(previous_round_folder):
-                for file in os.listdir(previous_round_folder):
-                    if file.lower().endswith(('.png', '.jpg', '.jpeg')):
-                        filepath = os.path.join(previous_round_folder, file)
-                        prompt_images.append(filepath)
+
         
         if not prompt_images:
             return None
@@ -1367,11 +1387,56 @@ def create_interface():
     # Load model
     generation_manager.load_model()
     
-    # Custom CSS
+    # Custom CSS for mobile-friendly design
     css = """
     .gradio-container {
-        max-width: 900px !important;
+        max-width: 100% !important;
+        padding: 10px !important;
     }
+    
+    /* Mobile-friendly text boxes */
+    .status-box {
+        font-size: 12px !important;
+        padding: 8px !important;
+        margin: 4px 0 !important;
+    }
+    
+    /* Mobile-friendly buttons */
+    .mobile-btn {
+        font-size: 14px !important;
+        padding: 8px 12px !important;
+        margin: 4px !important;
+        min-height: 36px !important;
+    }
+    
+    /* Submit button styling */
+    .submit-btn {
+        background: linear-gradient(45deg, #ff6b6b, #ee5a24) !important;
+        color: white !important;
+        font-weight: bold !important;
+        border: 2px solid #c44569 !important;
+        box-shadow: 0 4px 8px rgba(0,0,0,0.2) !important;
+        transition: all 0.3s ease !important;
+        animation: pulse-submit 2s infinite !important;
+    }
+    .submit-btn:hover {
+        background: linear-gradient(45deg, #ee5a24, #ff6b6b) !important;
+        transform: translateY(-2px) !important;
+        box-shadow: 0 6px 12px rgba(0,0,0,0.3) !important;
+        animation: none !important;
+    }
+    
+    @keyframes pulse-submit {
+        0% { box-shadow: 0 4px 8px rgba(0,0,0,0.2); }
+        50% { box-shadow: 0 4px 8px rgba(255,107,107,0.4); }
+        100% { box-shadow: 0 4px 8px rgba(0,0,0,0.2); }
+    }
+    
+    /* Compact layout */
+    .compact-section {
+        margin: 8px 0 !important;
+    }
+    
     .server-toggle {
         position: fixed;
         bottom: 20px;
@@ -1390,6 +1455,22 @@ def create_interface():
     .server-toggle:hover {
         background: rgba(0,0,0,0.9);
         transform: scale(1.1);
+    }
+    
+    /* Mobile responsive */
+    @media (max-width: 768px) {
+        .gradio-container {
+            padding: 5px !important;
+        }
+        .status-box {
+            font-size: 11px !important;
+            padding: 6px !important;
+        }
+        .mobile-btn {
+            font-size: 13px !important;
+            padding: 6px 10px !important;
+            min-height: 32px !important;
+        }
     }
     """
     
@@ -1430,50 +1511,60 @@ def create_interface():
         gr.Markdown("## 🎨 Player Interface")
         
         # 1. Join Game section
-        gr.Markdown("### 1. Join Game")
+        gr.Markdown("### 1. Join Game", elem_classes="compact-section")
         with gr.Row():
-            group_selector = gr.Slider(minimum=0, maximum=10, value=0, step=1, label="Select your group number")
-            join_btn = gr.Button("🎯 Join Game", variant="primary")
+            group_selector = gr.Slider(minimum=0, maximum=10, value=0, step=1, label="Group", elem_classes="mobile-btn")
+            join_btn = gr.Button("🎯 Join", variant="primary", size="sm", elem_classes="mobile-btn")
             session_state = gr.State("")
         
         # 2. Game Status section
-        gr.Markdown("### 2. Game Status")
+        gr.Markdown("### 2. Game Status", elem_classes="compact-section")
         game_status = gr.Textbox(
             label="Game Status",
             interactive=False,
             value="Select a group to begin",
-            lines=2
+            lines=1,
+            elem_classes="status-box"
         )
         
         # 3. Prompt Image section
-        gr.Markdown("### 3. Prompt Image")
-        prompt_image_display = gr.Image(label="Prompt/Initial Image", type="pil", height=280, width=280)
+        gr.Markdown("### 3. Prompt Image", elem_classes="compact-section")
+        prompt_image_display = gr.Image(label="Prompt/Initial Image", type="pil", height=200, width=200)
         
         # 4. Generate Status and Image Generation section
-        gr.Markdown("### 4. Generate Image")
+        gr.Markdown("### 4. Generate Image", elem_classes="compact-section")
         with gr.Row():
             with gr.Column(scale=1):
                 # 4-1. Generate Image (text box input)
-                prompt_input = gr.Textbox(label="Describe your image", placeholder="A serene landscape with mountains and a lake...", lines=3)
+                prompt_input = gr.Textbox(label="Describe your image", placeholder="A serene landscape with mountains and a lake...", lines=2)
                 # 4-2. Generate image button
-                generate_btn = gr.Button("🚀 Generate Image", variant="primary")
+                generate_btn = gr.Button("🚀 Generate", variant="primary", size="sm", elem_classes="mobile-btn")
                 current_generation_id = gr.State("")
             with gr.Column(scale=1):
                 # 4-3. Generate status
                 generation_status = gr.Textbox(
-                    label="Generation Status",
+                    label="Status",
                     interactive=False,
                     value="",
-                    lines=1
+                    lines=1,
+                    elem_classes="status-box"
                 )
                 # 4-4. Generated image
-                generated_image_display = gr.Image(label="Generated Image", type="pil", height=280, width=280)
+                generated_image_display = gr.Image(label="Generated Image", type="pil", height=200, width=200)
         
         # 5. Action Buttons section
-        gr.Markdown("### 5. Actions")
+        gr.Markdown("### 5. Actions", elem_classes="compact-section")
+        
+        # Submit alert message
+        submit_alert = gr.HTML("""
+        <div style="background: #fff3cd; border: 1px solid #ffeaa7; border-radius: 4px; padding: 8px; margin: 8px 0; font-size: 12px; color: #856404;">
+            ⚠️ <strong>Submit Alert:</strong> Clicking Submit will save your current image. You can submit multiple times to replace your previous submission.
+        </div>
+        """)
+        
         with gr.Row():
-            submit_btn = gr.Button("📤 Submit Image", variant="secondary")
-            check_status_btn = gr.Button("📊 Check Status", variant="secondary")
+            submit_btn = gr.Button("📤 Submit Image", variant="primary", size="sm", elem_classes="submit-btn")
+            check_status_btn = gr.Button("📊 Check", variant="secondary", size="sm", elem_classes="mobile-btn")
         
         # Server toggle button
         server_toggle = gr.Button("⚙", elem_classes="server-toggle")
@@ -1523,8 +1614,26 @@ def create_interface():
             outputs=[prompt_image_display]
         )
         
+        # Submit with confirmation
+        def submit_with_confirmation(session_id, generation_id):
+            """Submit image with confirmation check"""
+            if not session_id:
+                return session_id, "❌ No active session"
+            
+            if not generation_id:
+                return session_id, "❌ No generation to submit"
+            
+            # Check if generation is complete
+            status = generation_manager.get_generation_status(generation_id)
+            if status['status'] != 'completed':
+                return session_id, f"❌ Generation not complete: {status['status']}"
+            
+            # Proceed with submission
+            result = handle_submit(session_id, generation_id)
+            return result
+        
         submit_btn.click(
-            fn=handle_submit,
+            fn=submit_with_confirmation,
             inputs=[session_state, current_generation_id],
             outputs=[session_state, game_status]
         ).then(
@@ -1643,7 +1752,7 @@ def create_interface():
             outputs=[server_interface]
         )
         
-        # Add JavaScript for keyboard shortcut
+        # Add JavaScript for keyboard shortcut and submit confirmation
         gr.HTML("""
         <script>
         document.addEventListener('keydown', function(e) {
@@ -1653,6 +1762,20 @@ def create_interface():
                 if (toggleBtn) {
                     toggleBtn.click();
                 }
+            }
+        });
+        
+        // Add submit confirmation
+        document.addEventListener('DOMContentLoaded', function() {
+            const submitBtn = document.querySelector('button[data-testid="Submit Image"]');
+            if (submitBtn) {
+                submitBtn.addEventListener('click', function(e) {
+                    if (!confirm('⚠️ Are you sure you want to submit this image?\n\nThis will replace your previous submission if you have already submitted.')) {
+                        e.preventDefault();
+                        e.stopPropagation();
+                        return false;
+                    }
+                });
             }
         });
         </script>
