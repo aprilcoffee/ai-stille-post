@@ -86,47 +86,98 @@ class ImageGenerationManager:
 # Initialize the manager
 generation_manager = ImageGenerationManager()
 
+def clear_cuda_memory():
+    """Clear CUDA memory to prevent allocation issues"""
+    if torch.cuda.is_available():
+        torch.cuda.empty_cache()
+        torch.cuda.synchronize()
+
 def load_models():
-    """Load the AI models for image generation"""
+    """Load the AI models for image generation with better error handling"""
     global sd_pipeline
     
     print("Loading Stable Diffusion model...")
     
     try:
+        # Clear CUDA memory first
+        clear_cuda_memory()
+        
         model_id = "stabilityai/stable-diffusion-2-1"
         scheduler = EulerDiscreteScheduler.from_pretrained(model_id, subfolder="scheduler")
+        
+        # Load with memory optimization
         sd_pipeline = StableDiffusionPipeline.from_pretrained(
             model_id, 
             scheduler=scheduler, 
-            torch_dtype=torch.float16
+            torch_dtype=torch.float16,
+            safety_checker=None,  # Disable safety checker to save memory
+            requires_safety_checker=False
         )
+        
         if torch.cuda.is_available():
+            # Enable memory efficient attention
+            sd_pipeline.enable_attention_slicing()
+            sd_pipeline.enable_sequential_cpu_offload()
             sd_pipeline = sd_pipeline.to("cuda")
+            
+            # Clear memory after loading
+            clear_cuda_memory()
+            
         print("✓ Stable Diffusion 2.1 loaded successfully")
+        
     except Exception as e:
         print(f"✗ Failed to load Stable Diffusion 2.1: {e}")
+        print("Trying to load with CPU fallback...")
+        
+        try:
+            # Try loading on CPU as fallback
+            sd_pipeline = StableDiffusionPipeline.from_pretrained(
+                model_id, 
+                scheduler=scheduler, 
+                torch_dtype=torch.float32,
+                safety_checker=None,
+                requires_safety_checker=False
+            )
+            sd_pipeline.enable_attention_slicing()
+            print("✓ Stable Diffusion 2.1 loaded on CPU (slower but functional)")
+            
+        except Exception as e2:
+            print(f"✗ CPU fallback also failed: {e2}")
+            sd_pipeline = None
 
 def generate_image_with_progress(generation_id: str):
-    """Generate image with progress updates"""
+    """Generate image with progress updates and error handling"""
     try:
         generation_info = generation_manager.active_generations[generation_id]
         generation_manager.update_progress(generation_id, 10)
         
-        # Generate image
-        image = sd_pipeline(
-            prompt=generation_info['prompt'],
-            negative_prompt=generation_info['negative_prompt'],
-            num_inference_steps=generation_info['steps'],
-            guidance_scale=generation_info['guidance'],
-            width=512,
-            height=512
-        ).images[0]
+        if sd_pipeline is None:
+            raise Exception("Model not loaded. Please restart the server.")
+        
+        # Clear memory before generation
+        clear_cuda_memory()
+        
+        # Generate image with error handling
+        with torch.no_grad():
+            image = sd_pipeline(
+                prompt=generation_info['prompt'],
+                negative_prompt=generation_info['negative_prompt'],
+                num_inference_steps=generation_info['steps'],
+                guidance_scale=generation_info['guidance'],
+                width=512,
+                height=512
+            ).images[0]
         
         generation_manager.update_progress(generation_id, 100)
         generation_manager.complete_generation(generation_id, image)
         
+        # Clear memory after generation
+        clear_cuda_memory()
+        
     except Exception as e:
+        print(f"Generation error for {generation_id}: {e}")
         generation_manager.complete_generation(generation_id, None, str(e))
+        clear_cuda_memory()
 
 def background_generation_worker():
     """Background worker for image generation"""
@@ -139,6 +190,7 @@ def background_generation_worker():
             continue
         except Exception as e:
             print(f"Generation worker error: {e}")
+            clear_cuda_memory()
 
 # Start background worker
 generation_thread = threading.Thread(target=background_generation_worker, daemon=True)
@@ -174,6 +226,9 @@ def generate_image(prompt: str, group: int, session_id: str,
     
     if session_id not in user_sessions:
         return "Session expired. Please select a group again.", "", None
+    
+    if sd_pipeline is None:
+        return "Model not loaded. Please restart the server.", "", None
     
     # Start generation
     generation_id = generation_manager.start_generation(
