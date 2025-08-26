@@ -5,7 +5,7 @@ from PIL import Image
 import os
 import json
 import time
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import Dict, List, Tuple
 import threading
 import queue
@@ -52,6 +52,22 @@ class SimpleGenerationManager:
         else:
             return {'status': 'not_found'}
     
+    def get_session_generations(self, session_id: str) -> List[str]:
+        """Get all generation IDs for a specific session"""
+        session_generations = []
+        
+        # Check active generations
+        for gen_id, gen_info in self.active_generations.items():
+            if gen_info['session_id'] == session_id:
+                session_generations.append(gen_id)
+        
+        # Check completed generations
+        for gen_id, gen_info in self.generation_results.items():
+            if gen_info['session_id'] == session_id:
+                session_generations.append(gen_id)
+        
+        return session_generations
+    
     def complete_generation(self, generation_id: str, image: Image.Image, error: str = None):
         """Mark generation as complete"""
         if generation_id in self.active_generations:
@@ -67,6 +83,20 @@ class SimpleGenerationManager:
 
 # Initialize manager
 generation_manager = SimpleGenerationManager()
+
+def cleanup_old_sessions():
+    """Clean up sessions older than 1 hour"""
+    current_time = datetime.now()
+    expired_sessions = []
+    
+    for session_id, session_data in user_sessions.items():
+        created_at = datetime.fromisoformat(session_data['created_at'])
+        if current_time - created_at > timedelta(hours=1):
+            expired_sessions.append(session_id)
+    
+    for session_id in expired_sessions:
+        del user_sessions[session_id]
+        print(f"Cleaned up expired session: {session_id}")
 
 def load_models():
     """Load Stable Diffusion model"""
@@ -139,11 +169,16 @@ worker_thread.start()
 
 def create_session() -> str:
     """Create a new user session"""
+    # Clean up old sessions first
+    cleanup_old_sessions()
+    
     session_id = str(uuid.uuid4())
     user_sessions[session_id] = {
         'created_at': datetime.now().isoformat(),
-        'current_generation': None
+        'current_generation': None,
+        'group': None
     }
+    print(f"Created new session: {session_id}")
     return session_id
 
 def select_group(group: int) -> Tuple[str, str]:
@@ -192,6 +227,29 @@ def check_status(generation_id: str) -> Tuple[Image.Image, str]:
         return None, f"❌ Generation failed: {status.get('error', 'Unknown error')}"
     else:
         return None, "🔄 Generating..."
+
+def get_session_history(session_id: str) -> List[Dict]:
+    """Get generation history for a specific session"""
+    if session_id not in user_sessions:
+        return []
+    
+    session_generations = generation_manager.get_session_generations(session_id)
+    history = []
+    
+    for gen_id in session_generations:
+        status = generation_manager.get_generation_status(gen_id)
+        if status['status'] == 'completed' and 'image' in status:
+            history.append({
+                'generation_id': gen_id,
+                'prompt': status['prompt'],
+                'image': status['image'],
+                'group': status['group'],
+                'completed_at': status.get('end_time', 0)
+            })
+    
+    # Sort by completion time (newest first)
+    history.sort(key=lambda x: x['completed_at'], reverse=True)
+    return history
 
 def submit_image(session_id: str, generation_id: str) -> str:
     """Submit the generated image"""
@@ -293,17 +351,13 @@ with gr.Blocks(
                 value="Ready to generate"
             )
             
-            # Image display
+                        # Image display
             gr.Markdown("### Generated Image")
             image_display = gr.Image(
                 label="Image",
                 type="pil",
                 height=400
             )
-            
-
-            
-
             
             # Submit button below image
             gr.Markdown("### Submit Image")
@@ -409,17 +463,11 @@ with gr.Blocks(
         outputs=[image_display, status_display]
     )
     
-
-    
     submit_btn.click(
         fn=handle_submit,
         inputs=[session_state, current_generation_id],
         outputs=[session_state, status_display]
     )
-    
-
-    
-
 
 if __name__ == "__main__":
     demo.launch(
