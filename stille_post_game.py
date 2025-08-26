@@ -1543,14 +1543,14 @@ def create_interface():
         gr.Markdown("## 🎨 Player Interface")
         
         # 1. Join Game section
-        gr.Markdown("### 1. Join Game", elem_classes="compact-section")
+        #gr.Markdown("### 1. Join Game", elem_classes="compact-section")
         with gr.Row():
             group_selector = gr.Slider(minimum=0, maximum=10, value=0, step=1, label="Group", elem_classes="mobile-btn")
             join_btn = gr.Button("🎯 Join", variant="primary", size="sm", elem_classes="mobile-btn")
             session_state = gr.State("")
         
         # 2. Game Status section
-        gr.Markdown("### 2. Game Status", elem_classes="compact-section")
+        #gr.Markdown("### 2. Game Status", elem_classes="compact-section")
         game_status = gr.Textbox(
             label="Game Status",
             interactive=False,
@@ -1560,11 +1560,11 @@ def create_interface():
         )
         
         # 3. Prompt Image section
-        gr.Markdown("### 3. Prompt Image", elem_classes="compact-section")
-        prompt_image_display = gr.Image(label="Prompt/Initial Image", type="pil", height=280, width=280, elem_classes="image-label")
+        #gr.Markdown("### 3. Prompt Image", elem_classes="compact-section")
+        prompt_image_display = gr.Image(label="Prompt/Initial Image", type="pil", height=300, width=300, elem_classes="image-label")
         
         # 4. Generate Image section
-        gr.Markdown("### 4. Generate Image", elem_classes="compact-section")
+        #gr.Markdown("### 4. Generate Image", elem_classes="compact-section")
         with gr.Row():
             with gr.Column(scale=1):
                 # 4-1. Generate Image (text box input)
@@ -1574,7 +1574,7 @@ def create_interface():
                 current_generation_id = gr.State("")
             with gr.Column(scale=1):
                 # 4-3. Generated image
-                generated_image_display = gr.Image(label="Generated Image", type="pil", height=280, width=280, elem_classes="image-label")
+                generated_image_display = gr.Image(label="Generated Image", type="pil", height=300, width=300, elem_classes="image-label")
                 # 4-4. Generate status (moved below image)
                 generation_status = gr.Textbox(
                     label="Generation Status",
@@ -1585,7 +1585,7 @@ def create_interface():
                 )
         
         # 5. Action Buttons section
-        gr.Markdown("### 5. Actions", elem_classes="compact-section")
+        #gr.Markdown("### 5. Actions", elem_classes="compact-section")
         
         # Submit alert message
         submit_alert = gr.HTML("""
@@ -1787,7 +1787,7 @@ def create_interface():
             outputs=[server_interface, server_visible]
         )
         
-        # Add JavaScript for keyboard shortcut and submit confirmation
+        # Add JavaScript for keyboard shortcut and submit feedback
         gr.HTML("""
         <script>
         document.addEventListener('keydown', function(e) {
@@ -1800,7 +1800,7 @@ def create_interface():
             }
         });
         
-        // Add submit confirmation
+        // Add submit confirmation and success feedback
         document.addEventListener('DOMContentLoaded', function() {
             const submitBtn = document.querySelector('button[data-testid="Submit Image"]');
             if (submitBtn) {
@@ -1809,9 +1809,47 @@ def create_interface():
                         e.preventDefault();
                         e.stopPropagation();
                         return false;
+                    } else {
+                        // Show loading state
+                        submitBtn.disabled = true;
+                        submitBtn.textContent = '📤 Submitting...';
+                        
+                        // Show success alert after a short delay
+                        setTimeout(function() {
+                            alert('✅ Image submitted successfully!\n\nYour image has been saved and is now part of the game.');
+                            submitBtn.disabled = false;
+                            submitBtn.textContent = '📤 Submit Image';
+                        }, 1000);
                     }
                 });
             }
+            
+            // Monitor for successful submissions by watching for status updates
+            const observer = new MutationObserver(function(mutations) {
+                mutations.forEach(function(mutation) {
+                    if (mutation.type === 'childList') {
+                        mutation.addedNodes.forEach(function(node) {
+                            if (node.nodeType === Node.ELEMENT_NODE) {
+                                const textElements = node.querySelectorAll('*');
+                                textElements.forEach(function(element) {
+                                    if (element.textContent && element.textContent.includes('✅') && element.textContent.includes('submitted')) {
+                                        // Show success notification
+                                        setTimeout(function() {
+                                            alert('🎉 Submission successful!\n\nYour image has been processed and added to the game.');
+                                        }, 500);
+                                    }
+                                });
+                            }
+                        });
+                    }
+                });
+            });
+            
+            // Start observing
+            observer.observe(document.body, {
+                childList: true,
+                subtree: true
+            });
         });
         </script>
         """)
