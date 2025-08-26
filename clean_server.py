@@ -321,6 +321,7 @@ with gr.Blocks(
     # Session state
     session_state = gr.State("")
     current_generation_id = gr.State("")
+    submission_flag = gr.State(False) # New state for submission flag
     
     with gr.Row():
         with gr.Column(scale=1):
@@ -367,29 +368,29 @@ with gr.Blocks(
     def handle_group(group):
         session_id = create_session()
         user_sessions[session_id]['group'] = group
-        return session_id
+        return session_id, False  # Reset submission flag
     
     def handle_generate(prompt, group, session_id):
         if not prompt.strip():
-            return session_id, None, "Please enter a prompt."
+            return session_id, None, "Please enter a prompt.", False
         if session_id not in user_sessions:
-            return session_id, None, "Session expired. Please select a group again."
+            return session_id, None, "Session expired. Please select a group again.", False
         if sd_pipeline is None:
-            return session_id, None, "Model not loaded. Please restart the server."
+            return session_id, None, "Model not loaded. Please restart the server.", False
         
         generation_id = generation_manager.start_generation(session_id, prompt, group)
         user_sessions[session_id]['current_generation'] = generation_id
-        return session_id, generation_id, f"🚀 Started generating image for Group {group}..."
+        return session_id, generation_id, f"🚀 Started generating image for Group {group}...", False
     
     def handle_submit(session_id, generation_id):
         if not session_id or session_id not in user_sessions:
-            return session_id, "Session expired. Please select a group again."
+            return session_id, "Session expired. Please select a group again.", True
         if not generation_id:
-            return session_id, "No image to submit. Please generate an image first."
+            return session_id, "No image to submit. Please generate an image first.", True
             
         status = generation_manager.get_generation_status(generation_id)
         if status['status'] != 'completed' or 'image' not in status:
-            return session_id, "Image generation not completed yet."
+            return session_id, "Image generation not completed yet.", True
             
         # Save the image
         timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
@@ -414,18 +415,14 @@ with gr.Blocks(
         with open(os.path.join(output_dir, 'submissions.json'), 'w') as f:
             json.dump(submitted_images, f, indent=2)
             
-        return session_id, f"✅ Image submitted! Saved as: {filename}"
+        return session_id, f"✅ Image submitted! Saved as: {filename}", True
     
-    def auto_check_status(generation_id):
-        """Auto-check status for completed generations"""
-        if generation_id:
-            status = generation_manager.get_generation_status(generation_id)
-            if status['status'] == 'completed':
-                return status.get('image')
-        return None
-    
-    def poll_generation_status(generation_id):
+    def poll_generation_status(generation_id, submission_flag):
         """Poll generation status until complete"""
+        # Don't update status if submission has occurred
+        if submission_flag:
+            return None, "✅ Image submitted! You can generate a new image."
+        
         if not generation_id:
             return None, "No generation in progress"
         
@@ -446,27 +443,27 @@ with gr.Blocks(
     group_selector.change(
         fn=handle_group,
         inputs=[group_selector],
-        outputs=[session_state]
+        outputs=[session_state, submission_flag]
     )
     
     generate_btn.click(
         fn=handle_generate,
         inputs=[prompt_input, group_selector, session_state],
-        outputs=[session_state, current_generation_id, status_display]
+        outputs=[session_state, current_generation_id, status_display, submission_flag]
     )
     
     # Auto-poll for generation status using Timer
     timer = gr.Timer(2.0)  # Check every 2 seconds
     timer.tick(
         fn=poll_generation_status,
-        inputs=[current_generation_id],
+        inputs=[current_generation_id, submission_flag],
         outputs=[image_display, status_display]
     )
     
     submit_btn.click(
         fn=handle_submit,
         inputs=[session_state, current_generation_id],
-        outputs=[session_state, status_display]
+        outputs=[session_state, status_display, submission_flag]
     )
 
 if __name__ == "__main__":
