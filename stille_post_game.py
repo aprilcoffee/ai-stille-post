@@ -204,6 +204,30 @@ def select_group(group: int) -> Tuple[str, str]:
     
     return f"Group {group} selected.", session_id
 
+def resize_image_to_canvas(image: Image.Image, target_size: int = 400) -> Image.Image:
+    """Resize image to fit canvas while maintaining aspect ratio"""
+    if image is None:
+        return None
+    
+    # Create a white canvas of target size
+    canvas = Image.new('RGB', (target_size, target_size), 'white')
+    
+    # Calculate resize ratio to fit within canvas
+    img_width, img_height = image.size
+    ratio = min(target_size / img_width, target_size / img_height)
+    
+    # Resize image maintaining aspect ratio
+    new_width = int(img_width * ratio)
+    new_height = int(img_height * ratio)
+    resized_image = image.resize((new_width, new_height), Image.Resampling.LANCZOS)
+    
+    # Center the image on the canvas
+    x_offset = (target_size - new_width) // 2
+    y_offset = (target_size - new_height) // 2
+    canvas.paste(resized_image, (x_offset, y_offset))
+    
+    return canvas
+
 def get_initial_images() -> List[str]:
     """Get list of initial images from the initual_image folder"""
     initial_dir = Path("initual_image")
@@ -327,20 +351,20 @@ def get_current_stage_info() -> str:
     
     return "Unknown stage"
 
-def get_client_status(session_id: str) -> Tuple[str, Optional[Image.Image], str]:
-    """Get current status for a client"""
+def get_client_status(session_id: str) -> Tuple[str, Optional[Image.Image], Optional[Image.Image]]:
+    """Get current status for a client - returns (status, prompt_image, generated_image)"""
     if session_id not in user_sessions:
-        return "Session expired", None, ""
+        return "Session expired", None, None
     
     stage = game_state['current_stage']
     session = user_sessions[session_id]
     
     if stage == 'waiting':
-        return "⏸️ Waiting for the game to start...", None, ""
+        return "⏸️ Waiting for the game to start...", None, None
     
     elif stage == 'initial':
         if session.get('has_submitted', False):
-            return "✅ Initial image submitted! Waiting for other players...", None, ""
+            return "✅ Initial image submitted! Waiting for other players...", None, None
         else:
             # Show initial image to this user
             if game_state.get('initial_images'):
@@ -349,15 +373,15 @@ def get_client_status(session_id: str) -> Tuple[str, Optional[Image.Image], str]
                     image_path = game_state['initial_images'][user_index]
                     if os.path.exists(image_path):
                         image = Image.open(image_path)
-                        return "🎨 Here's your initial image! Submit it to continue.", image, ""
+                        return "🎨 Here's your initial image! Submit it to continue.", image, None
             
-            return "🎨 Loading your initial image...", None, ""
+            return "🎨 Loading your initial image...", None, None
     
     elif stage == 'generating':
         if session.get('has_submitted', False):
-            return "✅ Image submitted! Waiting for other players...", None, ""
+            return "✅ Image submitted! Waiting for other players...", None, None
         else:
-            return "🎨 Generate and submit your image!", None, ""
+            return "🎨 Generate and submit your image!", None, None
     
     elif stage == 'showing':
         # Show shuffled image to this user
@@ -368,11 +392,11 @@ def get_client_status(session_id: str) -> Tuple[str, Optional[Image.Image], str]
                 image_data = game_state['shuffled_images'][user_index]
                 if 'filepath' in image_data and os.path.exists(image_data['filepath']):
                     image = Image.open(image_data['filepath'])
-                    return f"🎭 Here's your shuffled image! (Group {image_data.get('group', 'Unknown')})", image, ""
+                    return f"🎭 Here's your shuffled image! (Group {image_data.get('group', 'Unknown')})", image, None
         
-        return "🎭 Showing shuffled images...", None, ""
+        return "🎭 Showing shuffled images...", None, None
     
-    return "Unknown stage", None, ""
+    return "Unknown stage", None, None
 
 def generate_image(prompt: str, group: int, session_id: str) -> Tuple[str, str]:
     """Generate an image"""
@@ -411,7 +435,11 @@ def check_status(generation_id: str) -> Tuple[Image.Image, str]:
     elif status['status'] == 'queued':
         return None, "Queued..."
     elif status['status'] == 'completed':
-        return status.get('image'), "✅ Generation completed! Click Submit when ready."
+        image = status.get('image')
+        if image:
+            resized_image = resize_image_to_canvas(image)
+            return resized_image, "✅ Generation completed! Click Submit when ready."
+        return None, "✅ Generation completed! Click Submit when ready."
     elif status['status'] == 'failed':
         return None, f"❌ Generation failed: {status.get('error', 'Unknown error')}"
     else:
@@ -537,6 +565,21 @@ with gr.Blocks(
         border-radius: 10px;
         border: 2px solid #e9ecef;
     }
+    .image-container {
+        min-height: 400px !important;
+        min-width: 400px !important;
+        display: flex !important;
+        align-items: center !important;
+        justify-content: center !important;
+        background: #f8f9fa !important;
+        border: 2px dashed #dee2e6 !important;
+        border-radius: 8px !important;
+    }
+    .image-container img {
+        max-width: 100% !important;
+        max-height: 100% !important;
+        object-fit: contain !important;
+    }
     """
 ) as demo:
     
@@ -547,46 +590,48 @@ with gr.Blocks(
     </div>
     """)
     
-    # Server control panel - Fixed position at top
-    with gr.Row():
-        with gr.Column(scale=1):
-            gr.HTML('<div class="server-panel">')
-            gr.Markdown("### 🎮 SERVER CONTROL PANEL")
+    # Hidden server control panel (initially hidden)
+    server_interface = gr.Group(visible=False)
+    with server_interface:
+        with gr.Row():
+            with gr.Column(scale=1):
+                gr.HTML('<div class="server-panel">')
+                gr.Markdown("### 🎮 SERVER CONTROL PANEL")
+                
+                stage_info = gr.Textbox(
+                    label="Current Stage",
+                    value="⏸️ Waiting for game to start...",
+                    interactive=False,
+                    container=False
+                )
+                
+                advance_btn = gr.Button("🚀 ADVANCE STAGE", variant="primary", size="lg")
+                
+                gr.Markdown("### 📊 Game Statistics")
+                stats_display = gr.Textbox(
+                    label="Statistics",
+                    value="No active sessions",
+                    interactive=False,
+                    lines=3,
+                    container=False
+                )
+                gr.HTML('</div>')
             
-            stage_info = gr.Textbox(
-                label="Current Stage",
-                value="⏸️ Waiting for game to start...",
-                interactive=False,
-                container=False
-            )
-            
-            advance_btn = gr.Button("🚀 ADVANCE STAGE", variant="primary", size="lg")
-            
-            gr.Markdown("### 📊 Game Statistics")
-            stats_display = gr.Textbox(
-                label="Statistics",
-                value="No active sessions",
-                interactive=False,
-                lines=3,
-                container=False
-            )
-            gr.HTML('</div>')
-        
-        with gr.Column(scale=1):
-            gr.HTML('<div class="server-panel">')
-            gr.Markdown("### 🎯 QUICK ACTIONS")
-            
-            reset_btn = gr.Button("🔄 Reset Game", variant="secondary", size="lg")
-            
-            gr.Markdown("### 📋 Active Players")
-            players_display = gr.Textbox(
-                label="Connected Players",
-                value="No players connected",
-                interactive=False,
-                lines=5,
-                container=False
-            )
-            gr.HTML('</div>')
+            with gr.Column(scale=1):
+                gr.HTML('<div class="server-panel">')
+                gr.Markdown("### 🎯 QUICK ACTIONS")
+                
+                reset_btn = gr.Button("🔄 Reset Game", variant="secondary", size="lg")
+                
+                gr.Markdown("### 📋 Active Players")
+                players_display = gr.Textbox(
+                    label="Connected Players",
+                    value="No players connected",
+                    interactive=False,
+                    lines=5,
+                    container=False
+                )
+                gr.HTML('</div>')
     
     # Player interface - Fixed layout
     with gr.Row():
@@ -597,6 +642,7 @@ with gr.Blocks(
             # Session state
             session_state = gr.State("")
             current_generation_id = gr.State("")
+            server_visible = gr.State(False)
             
             # Group selection
             gr.Markdown("#### 1. Select Group")
@@ -628,18 +674,74 @@ with gr.Blocks(
                 container=False
             )
             
-            # Image display - Fixed height to prevent layout shifts
-            gr.Markdown("#### Generated Image")
-            image_display = gr.Image(
-                label="Image",
-                type="pil",
-                height=400,
-                container=False
-            )
+            # Dual image display with fixed canvas sizes
+            with gr.Row():
+                with gr.Column(scale=1):
+                    gr.Markdown("#### 🎯 Prompt Image")
+                    gr.HTML('<div class="image-container">')
+                    prompt_image_display = gr.Image(
+                        label="Prompt/Initial Image",
+                        type="pil",
+                        height=400,
+                        width=400,
+                        container=False,
+                        show_label=False
+                    )
+                    gr.HTML('</div>')
+                
+                with gr.Column(scale=1):
+                    gr.Markdown("#### 🎨 Generated Image")
+                    gr.HTML('<div class="image-container">')
+                    generated_image_display = gr.Image(
+                        label="Generated Image",
+                        type="pil",
+                        height=400,
+                        width=400,
+                        container=False,
+                        show_label=False
+                    )
+                    gr.HTML('</div>')
             
             # Submit button
             submit_btn = gr.Button("📤 Submit", variant="secondary")
             gr.HTML('</div>')
+    
+    # Server toggle button (subtle, at bottom)
+    server_toggle_btn = gr.Button("🔧", variant="secondary", size="sm", elem_classes="server-toggle")
+    
+    # Add CSS for the server toggle button and keyboard shortcut
+    gr.HTML("""
+    <style>
+    .server-toggle {
+        position: fixed !important;
+        bottom: 10px !important;
+        right: 10px !important;
+        z-index: 1000 !important;
+        opacity: 0.3 !important;
+        transition: opacity 0.3s !important;
+        border-radius: 50% !important;
+        width: 40px !important;
+        height: 40px !important;
+        min-width: 40px !important;
+        min-height: 40px !important;
+    }
+    .server-toggle:hover {
+        opacity: 1 !important;
+    }
+    </style>
+    <script>
+    document.addEventListener('keydown', function(event) {
+        if (event.ctrlKey && event.key === 's') {
+            event.preventDefault();
+            // Find and click the server toggle button
+            const toggleBtn = document.querySelector('.server-toggle');
+            if (toggleBtn) {
+                toggleBtn.click();
+            }
+        }
+    });
+    </script>
+    """)
     
     # Event handlers
     def handle_group(group):
@@ -658,6 +760,9 @@ with gr.Blocks(
             return session_id, None, "You have already submitted an image for this round."
         if sd_pipeline is None:
             return session_id, None, "Model not loaded. Please restart the server."
+        
+        # Store the prompt for later reference
+        user_sessions[session_id]['current_prompt'] = prompt
         
         generation_id = generation_manager.start_generation(session_id, prompt, group)
         user_sessions[session_id]['current_generation'] = generation_id
@@ -726,17 +831,17 @@ with gr.Blocks(
     def update_client_status(session_id):
         """Update client status based on current game stage"""
         if not session_id or session_id not in user_sessions:
-            return "Session expired", None
+            return "Session expired", None, None
         
         stage = game_state['current_stage']
         session = user_sessions[session_id]
         
         if stage == 'waiting':
-            return "⏸️ Waiting for the game to start...", None
+            return "⏸️ Waiting for the game to start...", None, None
         
         elif stage == 'initial':
             if session.get('has_submitted', False):
-                return "✅ Initial image submitted! Waiting for other players...", None
+                return "✅ Initial image submitted! Waiting for other players...", None, None
             else:
                 # Show initial image to this user
                 if game_state.get('initial_images'):
@@ -745,15 +850,55 @@ with gr.Blocks(
                         image_path = game_state['initial_images'][user_index]
                         if os.path.exists(image_path):
                             image = Image.open(image_path)
-                            return "🎨 Here's your initial image! Submit it to continue.", image
+                            resized_image = resize_image_to_canvas(image)
+                            return "🎨 Here's your initial image! Submit it to continue.", resized_image, None
                 
-                return "🎨 Loading your initial image...", None
+                return "🎨 Loading your initial image...", None, None
         
         elif stage == 'generating':
             if session.get('has_submitted', False):
-                return "✅ Image submitted! Waiting for other players...", None
+                return "✅ Image submitted! Waiting for other players...", None, None
             else:
-                return "🎨 Generate and submit your image!", None
+                # Show prompt image if available
+                prompt_image = None
+                if session.get('current_prompt'):
+                    # Create a properly sized prompt image
+                    from PIL import Image, ImageDraw, ImageFont
+                    img = Image.new('RGB', (400, 400), color='white')
+                    draw = ImageDraw.Draw(img)
+                    try:
+                        font = ImageFont.truetype("arial.ttf", 20)
+                    except:
+                        font = ImageFont.load_default()
+                    
+                    # Wrap text
+                    text = session['current_prompt']
+                    lines = []
+                    words = text.split()
+                    current_line = ""
+                    for word in words:
+                        test_line = current_line + " " + word if current_line else word
+                        if draw.textlength(test_line, font=font) < 380:
+                            current_line = test_line
+                        else:
+                            if current_line:
+                                lines.append(current_line)
+                            current_line = word
+                    if current_line:
+                        lines.append(current_line)
+                    
+                    # Draw text centered
+                    y = 50
+                    for line in lines[:12]:  # Limit to 12 lines
+                        # Center the text
+                        text_width = draw.textlength(line, font=font)
+                        x = (400 - text_width) // 2
+                        draw.text((x, y), line, fill='black', font=font)
+                        y += 30
+                    
+                    prompt_image = img
+                
+                return "🎨 Generate and submit your image!", prompt_image, None
         
         elif stage == 'showing':
             # Show shuffled image to this user
@@ -764,11 +909,12 @@ with gr.Blocks(
                     image_data = game_state['shuffled_images'][user_index]
                     if 'filepath' in image_data and os.path.exists(image_data['filepath']):
                         image = Image.open(image_data['filepath'])
-                        return f"🎭 Here's your shuffled image! (Group {image_data.get('group', 'Unknown')})", image
+                        resized_image = resize_image_to_canvas(image)
+                        return f"🎭 Here's your shuffled image! (Group {image_data.get('group', 'Unknown')})", resized_image, None
             
-            return "🎭 Showing shuffled images...", None
+            return "🎭 Showing shuffled images...", None, None
         
-        return "Unknown stage", None
+        return "Unknown stage", None, None
     
     def update_server_stats():
         """Update server statistics"""
@@ -836,6 +982,11 @@ with gr.Blocks(
         players = update_players_display()
         return stage_info, stats, players
     
+    def toggle_server_interface(current_visible):
+        """Toggle server interface visibility"""
+        new_visible = not current_visible
+        return gr.Group(visible=new_visible), new_visible
+    
     # Connect events
     group_selector.change(
         fn=handle_group,
@@ -854,7 +1005,7 @@ with gr.Blocks(
     timer.tick(
         fn=poll_generation_status,
         inputs=[current_generation_id],
-        outputs=[image_display, client_status]
+        outputs=[generated_image_display, client_status]
     )
     
     # Auto-update client status based on game stage - Less frequent to prevent layout shifts
@@ -862,7 +1013,7 @@ with gr.Blocks(
     stage_timer.tick(
         fn=update_client_status,
         inputs=[session_state],
-        outputs=[client_status, image_display]
+        outputs=[client_status, prompt_image_display, generated_image_display]
     )
     
     submit_btn.click(
@@ -882,6 +1033,13 @@ with gr.Blocks(
         fn=handle_reset_game,
         inputs=[],
         outputs=[stage_info, stats_display, players_display]
+    )
+    
+    # Server interface toggle
+    server_toggle_btn.click(
+        fn=toggle_server_interface,
+        inputs=[server_visible],
+        outputs=[server_interface, server_visible]
     )
     
     # Auto-update server stats and players - Less frequent
