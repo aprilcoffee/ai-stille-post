@@ -98,6 +98,14 @@ def load_models():
     
     print("Loading SDXL Turbo model...")
     
+    # Check GPU availability
+    if torch.cuda.is_available():
+        gpu_name = torch.cuda.get_device_name(0)
+        gpu_memory = torch.cuda.get_device_properties(0).total_memory / 1024**3
+        print(f"✅ GPU detected: {gpu_name} ({gpu_memory:.1f}GB)")
+    else:
+        print("⚠️ No CUDA GPU detected")
+    
     try:
         # Clear CUDA memory first
         clear_cuda_memory()
@@ -113,8 +121,9 @@ def load_models():
             sd_pipeline = sd_pipeline.to("cuda")
             # Clear memory after loading
             clear_cuda_memory()
-            
-        print("✓ SDXL Turbo loaded successfully")
+            print("✓ SDXL Turbo loaded successfully on GPU")
+        else:
+            print("✓ SDXL Turbo loaded on CPU")
         
     except Exception as e:
         print(f"✗ Failed to load SDXL Turbo: {e}")
