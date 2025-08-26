@@ -18,11 +18,193 @@ game_state = {
     'game_status': 'waiting',  # waiting, active
     'current_prompt_images': [],  # Images from previous round to use as prompts
     'submitted_count': 0,
-    'total_players': 0
+    'total_players': 0,
+    'concept_tracking': {},  # Track which concept each image belongs to
+    'game_session_id': None,  # Unique timestamp for this game session
+    'game_session_folder': None  # Folder for this game session
 }
 
 # User sessions
 user_sessions = {}
+
+# Concept tracking system
+class ConceptTracker:
+    def __init__(self):
+        self.concepts = {}  # concept_id -> concept_info
+        self.image_to_concept = {}  # image_path -> concept_id
+        self.concept_counter = 0
+        self.concepts_folder = "concepts"
+        self.current_session_folder = None
+        os.makedirs(self.concepts_folder, exist_ok=True)
+        self.load_concept_data()
+    
+    def set_session_folder(self, session_folder):
+        """Set the current game session folder"""
+        self.current_session_folder = session_folder
+        os.makedirs(session_folder, exist_ok=True)
+        print(f"✅ Set session folder: {session_folder}")
+    
+    def load_concept_data(self):
+        """Load existing concept tracking data from file"""
+        concept_file = os.path.join(self.concepts_folder, "concept_data.json")
+        if os.path.exists(concept_file):
+            try:
+                with open(concept_file, 'r') as f:
+                    data = json.load(f)
+                    self.concepts = data.get('concepts', {})
+                    self.image_to_concept = data.get('image_to_concept', {})
+                    self.concept_counter = data.get('concept_counter', 0)
+                print(f"✅ Loaded {len(self.concepts)} existing concepts")
+            except Exception as e:
+                print(f"❌ Error loading concept data: {e}")
+    
+    def save_concept_data(self):
+        """Save concept tracking data to file"""
+        concept_file = os.path.join(self.concepts_folder, "concept_data.json")
+        try:
+            data = {
+                'concepts': self.concepts,
+                'image_to_concept': self.image_to_concept,
+                'concept_counter': self.concept_counter
+            }
+            with open(concept_file, 'w') as f:
+                json.dump(data, f, indent=2)
+        except Exception as e:
+            print(f"❌ Error saving concept data: {e}")
+    
+    def create_new_concept(self, initial_image_path: str, round_number: int = 1, group: int = 0) -> str:
+        """Create a new concept and organize the initial image"""
+        self.concept_counter += 1
+        concept_id = f"concept_{self.concept_counter:03d}"
+        
+        # Create concept folder within session folder
+        if self.current_session_folder:
+            concept_folder = os.path.join(self.current_session_folder, concept_id)
+        else:
+            concept_folder = os.path.join(self.concepts_folder, concept_id)
+        
+        os.makedirs(concept_folder, exist_ok=True)
+        
+        # Copy initial image to concept folder with new naming convention
+        if os.path.exists(initial_image_path):
+            timestamp = int(time.time())
+            filename = f"stage_{round_number}_group_{group}_{timestamp}.png"
+            dest_path = os.path.join(concept_folder, filename)
+            shutil.copy2(initial_image_path, dest_path)
+            
+            # Track this image
+            self.image_to_concept[initial_image_path] = concept_id
+            self.image_to_concept[dest_path] = concept_id
+        
+        # Store concept info
+        self.concepts[concept_id] = {
+            'created_round': round_number,
+            'initial_image': initial_image_path,
+            'folder': concept_folder,
+            'images': [dest_path] if os.path.exists(initial_image_path) else [],
+            'last_updated': time.time(),
+            'group': group
+        }
+        
+        self.save_concept_data()
+        print(f"✅ Created new concept {concept_id} for {initial_image_path}")
+        return concept_id
+    
+    def add_image_to_concept(self, image_path: str, concept_id: str, round_number: int, group: int, image_type: str = "generated"):
+        """Add a new image to an existing concept"""
+        if concept_id not in self.concepts:
+            print(f"❌ Concept {concept_id} not found")
+            return False
+        
+        concept_folder = self.concepts[concept_id]['folder']
+        timestamp = int(time.time())
+        filename = f"stage_{round_number}_group_{group}_{timestamp}.png"
+        dest_path = os.path.join(concept_folder, filename)
+        
+        # Ensure concept folder exists
+        os.makedirs(concept_folder, exist_ok=True)
+        
+        # Copy image to concept folder
+        if os.path.exists(image_path):
+            try:
+                shutil.copy2(image_path, dest_path)
+                
+                # Track this image
+                self.image_to_concept[image_path] = concept_id
+                self.image_to_concept[dest_path] = concept_id
+                
+                # Update concept info
+                self.concepts[concept_id]['images'].append(dest_path)
+                self.concepts[concept_id]['last_updated'] = time.time()
+                
+                self.save_concept_data()
+                print(f"✅ Added image to concept {concept_id}: {dest_path}")
+                return True
+            except Exception as e:
+                print(f"❌ Error adding image to concept: {e}")
+                return False
+        
+        return False
+    
+    def get_concept_for_image(self, image_path: str) -> Optional[str]:
+        """Get the concept ID for a given image"""
+        return self.image_to_concept.get(image_path)
+    
+    def get_concept_images(self, concept_id: str) -> List[str]:
+        """Get all images for a concept"""
+        if concept_id in self.concepts:
+            return self.concepts[concept_id]['images']
+        return []
+    
+    def get_all_concepts(self) -> Dict:
+        """Get all concept information"""
+        return self.concepts
+    
+    def get_concept_summary(self) -> str:
+        """Get a summary of all concepts"""
+        if not self.concepts:
+            return "No concepts created yet"
+        
+        summary = f"📁 Concept Summary ({len(self.concepts)} concepts):\n"
+        for concept_id, info in sorted(self.concepts.items()):
+            image_count = len(info['images'])
+            created_round = info['created_round']
+            last_updated = time.strftime('%H:%M:%S', time.localtime(info['last_updated']))
+            summary += f"  • {concept_id}: {image_count} images (Round {created_round}, Updated: {last_updated})\n"
+        
+        return summary
+    
+    def export_concept_data(self) -> str:
+        """Export concept data to a readable format"""
+        if not self.concepts:
+            return "No concepts to export"
+        
+        export_file = os.path.join(self.concepts_folder, "concept_export.txt")
+        try:
+            with open(export_file, 'w') as f:
+                f.write("=== CONCEPT TRACKING EXPORT ===\n")
+                f.write(f"Generated: {time.strftime('%Y-%m-%d %H:%M:%S')}\n")
+                if self.current_session_folder:
+                    f.write(f"Session Folder: {self.current_session_folder}\n")
+                f.write("\n")
+                
+                for concept_id, info in sorted(self.concepts.items()):
+                    f.write(f"CONCEPT: {concept_id}\n")
+                    f.write(f"  Created: Round {info['created_round']}\n")
+                    f.write(f"  Group: {info.get('group', 'Unknown')}\n")
+                    f.write(f"  Images: {len(info['images'])}\n")
+                    f.write(f"  Folder: {info['folder']}\n")
+                    f.write("  Image List:\n")
+                    for img_path in info['images']:
+                        f.write(f"    - {os.path.basename(img_path)}\n")
+                    f.write("\n")
+            
+            return f"✅ Concept data exported to {export_file}"
+        except Exception as e:
+            return f"❌ Export failed: {e}"
+
+# Initialize concept tracker
+concept_tracker = ConceptTracker()
 
 # Generation manager
 class GenerationManager:
@@ -76,10 +258,10 @@ class GenerationManager:
                         guidance_scale=7.5
                     ).images[0]
                     
-                    # Save generated image
+                    # Save generated image with new naming convention
                     timestamp = int(time.time())
-                    filename = f"generated_{group}_{session_id}_{timestamp}.png"
                     current_round = game_state['current_round']
+                    filename = f"stage_{current_round}_group_{group}_{timestamp}.png"
                     filepath = f"round_{current_round}_generated/{filename}"
                     
                     # Ensure directory exists
@@ -130,11 +312,24 @@ def create_game_directories():
         "round_3_generated",
         "round_4_generated",
         "round_5_generated",
-        "submitted_images"
+        "submitted_images",
+        "concepts",
+        "generated_images",
+        "initual_image"
     ]
     for directory in directories:
         os.makedirs(directory, exist_ok=True)
     print("✅ Game directories created")
+    
+    # Check if initial image folder has images
+    initial_folder = "initual_image"
+    if os.path.exists(initial_folder):
+        image_count = len([f for f in os.listdir(initial_folder) 
+                          if f.lower().endswith(('.png', '.jpg', '.jpeg', '.gif', '.bmp'))])
+        if image_count == 0:
+            print(f"⚠️ Warning: No images found in '{initial_folder}' folder. Please add some images to start the game.")
+        else:
+            print(f"✅ Found {image_count} images in '{initial_folder}' folder")
 
 # Load initial images for Round 1
 def get_initial_images():
@@ -161,9 +356,12 @@ def get_initial_images():
         print(f"❌ No valid images found in '{initial_folder}' folder")
         return []
     
+    # Sort files by name to ensure consistent ordering for numbered files
+    image_files.sort()
+    
     # Shuffle the images
     random.shuffle(image_files)
-    print(f"✅ Loaded {len(image_files)} initial images")
+    print(f"✅ Loaded {len(image_files)} initial images: {[os.path.basename(f) for f in image_files]}")
     return image_files
 
 # Get prompt images for current round
@@ -248,20 +446,30 @@ def advance_round():
     current_round = game_state['current_round']
     
     if game_state['game_status'] == 'waiting':
-        # Start Round 1
+        # Start Round 1 - Create new game session
         game_state['game_status'] = 'active'
         game_state['current_round'] = 1
         game_state['current_prompt_images'] = distribute_prompt_images(1)
         game_state['submitted_count'] = 0
         game_state['total_players'] = len(user_sessions)
         
+        # Create new game session folder with timestamp
+        timestamp = int(time.time())
+        game_state['game_session_id'] = timestamp
+        session_folder = f"generated_images/session_{timestamp}"
+        game_state['game_session_folder'] = session_folder
+        
+        # Set the session folder in concept tracker
+        concept_tracker.set_session_folder(session_folder)
+        
         # Reset all user sessions
         for session_id in user_sessions:
             user_sessions[session_id]['has_submitted'] = False
             user_sessions[session_id]['current_prompt'] = None
             user_sessions[session_id]['current_generation'] = None
+            user_sessions[session_id]['current_prompt_image'] = None
         
-        return f"🎮 Round 1 started! {len(game_state['current_prompt_images'])} initial images distributed to {len(user_sessions)} players"
+        return f"🎮 Round 1 started! Session {timestamp} created. {len(game_state['current_prompt_images'])} initial images distributed to {len(user_sessions)} players"
     
     else:
         # Advance to next round
@@ -274,6 +482,7 @@ def advance_round():
             user_sessions[session_id]['has_submitted'] = False
             user_sessions[session_id]['current_prompt'] = None
             user_sessions[session_id]['current_generation'] = None
+            user_sessions[session_id]['current_prompt_image'] = None
         
         return f"🔄 Round {game_state['current_round']} started! Using images from Round {game_state['current_round']-1} as prompts"
 
@@ -284,9 +493,14 @@ def reset_game():
     game_state['current_prompt_images'] = []
     game_state['submitted_count'] = 0
     game_state['total_players'] = 0
+    game_state['game_session_id'] = None
+    game_state['game_session_folder'] = None
     
     # Clear all user sessions
     user_sessions.clear()
+    
+    # Reset concept tracker session folder
+    concept_tracker.current_session_folder = None
     
     return "🔄 Game reset to waiting state"
 
@@ -296,10 +510,14 @@ def get_game_stats():
     round_num = game_state['current_round']
     submitted = game_state['submitted_count']
     total = game_state['total_players']
+    session_id = game_state.get('game_session_id')
     
     stats = f"Status: {game_status.title()}\n"
     stats += f"Round: {round_num}\n"
     stats += f"Submitted: {submitted}/{total}"
+    
+    if session_id:
+        stats += f"\nSession: {session_id}"
     
     return stats
 
@@ -312,9 +530,112 @@ def get_active_players():
     for session_id, session in user_sessions.items():
         group = session.get('group', 'Unknown')
         submitted = "✅" if session.get('has_submitted', False) else "⏳"
-        players.append(f"Group {group}: {submitted}")
+        concept_id = session.get('concept_id', 'None')
+        players.append(f"Group {group}: {submitted} (Concept: {concept_id})")
     
     return "\n".join(players)
+
+def get_concept_tracking_info():
+    """Get concept tracking information for display"""
+    summary = concept_tracker.get_concept_summary()
+    
+    # Add current round info
+    current_round = game_state['current_round']
+    summary += f"\n🎯 Current Round: {current_round}"
+    
+    # Add session info
+    session_id = game_state.get('game_session_id')
+    session_folder = game_state.get('game_session_folder')
+    if session_id and session_folder:
+        summary += f"\n📁 Session: {session_id} ({session_folder})"
+    else:
+        summary += "\n📁 Session: Not started yet"
+    
+    # Add active concepts info
+    active_concepts = set()
+    for session in user_sessions.values():
+        if session.get('concept_id'):
+            active_concepts.add(session['concept_id'])
+    
+    if active_concepts:
+        summary += f"\n🔄 Active Concepts: {', '.join(sorted(active_concepts))}"
+    else:
+        summary += "\n🔄 No active concepts yet"
+    
+    return summary
+
+def get_session_concept_history(session_id):
+    """Get concept history for a specific session"""
+    if not session_id or session_id not in user_sessions:
+        return "Session not found"
+    
+    session = user_sessions[session_id]
+    concept_id = session.get('concept_id')
+    
+    if not concept_id:
+        return "No concept assigned to this session"
+    
+    concept_images = concept_tracker.get_concept_images(concept_id)
+    if not concept_images:
+        return f"Concept {concept_id} has no images"
+    
+    history = f"📁 Concept {concept_id} History:\n"
+    for i, img_path in enumerate(concept_images, 1):
+        filename = os.path.basename(img_path)
+        history += f"  {i}. {filename}\n"
+    
+    return history
+
+def get_session_folder_structure():
+    """Get the current session folder structure"""
+    session_folder = game_state.get('game_session_folder')
+    if not session_folder:
+        return "No active session folder"
+    
+    if not os.path.exists(session_folder):
+        return f"Session folder not found: {session_folder}"
+    
+    structure = f"📁 Session Folder: {session_folder}\n\n"
+    
+    try:
+        for root, dirs, files in os.walk(session_folder):
+            level = root.replace(session_folder, '').count(os.sep)
+            indent = '  ' * level
+            folder_name = os.path.basename(root)
+            if folder_name:
+                structure += f"{indent}📂 {folder_name}/\n"
+            
+            sub_indent = '  ' * (level + 1)
+            for file in sorted(files):
+                if file.endswith('.png'):
+                    structure += f"{sub_indent}🖼️ {file}\n"
+        
+        return structure
+    except Exception as e:
+        return f"Error reading folder structure: {e}"
+
+def get_initial_image_status():
+    """Get status of initial images"""
+    initial_folder = "initual_image"
+    if not os.path.exists(initial_folder):
+        return "❌ Initial image folder not found"
+    
+    image_files = []
+    for file in os.listdir(initial_folder):
+        if file.lower().endswith(('.png', '.jpg', '.jpeg', '.gif', '.bmp')):
+            image_files.append(file)
+    
+    if not image_files:
+        return "❌ No images found in initial image folder"
+    
+    # Sort files to show numbered files in order
+    image_files.sort()
+    
+    status = f"✅ Found {len(image_files)} initial images:\n"
+    for i, filename in enumerate(image_files, 1):
+        status += f"  {i}. {filename}\n"
+    
+    return status
 
 # Client functions
 def create_session(group: int) -> str:
@@ -324,7 +645,9 @@ def create_session(group: int) -> str:
         'group': group,
         'has_submitted': False,
         'current_prompt': None,
-        'current_generation': None
+        'current_generation': None,
+        'concept_id': None,
+        'current_prompt_image': None
     }
     return session_id
 
@@ -388,11 +711,15 @@ def handle_submit(session_id, generation_id):
                     backup_path = f"submitted_images/{filename}"
                     shutil.copy2(source_path, backup_path)
                     
+                    # Create new concept for this initial image
+                    concept_id = concept_tracker.create_new_concept(source_path, current_round, session['group'])
+                    session['concept_id'] = concept_id
+                    
                     session['has_submitted'] = True
                     session['submitted_image'] = dest_path
                     game_state['submitted_count'] += 1
                     
-                    return session_id, f"✅ Initial image submitted! ({game_state['submitted_count']}/{game_state['total_players']} players)"
+                    return session_id, f"✅ Initial image submitted! Concept {concept_id} created. ({game_state['submitted_count']}/{game_state['total_players']} players)"
         
         return session_id, "❌ Error: No initial image available"
     
@@ -416,6 +743,16 @@ def handle_submit(session_id, generation_id):
         
         # Copy with proper handling
         shutil.copy2(source_path, dest_path)
+        
+        # Add to existing concept based on prompt image
+        prompt_image_path = session.get('current_prompt_image')
+        if prompt_image_path:
+            concept_id = concept_tracker.get_concept_for_image(prompt_image_path)
+            if concept_id:
+                concept_tracker.add_image_to_concept(dest_path, concept_id, current_round, session['group'], "generated")
+                session['concept_id'] = concept_id
+            else:
+                print(f"⚠️ Could not find concept for prompt image: {prompt_image_path}")
         
         session['has_submitted'] = True
         session['submitted_image'] = dest_path
@@ -451,16 +788,24 @@ def update_game_status(session_id):
     session = user_sessions[session_id]
     
     if game_status == 'waiting':
-        return "⏸️ Waiting for server to start the game... (Server needs to click 'Next Round')"
+        # Check if player has an initial image assigned
+        if session.get('current_prompt_image'):
+            return "🎨 Initial image loaded! Waiting for server to start the game... (Server needs to click 'Next Round')"
+        else:
+            return "⏸️ Waiting for server to start the game... (Server needs to click 'Next Round')"
     
     elif game_status == 'active':
+        concept_info = ""
+        if session.get('concept_id'):
+            concept_info = f" (Concept: {session['concept_id']})"
+        
         if session.get('has_submitted', False):
-            return f"✅ Round {current_round} image submitted! Waiting for other players..."
+            return f"✅ Round {current_round} image submitted! Waiting for other players...{concept_info}"
         else:
             if current_round == 1:
                 return "🎨 Here's your initial image! Submit it when ready."
             else:
-                return f"🎨 Round {current_round}: Generate images based on the prompt image! Submit your best one."
+                return f"🎨 Round {current_round}: Generate images based on the prompt image! Submit your best one.{concept_info}"
     
     return "Unknown status"
 
@@ -469,10 +814,8 @@ def load_prompt_image(session_id):
     if not session_id or session_id not in user_sessions:
         return None
     
-    if game_state['game_status'] != 'active':
-        return None
-    
     current_round = game_state['current_round']
+    game_status = game_state['game_status']
     
     # Get fresh list of images for current round
     if current_round == 1:
@@ -507,6 +850,9 @@ def load_prompt_image(session_id):
         image_path = prompt_images[user_index]
         if os.path.exists(image_path):
             try:
+                # Store the prompt image path in the session for concept tracking
+                user_sessions[session_id]['current_prompt_image'] = image_path
+                
                 # Load image with proper error handling
                 with Image.open(image_path) as img:
                     # Convert to RGB if necessary
@@ -516,6 +862,53 @@ def load_prompt_image(session_id):
             except Exception as e:
                 print(f"Error loading prompt image {image_path}: {e}")
                 return None
+    
+    return None
+
+def load_initial_image_for_join(session_id):
+    """Load initial image when player joins (even if game not started)"""
+    if not session_id or session_id not in user_sessions:
+        print(f"❌ Session {session_id} not found for initial image loading")
+        return None
+    
+    # Always load initial images for joining players
+    prompt_images = get_initial_images()
+    if not prompt_images:
+        print("❌ No initial images available")
+        return None
+    
+    # Distribute images to players
+    player_count = len(user_sessions)
+    if player_count == 0:
+        print("❌ No players in session")
+        return None
+    
+    # Get image for this user
+    user_index = list(user_sessions.keys()).index(session_id) % len(prompt_images)
+    if user_index < len(prompt_images):
+        image_path = prompt_images[user_index]
+        if os.path.exists(image_path):
+            try:
+                # Store the prompt image path in the session for concept tracking
+                user_sessions[session_id]['current_prompt_image'] = image_path
+                
+                # Load image with proper error handling
+                with Image.open(image_path) as img:
+                    # Convert to RGB if necessary
+                    if img.mode != 'RGB':
+                        img = img.convert('RGB')
+                    resized = resize_image_to_canvas(img)
+                    print(f"✅ Loaded initial image for session {session_id}: {os.path.basename(image_path)}")
+                    return resized
+            except Exception as e:
+                print(f"❌ Error loading initial image {image_path}: {e}")
+                return None
+        else:
+            print(f"❌ Image file not found: {image_path}")
+            return None
+    else:
+        print(f"❌ User index {user_index} out of range for {len(prompt_images)} images")
+        return None
     
     return None
 
@@ -572,6 +965,14 @@ def create_interface():
                     reset_btn = gr.Button("🔄 Reset Game", variant="secondary", size="lg")
                     gr.Markdown("### Active Players")
                     players_display = gr.Textbox(label="Connected Players", value="No players connected", interactive=False, lines=5)
+            
+            # Concept tracking section
+            gr.Markdown("### 📁 Concept Tracking")
+            concept_display = gr.Textbox(label="Concept Summary", value="No concepts created yet", interactive=False, lines=8)
+            with gr.Row():
+                export_concept_btn = gr.Button("📤 Export Concept Data", variant="secondary")
+                folder_structure_btn = gr.Button("📂 Show Folder Structure", variant="secondary")
+                initial_image_btn = gr.Button("🖼️ Check Initial Images", variant="secondary")
         
         # Player interface
         gr.Markdown("## 🎨 Player Interface")
@@ -633,7 +1034,7 @@ def create_interface():
             inputs=[group_selector],
             outputs=[game_status]
         ).then(
-            fn=load_prompt_image,
+            fn=load_initial_image_for_join,
             inputs=[session_state],
             outputs=[prompt_image_display]
         )
@@ -685,6 +1086,9 @@ def create_interface():
             fn=get_active_players,
             outputs=[players_display]
         ).then(
+            fn=get_concept_tracking_info,
+            outputs=[concept_display]
+        ).then(
             fn=load_prompt_image,
             inputs=[session_state],
             outputs=[prompt_image_display]
@@ -699,6 +1103,24 @@ def create_interface():
         ).then(
             fn=get_active_players,
             outputs=[players_display]
+        ).then(
+            fn=get_concept_tracking_info,
+            outputs=[concept_display]
+        )
+        
+        export_concept_btn.click(
+            fn=concept_tracker.export_concept_data,
+            outputs=[concept_display]
+        )
+        
+        folder_structure_btn.click(
+            fn=get_session_folder_structure,
+            outputs=[concept_display]
+        )
+        
+        initial_image_btn.click(
+            fn=get_initial_image_status,
+            outputs=[concept_display]
         )
         
         # Update displays periodically
@@ -709,6 +1131,9 @@ def create_interface():
         ).then(
             fn=get_active_players,
             outputs=[players_display]
+        ).then(
+            fn=get_concept_tracking_info,
+            outputs=[concept_display]
         )
         
         # Server toggle functionality
