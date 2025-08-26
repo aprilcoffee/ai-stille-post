@@ -303,6 +303,8 @@ with gr.Blocks(
             
 
             
+
+            
             # Submit button below image
             gr.Markdown("### Submit Image")
             submit_btn = gr.Button("📤 Submit", variant="secondary", size="lg")
@@ -399,13 +401,15 @@ with gr.Blocks(
         outputs=[session_state, current_generation_id, status_display]
     )
     
-    # Auto-poll for generation status
-    demo.load(
+    # Auto-poll for generation status using Timer
+    timer = gr.Timer(2.0)  # Check every 2 seconds
+    timer.tick(
         fn=poll_generation_status,
         inputs=[current_generation_id],
-        outputs=[image_display, status_display],
-        every=2
+        outputs=[image_display, status_display]
     )
+    
+
     
     submit_btn.click(
         fn=handle_submit,
