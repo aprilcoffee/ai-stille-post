@@ -9,7 +9,7 @@ from pathlib import Path
 from typing import Dict, List, Optional, Tuple
 from PIL import Image
 import gradio as gr
-from diffusers import StableDiffusionPipeline
+from diffusers import StableDiffusionPipeline, DiffusionPipeline
 import torch
 
 # Initialize game state
@@ -342,9 +342,10 @@ class GenerationManager:
         self.sd_pipeline = None
     
     def load_model(self):
-        """Load Stable Diffusion XL model"""
+        """Load Stable Diffusion XL model with fallback to SD v1.5"""
         try:
-            self.sd_pipeline = StableDiffusionPipeline.from_pretrained(
+            print("🔄 Loading SDXL model...")
+            self.sd_pipeline = DiffusionPipeline.from_pretrained(
                 "stabilityai/stable-diffusion-xl-base-1.0",
                 torch_dtype=torch.float16,
                 use_safetensors=True,
@@ -352,11 +353,30 @@ class GenerationManager:
             )
             if torch.cuda.is_available():
                 self.sd_pipeline = self.sd_pipeline.to("cuda")
+                # Enable memory efficient attention if available
+                try:
+                    self.sd_pipeline.enable_xformers_memory_efficient_attention()
+                    print("✅ Enabled xformers memory efficient attention")
+                except:
+                    print("ℹ️ xformers not available, using standard attention")
             print("✅ SDXL model loaded successfully")
             return True
         except Exception as e:
             print(f"❌ Error loading SDXL model: {e}")
-            return False
+            print("🔄 Falling back to Stable Diffusion v1.5...")
+            try:
+                self.sd_pipeline = StableDiffusionPipeline.from_pretrained(
+                    "runwayml/stable-diffusion-v1-5",
+                    torch_dtype=torch.float16,
+                    use_safetensors=True
+                )
+                if torch.cuda.is_available():
+                    self.sd_pipeline = self.sd_pipeline.to("cuda")
+                print("✅ SD v1.5 model loaded successfully as fallback")
+                return True
+            except Exception as e2:
+                print(f"❌ Error loading fallback model: {e2}")
+                return False
     
     def _worker(self):
         """Background worker for image generation"""
@@ -378,14 +398,30 @@ class GenerationManager:
                 try:
                     self.generations[generation_id] = {'status': 'generating'}
                     
-                    # Generate image with SDXL-optimized parameters
-                    image = self.sd_pipeline(
-                        prompt,
-                        num_inference_steps=30,  # SDXL works better with more steps
-                        guidance_scale=7.5,
-                        width=1024,  # SDXL default resolution
-                        height=1024
-                    ).images[0]
+                    # Determine if we're using SDXL or SD v1.5 based on model name
+                    model_name = self.sd_pipeline.config._name_or_path if hasattr(self.sd_pipeline.config, '_name_or_path') else ""
+                    is_sdxl = "stable-diffusion-xl" in model_name
+                    
+                    if is_sdxl:
+                        # SDXL parameters
+                        print(f"🔄 Generating with SDXL: {prompt[:50]}...")
+                        image = self.sd_pipeline(
+                            prompt,
+                            num_inference_steps=25,  # Reduced for memory efficiency
+                            guidance_scale=7.5,
+                            width=1024,
+                            height=1024
+                        ).images[0]
+                    else:
+                        # SD v1.5 parameters
+                        print(f"🔄 Generating with SD v1.5: {prompt[:50]}...")
+                        image = self.sd_pipeline(
+                            prompt,
+                            num_inference_steps=20,
+                            guidance_scale=7.5,
+                            width=512,
+                            height=512
+                        ).images[0]
                     
                     # Save generated image with unified naming convention
                     timestamp = int(time.time())
@@ -419,9 +455,18 @@ class GenerationManager:
                     }
                     
                 except Exception as e:
+                    error_msg = str(e)
+                    print(f"❌ Generation failed: {error_msg}")
+                    
+                    # Clear GPU cache if there's a memory error
+                    if "out of memory" in error_msg.lower() or "cuda" in error_msg.lower():
+                        if torch.cuda.is_available():
+                            torch.cuda.empty_cache()
+                            print("🧹 Cleared GPU cache")
+                    
                     self.generations[generation_id] = {
                         'status': 'failed',
-                        'error': str(e)
+                        'error': error_msg
                     }
                     
             except Exception as e:

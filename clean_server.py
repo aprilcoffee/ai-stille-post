@@ -1,6 +1,6 @@
 import gradio as gr
 import torch
-from diffusers import StableDiffusionPipeline
+from diffusers import StableDiffusionPipeline, DiffusionPipeline
 from PIL import Image
 import os
 import json
@@ -110,25 +110,48 @@ def load_models():
         print(f"✅ GPU: {gpu_name} ({gpu_memory:.1f}GB)")
     
     try:
+        print("🔄 Loading SDXL model...")
         model_id = "stabilityai/stable-diffusion-xl-base-1.0"
-        sd_pipeline = StableDiffusionPipeline.from_pretrained(
+        sd_pipeline = DiffusionPipeline.from_pretrained(
             model_id, 
             torch_dtype=torch.float16,
             use_safetensors=True,
-            variant="fp16",
-            safety_checker=None,
-            requires_safety_checker=False
+            variant="fp16"
         )
         
         if torch.cuda.is_available():
             sd_pipeline = sd_pipeline.to("cuda")
-            print("✓ Model loaded on GPU")
+            # Enable memory efficient attention if available
+            try:
+                sd_pipeline.enable_xformers_memory_efficient_attention()
+                print("✓ Enabled xformers memory efficient attention")
+            except:
+                print("ℹ️ xformers not available, using standard attention")
+            print("✓ SDXL model loaded on GPU")
         else:
-            print("✓ Model loaded on CPU")
+            print("✓ SDXL model loaded on CPU")
         
     except Exception as e:
-        print(f"✗ Failed to load model: {e}")
-        sd_pipeline = None
+        print(f"✗ Failed to load SDXL model: {e}")
+        print("🔄 Falling back to Stable Diffusion v1.5...")
+        try:
+            model_id = "runwayml/stable-diffusion-v1-5"
+            sd_pipeline = StableDiffusionPipeline.from_pretrained(
+                model_id, 
+                torch_dtype=torch.float16,
+                safety_checker=None,
+                requires_safety_checker=False
+            )
+            
+            if torch.cuda.is_available():
+                sd_pipeline = sd_pipeline.to("cuda")
+                print("✓ SD v1.5 model loaded on GPU as fallback")
+            else:
+                print("✓ SD v1.5 model loaded on CPU as fallback")
+                
+        except Exception as e2:
+            print(f"✗ Failed to load fallback model: {e2}")
+            sd_pipeline = None
 
 def generate_image_worker(generation_id: str):
     """Generate image in background"""
@@ -139,19 +162,42 @@ def generate_image_worker(generation_id: str):
             raise Exception("Model not loaded")
         
         with torch.no_grad():
-            image = sd_pipeline(
-                prompt=generation_info['prompt'],
-                num_inference_steps=30,  # SDXL works better with more steps
-                guidance_scale=7.5,
-                width=1024,  # SDXL default resolution
-                height=1024
-            ).images[0]
+            # Determine if we're using SDXL or SD v1.5
+            model_name = sd_pipeline.config._name_or_path if hasattr(sd_pipeline.config, '_name_or_path') else ""
+            is_sdxl = "stable-diffusion-xl" in model_name
+            
+            if is_sdxl:
+                print(f"🔄 Generating with SDXL: {generation_info['prompt'][:50]}...")
+                image = sd_pipeline(
+                    prompt=generation_info['prompt'],
+                    num_inference_steps=25,  # Reduced for memory efficiency
+                    guidance_scale=7.5,
+                    width=1024,
+                    height=1024
+                ).images[0]
+            else:
+                print(f"🔄 Generating with SD v1.5: {generation_info['prompt'][:50]}...")
+                image = sd_pipeline(
+                    prompt=generation_info['prompt'],
+                    num_inference_steps=20,
+                    guidance_scale=7.5,
+                    width=512,
+                    height=512
+                ).images[0]
         
         generation_manager.complete_generation(generation_id, image)
         
     except Exception as e:
-        print(f"Generation error: {e}")
-        generation_manager.complete_generation(generation_id, None, str(e))
+        error_msg = str(e)
+        print(f"❌ Generation error: {error_msg}")
+        
+        # Clear GPU cache if there's a memory error
+        if "out of memory" in error_msg.lower() or "cuda" in error_msg.lower():
+            if torch.cuda.is_available():
+                torch.cuda.empty_cache()
+                print("🧹 Cleared GPU cache")
+        
+        generation_manager.complete_generation(generation_id, None, error_msg)
 
 def background_worker():
     """Background worker"""
