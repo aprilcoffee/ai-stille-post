@@ -35,7 +35,7 @@ class ConceptTracker:
         self.concept_counter = 0
         self.concepts_folder = None
         self.current_session_folder = None
-        self.load_concept_data()
+        # Don't load concept data during initialization since concepts_folder is None
     
     def set_session_folder(self, session_folder):
         """Set the current game session folder"""
@@ -44,9 +44,15 @@ class ConceptTracker:
         os.makedirs(session_folder, exist_ok=True)
         os.makedirs(self.concepts_folder, exist_ok=True)
         print(f"✅ Set session folder: {session_folder}")
+        # Load concept data after setting the folder
+        self.load_concept_data()
     
     def load_concept_data(self):
         """Load existing concept tracking data from file"""
+        if self.concepts_folder is None:
+            print("ℹ️ No concepts folder set yet, skipping concept data load")
+            return
+            
         concept_file = os.path.join(self.concepts_folder, "concept_data.json")
         if os.path.exists(concept_file):
             try:
@@ -58,9 +64,15 @@ class ConceptTracker:
                 print(f"✅ Loaded {len(self.concepts)} existing concepts")
             except Exception as e:
                 print(f"❌ Error loading concept data: {e}")
+        else:
+            print("ℹ️ No existing concept data found, starting fresh")
     
     def save_concept_data(self):
         """Save concept tracking data to file"""
+        if self.concepts_folder is None:
+            print("ℹ️ No concepts folder set yet, skipping concept data save")
+            return
+            
         concept_file = os.path.join(self.concepts_folder, "concept_data.json")
         try:
             data = {
@@ -81,8 +93,11 @@ class ConceptTracker:
         # Create concept folder within session folder
         if self.current_session_folder:
             concept_folder = os.path.join(self.current_session_folder, concept_id)
-        else:
+        elif self.concepts_folder:
             concept_folder = os.path.join(self.concepts_folder, concept_id)
+        else:
+            print("❌ No session folder or concepts folder set")
+            return None
         
         os.makedirs(concept_folder, exist_ok=True)
         
@@ -135,9 +150,14 @@ class ConceptTracker:
             try:
                 shutil.copy2(image_path, dest_path)
                 
-                # Also copy to main generated_images folder
-                main_dest_path = os.path.join("generated_images", filename)
-                shutil.copy2(image_path, main_dest_path)
+                # Also copy to main generated_images folder if it exists
+                if current_session_image_folder:
+                    main_dest_path = os.path.join(f"{current_session_image_folder}/generated_images", filename)
+                    os.makedirs(f"{current_session_image_folder}/generated_images", exist_ok=True)
+                    shutil.copy2(image_path, main_dest_path)
+                else:
+                    main_dest_path = os.path.join("generated_images", filename)
+                    shutil.copy2(image_path, main_dest_path)
                 
                 # Track this image
                 self.image_to_concept[image_path] = concept_id
@@ -189,6 +209,9 @@ class ConceptTracker:
         """Export concept data to a readable format"""
         if not self.concepts:
             return "No concepts to export"
+        
+        if self.concepts_folder is None:
+            return "❌ No concepts folder set, cannot export"
         
         export_file = os.path.join(self.concepts_folder, "concept_export.txt")
         try:
