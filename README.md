@@ -14,7 +14,7 @@ A simple, clean Gradio-based web server for generating AI images with group-base
 
 - Python 3.8 or higher
 - CUDA-capable GPU (recommended for faster generation)
-- At least 8GB VRAM (recommended for SDXL)
+- At least 4GB VRAM
 
 ## Installation
 
@@ -48,7 +48,7 @@ The server will start on `http://localhost:7860` and create a shareable link.
 
 ### First Run
 
-On the first run, the application will download the Stable Diffusion XL model (~6.9GB). This may take several minutes depending on your internet connection.
+On the first run, the application will download the Stable Diffusion model (~4GB). This may take several minutes depending on your internet connection.
 
 ### Using the Interface
 
@@ -84,15 +84,15 @@ A `submissions.json` file tracks all submissions with metadata.
 
 ## Technical Details
 
-- **Model**: Stable Diffusion XL (SDXL) Base 1.0
-- **Image Size**: 1024x1024 pixels
-- **Inference Steps**: 30 (optimized for SDXL quality)
+- **Model**: Stable Diffusion v1.5
+- **Image Size**: 512x512 pixels
+- **Inference Steps**: 20 (optimized for speed/quality balance)
 - **Guidance Scale**: 7.5 (balanced creativity/prompt adherence)
 - **Auto-polling**: Checks for completed images every 2 seconds
 
 ## Troubleshooting
 
-- **Model Loading Issues**: Ensure you have sufficient disk space (~7GB) and a stable internet connection
+- **Model Loading Issues**: Ensure you have sufficient disk space (~4GB) and a stable internet connection
 - **GPU Issues**: The server will fall back to CPU if CUDA is not available
 - **Memory Issues**: Close other applications to free up VRAM
 

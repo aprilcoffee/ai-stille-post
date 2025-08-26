@@ -9,7 +9,7 @@ from pathlib import Path
 from typing import Dict, List, Optional, Tuple
 from PIL import Image
 import gradio as gr
-from diffusers import StableDiffusionPipeline, DiffusionPipeline
+from diffusers import StableDiffusionPipeline
 import torch
 
 # Initialize game state
@@ -342,87 +342,27 @@ class GenerationManager:
         self.sd_pipeline = None
     
     def load_model(self):
-        """Load Stable Diffusion XL model with fallback to SD v1.5"""
-        # Clear GPU cache before loading
-        if torch.cuda.is_available():
-            torch.cuda.empty_cache()
-            print("🧹 Cleared GPU cache before loading")
-        
+        """Load Stable Diffusion v1.5 model"""
         try:
-            print("🔄 Loading SDXL model...")
-            self.sd_pipeline = DiffusionPipeline.from_pretrained(
-                "stabilityai/stable-diffusion-xl-base-1.0",
+            print("🔄 Loading Stable Diffusion v1.5 model...")
+            self.sd_pipeline = StableDiffusionPipeline.from_pretrained(
+                "runwayml/stable-diffusion-v1-5",
                 torch_dtype=torch.float16,
-                use_safetensors=True,
-                variant="fp16"
+                use_safetensors=True
             )
-            
             if torch.cuda.is_available():
                 self.sd_pipeline = self.sd_pipeline.to("cuda")
-                
-                # VRAM-saving switches for SDXL
-                try:
-                    self.sd_pipeline.enable_attention_slicing()
-                    print("✅ Enabled attention slicing")
-                except:
-                    print("ℹ️ Attention slicing not available")
-                
-                try:
-                    self.sd_pipeline.enable_vae_slicing()
-                    print("✅ Enabled VAE slicing")
-                except:
-                    print("ℹ️ VAE slicing not available")
-                
+                # Enable xformers if available for memory efficiency
                 try:
                     self.sd_pipeline.enable_xformers_memory_efficient_attention()
                     print("✅ Enabled xformers memory efficient attention")
                 except:
                     print("ℹ️ xformers not available, using standard attention")
-                    
-            print("✅ SDXL model loaded successfully")
+            print("✅ Stable Diffusion v1.5 model loaded successfully")
             return True
         except Exception as e:
-            print(f"❌ Error loading SDXL model: {e}")
-            # Clear GPU cache before fallback
-            if torch.cuda.is_available():
-                torch.cuda.empty_cache()
-                print("🧹 Cleared GPU cache before fallback")
-            
-            print("🔄 Falling back to Stable Diffusion v1.5...")
-            try:
-                # Add a small delay to let GPU memory settle
-                import time
-                time.sleep(2)
-                
-                self.sd_pipeline = StableDiffusionPipeline.from_pretrained(
-                    "runwayml/stable-diffusion-v1-5",
-                    torch_dtype=torch.float16,
-                    use_safetensors=True
-                )
-                if torch.cuda.is_available():
-                    self.sd_pipeline = self.sd_pipeline.to("cuda")
-                    # Only enable xformers for SD v1.5 (more compatible)
-                    try:
-                        self.sd_pipeline.enable_xformers_memory_efficient_attention()
-                        print("✅ Enabled xformers for SD v1.5")
-                    except:
-                        print("ℹ️ xformers not available for SD v1.5")
-                print("✅ SD v1.5 model loaded successfully as fallback")
-                return True
-            except Exception as e2:
-                print(f"❌ Error loading fallback model: {e2}")
-                # Try one more time with CPU fallback
-                try:
-                    print("🔄 Trying CPU fallback...")
-                    self.sd_pipeline = StableDiffusionPipeline.from_pretrained(
-                        "runwayml/stable-diffusion-v1-5",
-                        torch_dtype=torch.float32  # Use float32 for CPU
-                    )
-                    print("✅ SD v1.5 model loaded on CPU as final fallback")
-                    return True
-                except Exception as e3:
-                    print(f"❌ All model loading attempts failed: {e3}")
-                    return False
+            print(f"❌ Error loading model: {e}")
+            return False
     
     def _worker(self):
         """Background worker for image generation"""
@@ -444,30 +384,15 @@ class GenerationManager:
                 try:
                     self.generations[generation_id] = {'status': 'generating'}
                     
-                    # Determine if we're using SDXL or SD v1.5 based on model name
-                    model_name = self.sd_pipeline.config._name_or_path if hasattr(self.sd_pipeline.config, '_name_or_path') else ""
-                    is_sdxl = "stable-diffusion-xl" in model_name
-                    
-                    if is_sdxl:
-                        # SDXL parameters
-                        print(f"🔄 Generating with SDXL: {prompt[:50]}...")
-                        image = self.sd_pipeline(
-                            prompt,
-                            num_inference_steps=25,  # Reduced for memory efficiency
-                            guidance_scale=7.5,
-                            width=1024,
-                            height=1024
-                        ).images[0]
-                    else:
-                        # SD v1.5 parameters
-                        print(f"🔄 Generating with SD v1.5: {prompt[:50]}...")
-                        image = self.sd_pipeline(
-                            prompt,
-                            num_inference_steps=20,
-                            guidance_scale=7.5,
-                            width=512,
-                            height=512
-                        ).images[0]
+                    # Generate image with SD v1.5 parameters
+                    print(f"🔄 Generating with SD v1.5: {prompt[:50]}...")
+                    image = self.sd_pipeline(
+                        prompt,
+                        num_inference_steps=20,
+                        guidance_scale=7.5,
+                        width=512,
+                        height=512
+                    ).images[0]
                     
                     # Save generated image with unified naming convention
                     timestamp = int(time.time())

@@ -1,6 +1,6 @@
 import gradio as gr
 import torch
-from diffusers import StableDiffusionPipeline, DiffusionPipeline
+from diffusers import StableDiffusionPipeline
 from PIL import Image
 import os
 import json
@@ -99,95 +99,40 @@ def cleanup_old_sessions():
         print(f"Cleaned up expired session: {session_id}")
 
 def load_models():
-    """Load Stable Diffusion model"""
+    """Load Stable Diffusion v1.5 model"""
     global sd_pipeline
     
-    print("Loading Stable Diffusion model...")
+    print("Loading Stable Diffusion v1.5 model...")
     
     if torch.cuda.is_available():
         gpu_name = torch.cuda.get_device_name(0)
         gpu_memory = torch.cuda.get_device_properties(0).total_memory / 1024**3
         print(f"✅ GPU: {gpu_name} ({gpu_memory:.1f}GB)")
-        # Clear GPU cache before loading
-        torch.cuda.empty_cache()
-        print("🧹 Cleared GPU cache before loading")
     
     try:
-        print("🔄 Loading SDXL model...")
-        model_id = "stabilityai/stable-diffusion-xl-base-1.0"
-        sd_pipeline = DiffusionPipeline.from_pretrained(
+        model_id = "runwayml/stable-diffusion-v1-5"
+        sd_pipeline = StableDiffusionPipeline.from_pretrained(
             model_id, 
             torch_dtype=torch.float16,
-            use_safetensors=True,
-            variant="fp16"
+            safety_checker=None,
+            requires_safety_checker=False
         )
         
         if torch.cuda.is_available():
             sd_pipeline = sd_pipeline.to("cuda")
-            
-            # VRAM-saving switches for SDXL
-            try:
-                sd_pipeline.enable_attention_slicing()
-                print("✓ Enabled attention slicing")
-            except:
-                print("ℹ️ Attention slicing not available")
-            
-            try:
-                sd_pipeline.enable_vae_slicing()
-                print("✓ Enabled VAE slicing")
-            except:
-                print("ℹ️ VAE slicing not available")
-            
+            # Enable xformers if available for memory efficiency
             try:
                 sd_pipeline.enable_xformers_memory_efficient_attention()
                 print("✓ Enabled xformers memory efficient attention")
             except:
                 print("ℹ️ xformers not available, using standard attention")
-                
-            print("✓ SDXL model loaded on GPU")
+            print("✓ SD v1.5 model loaded on GPU")
         else:
-            print("✓ SDXL model loaded on CPU")
+            print("✓ SD v1.5 model loaded on CPU")
         
     except Exception as e:
-        print(f"✗ Failed to load SDXL model: {e}")
-        # Clear GPU cache before fallback
-        if torch.cuda.is_available():
-            torch.cuda.empty_cache()
-            print("🧹 Cleared GPU cache before fallback")
-        
-        print("🔄 Falling back to Stable Diffusion v1.5...")
-        try:
-            # Add a small delay to let GPU memory settle
-            import time
-            time.sleep(2)
-            
-            model_id = "runwayml/stable-diffusion-v1-5"
-            sd_pipeline = StableDiffusionPipeline.from_pretrained(
-                model_id, 
-                torch_dtype=torch.float16,
-                safety_checker=None,
-                requires_safety_checker=False
-            )
-            
-            if torch.cuda.is_available():
-                sd_pipeline = sd_pipeline.to("cuda")
-                print("✓ SD v1.5 model loaded on GPU as fallback")
-            else:
-                print("✓ SD v1.5 model loaded on CPU as fallback")
-                
-        except Exception as e2:
-            print(f"✗ Failed to load fallback model: {e2}")
-            # Try one more time with CPU fallback
-            try:
-                print("🔄 Trying CPU fallback...")
-                sd_pipeline = StableDiffusionPipeline.from_pretrained(
-                    "runwayml/stable-diffusion-v1-5",
-                    torch_dtype=torch.float32  # Use float32 for CPU
-                )
-                print("✓ SD v1.5 model loaded on CPU as final fallback")
-            except Exception as e3:
-                print(f"✗ All model loading attempts failed: {e3}")
-                sd_pipeline = None
+        print(f"✗ Failed to load model: {e}")
+        sd_pipeline = None
 
 def generate_image_worker(generation_id: str):
     """Generate image in background"""
@@ -198,28 +143,14 @@ def generate_image_worker(generation_id: str):
             raise Exception("Model not loaded")
         
         with torch.no_grad():
-            # Determine if we're using SDXL or SD v1.5
-            model_name = sd_pipeline.config._name_or_path if hasattr(sd_pipeline.config, '_name_or_path') else ""
-            is_sdxl = "stable-diffusion-xl" in model_name
-            
-            if is_sdxl:
-                print(f"🔄 Generating with SDXL: {generation_info['prompt'][:50]}...")
-                image = sd_pipeline(
-                    prompt=generation_info['prompt'],
-                    num_inference_steps=25,  # Reduced for memory efficiency
-                    guidance_scale=7.5,
-                    width=1024,
-                    height=1024
-                ).images[0]
-            else:
-                print(f"🔄 Generating with SD v1.5: {generation_info['prompt'][:50]}...")
-                image = sd_pipeline(
-                    prompt=generation_info['prompt'],
-                    num_inference_steps=20,
-                    guidance_scale=7.5,
-                    width=512,
-                    height=512
-                ).images[0]
+            print(f"🔄 Generating with SD v1.5: {generation_info['prompt'][:50]}...")
+            image = sd_pipeline(
+                prompt=generation_info['prompt'],
+                num_inference_steps=20,
+                guidance_scale=7.5,
+                width=512,
+                height=512
+            ).images[0]
         
         generation_manager.complete_generation(generation_id, image)
         
