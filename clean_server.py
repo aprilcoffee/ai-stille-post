@@ -110,10 +110,12 @@ def load_models():
         print(f"✅ GPU: {gpu_name} ({gpu_memory:.1f}GB)")
     
     try:
-        model_id = "runwayml/stable-diffusion-v1-5"
+        model_id = "stabilityai/stable-diffusion-xl-base-1.0"
         sd_pipeline = StableDiffusionPipeline.from_pretrained(
             model_id, 
             torch_dtype=torch.float16,
+            use_safetensors=True,
+            variant="fp16",
             safety_checker=None,
             requires_safety_checker=False
         )
@@ -139,10 +141,10 @@ def generate_image_worker(generation_id: str):
         with torch.no_grad():
             image = sd_pipeline(
                 prompt=generation_info['prompt'],
-                num_inference_steps=20,
+                num_inference_steps=30,  # SDXL works better with more steps
                 guidance_scale=7.5,
-                width=512,
-                height=512
+                width=1024,  # SDXL default resolution
+                height=1024
             ).images[0]
         
         generation_manager.complete_generation(generation_id, image)

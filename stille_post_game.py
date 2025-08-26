@@ -104,17 +104,41 @@ class ConceptTracker:
         
         os.makedirs(concept_folder, exist_ok=True)
         
-        # Track the initial image without duplicating it
+        # Copy the initial image to concept folder
         if os.path.exists(initial_image_path):
-            # Track this image - it's already saved in the appropriate folder
-            self.image_to_concept[initial_image_path] = concept_id
+            # Copy image to concept folder with proper naming
+            timestamp = int(time.time())
+            filename = f"stage_{round_number}_group_{group}_{timestamp}.png"
+            concept_image_path = os.path.join(concept_folder, filename)
+            
+            try:
+                shutil.copy2(initial_image_path, concept_image_path)
+                # Track both the original and concept copy
+                self.image_to_concept[initial_image_path] = concept_id
+                self.image_to_concept[concept_image_path] = concept_id
+                print(f"✅ Copied image to concept folder: {concept_image_path}")
+            except Exception as e:
+                print(f"❌ Error copying image to concept folder: {e}")
+                # Still track the original image even if copy fails
+                self.image_to_concept[initial_image_path] = concept_id
         
         # Store concept info
+        concept_images = []
+        if os.path.exists(initial_image_path):
+            # Use the concept folder copy if it exists, otherwise use original
+            timestamp = int(time.time())
+            filename = f"stage_{round_number}_group_{group}_{timestamp}.png"
+            concept_image_path = os.path.join(concept_folder, filename)
+            if os.path.exists(concept_image_path):
+                concept_images = [concept_image_path]
+            else:
+                concept_images = [initial_image_path]
+        
         self.concepts[concept_id] = {
             'created_round': round_number,
             'initial_image': initial_image_path,
             'folder': concept_folder,
-            'images': [initial_image_path] if os.path.exists(initial_image_path) else [],
+            'images': concept_images,
             'last_updated': time.time(),
             'group': group
         }
@@ -129,18 +153,27 @@ class ConceptTracker:
             print(f"❌ Concept {concept_id} not found")
             return False
         
-        # Track the image without duplicating it
+        # Copy the image to concept folder
         if os.path.exists(image_path):
             try:
-                # Track this image - it's already saved in the appropriate folder
-                self.image_to_concept[image_path] = concept_id
+                concept_folder = self.concepts[concept_id]['folder']
+                timestamp = int(time.time())
+                filename = f"stage_{round_number}_group_{group}_{timestamp}.png"
+                concept_image_path = os.path.join(concept_folder, filename)
                 
-                # Update concept info
-                self.concepts[concept_id]['images'].append(image_path)
+                # Copy image to concept folder
+                shutil.copy2(image_path, concept_image_path)
+                
+                # Track both the original and concept copy
+                self.image_to_concept[image_path] = concept_id
+                self.image_to_concept[concept_image_path] = concept_id
+                
+                # Update concept info with the concept folder path
+                self.concepts[concept_id]['images'].append(concept_image_path)
                 self.concepts[concept_id]['last_updated'] = time.time()
                 
                 self.save_concept_data()
-                print(f"✅ Added image to concept {concept_id}: {image_path}")
+                print(f"✅ Added image to concept {concept_id}: {concept_image_path}")
                 return True
             except Exception as e:
                 print(f"❌ Error adding image to concept: {e}")
@@ -164,9 +197,17 @@ class ConceptTracker:
             print(f"❌ Concept {concept_id} not found")
             return False
         
-        # Update concept info with new image
+        # Copy and update concept info with new image
         if os.path.exists(new_image_path):
             try:
+                concept_folder = self.concepts[concept_id]['folder']
+                timestamp = int(time.time())
+                filename = f"stage_{round_number}_group_{group}_{timestamp}.png"
+                concept_image_path = os.path.join(concept_folder, filename)
+                
+                # Copy new image to concept folder
+                shutil.copy2(new_image_path, concept_image_path)
+                
                 # Update concept info - replace the first image (initial image)
                 if self.concepts[concept_id]['images']:
                     # Remove old image from tracking
@@ -175,17 +216,18 @@ class ConceptTracker:
                         del self.image_to_concept[old_image]
                     
                     # Replace with new image
-                    self.concepts[concept_id]['images'][0] = new_image_path
+                    self.concepts[concept_id]['images'][0] = concept_image_path
                 else:
                     # If no images exist, add as first image
-                    self.concepts[concept_id]['images'].append(new_image_path)
+                    self.concepts[concept_id]['images'].append(concept_image_path)
                 
                 # Update tracking
                 self.image_to_concept[new_image_path] = concept_id
+                self.image_to_concept[concept_image_path] = concept_id
                 self.concepts[concept_id]['last_updated'] = time.time()
                 
                 self.save_concept_data()
-                print(f"✅ Replaced initial image in concept {concept_id}: {new_image_path}")
+                print(f"✅ Replaced initial image in concept {concept_id}: {concept_image_path}")
                 return True
             except Exception as e:
                 print(f"❌ Error replacing image in concept: {e}")
@@ -199,9 +241,17 @@ class ConceptTracker:
             print(f"❌ Concept {concept_id} not found")
             return False
         
-        # Update concept info with new image
+        # Copy and update concept info with new image
         if os.path.exists(new_image_path):
             try:
+                concept_folder = self.concepts[concept_id]['folder']
+                timestamp = int(time.time())
+                filename = f"stage_{round_number}_group_{group}_{timestamp}.png"
+                concept_image_path = os.path.join(concept_folder, filename)
+                
+                # Copy new image to concept folder
+                shutil.copy2(new_image_path, concept_image_path)
+                
                 # Update concept info - replace the last image
                 if self.concepts[concept_id]['images']:
                     # Remove old image from tracking
@@ -210,17 +260,18 @@ class ConceptTracker:
                         del self.image_to_concept[old_image]
                     
                     # Replace with new image
-                    self.concepts[concept_id]['images'][-1] = new_image_path
+                    self.concepts[concept_id]['images'][-1] = concept_image_path
                 else:
                     # If no images exist, add as first image
-                    self.concepts[concept_id]['images'].append(new_image_path)
+                    self.concepts[concept_id]['images'].append(concept_image_path)
                 
                 # Update tracking
                 self.image_to_concept[new_image_path] = concept_id
+                self.image_to_concept[concept_image_path] = concept_id
                 self.concepts[concept_id]['last_updated'] = time.time()
                 
                 self.save_concept_data()
-                print(f"✅ Replaced last image in concept {concept_id}: {new_image_path}")
+                print(f"✅ Replaced last image in concept {concept_id}: {concept_image_path}")
                 return True
             except Exception as e:
                 print(f"❌ Error replacing image in concept: {e}")
@@ -291,19 +342,20 @@ class GenerationManager:
         self.sd_pipeline = None
     
     def load_model(self):
-        """Load Stable Diffusion model"""
+        """Load Stable Diffusion XL model"""
         try:
             self.sd_pipeline = StableDiffusionPipeline.from_pretrained(
-                "runwayml/stable-diffusion-v1-5",
+                "stabilityai/stable-diffusion-xl-base-1.0",
                 torch_dtype=torch.float16,
-                use_safetensors=True
+                use_safetensors=True,
+                variant="fp16"
             )
             if torch.cuda.is_available():
                 self.sd_pipeline = self.sd_pipeline.to("cuda")
-            print("✅ Model loaded successfully")
+            print("✅ SDXL model loaded successfully")
             return True
         except Exception as e:
-            print(f"❌ Error loading model: {e}")
+            print(f"❌ Error loading SDXL model: {e}")
             return False
     
     def _worker(self):
@@ -326,11 +378,13 @@ class GenerationManager:
                 try:
                     self.generations[generation_id] = {'status': 'generating'}
                     
-                    # Generate image
+                    # Generate image with SDXL-optimized parameters
                     image = self.sd_pipeline(
                         prompt,
-                        num_inference_steps=20,
-                        guidance_scale=7.5
+                        num_inference_steps=30,  # SDXL works better with more steps
+                        guidance_scale=7.5,
+                        width=1024,  # SDXL default resolution
+                        height=1024
                     ).images[0]
                     
                     # Save generated image with unified naming convention
