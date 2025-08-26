@@ -89,8 +89,11 @@ generation_manager = ImageGenerationManager()
 def clear_cuda_memory():
     """Clear CUDA memory to prevent allocation issues"""
     if torch.cuda.is_available():
-        torch.cuda.empty_cache()
-        torch.cuda.synchronize()
+        try:
+            torch.cuda.empty_cache()
+            torch.cuda.synchronize()
+        except:
+            pass  # Ignore CUDA errors during cleanup
 
 def load_models():
     """Load the AI models for image generation with simple SDXL Turbo"""
@@ -107,10 +110,10 @@ def load_models():
         print("⚠️ No CUDA GPU detected")
     
     try:
-        # Clear CUDA memory first
-        clear_cuda_memory()
+        # Set environment variables to avoid CUDA allocator issues
+        os.environ['PYTORCH_CUDA_ALLOC_CONF'] = 'max_split_size_mb:128'
         
-        # Simple SDXL Turbo loading
+        # Simple SDXL Turbo loading without memory clearing
         sd_pipeline = AutoPipelineForText2Image.from_pretrained(
             "stabilityai/sdxl-turbo", 
             torch_dtype=torch.float16, 
@@ -119,8 +122,6 @@ def load_models():
         
         if torch.cuda.is_available():
             sd_pipeline = sd_pipeline.to("cuda")
-            # Clear memory after loading
-            clear_cuda_memory()
             print("✓ SDXL Turbo loaded successfully on GPU")
         else:
             print("✓ SDXL Turbo loaded on CPU")
@@ -150,9 +151,6 @@ def generate_image_with_progress(generation_id: str):
         if sd_pipeline is None:
             raise Exception("Model not loaded. Please restart the server.")
         
-        # Clear memory before generation
-        clear_cuda_memory()
-        
         # Generate image with SDXL Turbo optimized settings
         with torch.no_grad():
             image = sd_pipeline(
@@ -167,13 +165,9 @@ def generate_image_with_progress(generation_id: str):
         generation_manager.update_progress(generation_id, 100)
         generation_manager.complete_generation(generation_id, image)
         
-        # Clear memory after generation
-        clear_cuda_memory()
-        
     except Exception as e:
         print(f"Generation error for {generation_id}: {e}")
         generation_manager.complete_generation(generation_id, None, str(e))
-        clear_cuda_memory()
 
 def background_generation_worker():
     """Background worker for image generation"""
@@ -186,7 +180,6 @@ def background_generation_worker():
             continue
         except Exception as e:
             print(f"Generation worker error: {e}")
-            clear_cuda_memory()
 
 # Start background worker
 generation_thread = threading.Thread(target=background_generation_worker, daemon=True)
