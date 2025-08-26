@@ -550,7 +550,7 @@ with gr.Blocks(
     css="""
     /* Minimal Designer Style */
     .gradio-container {
-        max-width: 1200px !important;
+        max-width: 900px !important;
         margin: 0 auto !important;
         padding: 20px !important;
         font-family: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif !important;
@@ -666,7 +666,7 @@ with gr.Blocks(
     .dual-image-row {
         display: flex !important;
         flex-direction: row !important;
-        gap: 32px !important;
+        gap: 24px !important;
         justify-content: center !important;
         align-items: flex-start !important;
     }
@@ -674,7 +674,7 @@ with gr.Blocks(
     .content-grid {
         display: grid !important;
         grid-template-columns: 1fr 1fr !important;
-        gap: 32px !important;
+        gap: 24px !important;
         align-items: start !important;
     }
     
@@ -883,29 +883,27 @@ with gr.Blocks(
             with gr.Row(equal_height=True, elem_classes="dual-image-row"):
                 with gr.Column(scale=1):
                     gr.Markdown("Prompt", elem_classes="subsection-header")
-                    gr.HTML('<div class="image-container">')
                     prompt_image_display = gr.Image(
                         label="Prompt/Initial Image",
                         type="pil",
                         height=280,
                         width=280,
                         container=False,
-                        show_label=False
+                        show_label=False,
+                        elem_classes="image-container"
                     )
-                    gr.HTML('</div>')
                 
                 with gr.Column(scale=1):
                     gr.Markdown("Generated", elem_classes="subsection-header")
-                    gr.HTML('<div class="image-container">')
                     generated_image_display = gr.Image(
                         label="Generated Image",
                         type="pil",
                         height=280,
                         width=280,
                         container=False,
-                        show_label=False
+                        show_label=False,
+                        elem_classes="image-container"
                     )
-                    gr.HTML('</div>')
             
             # Submit button
             submit_btn = gr.Button("Submit Image", variant="secondary", elem_classes="secondary-button")
@@ -917,33 +915,159 @@ with gr.Blocks(
     # Add CSS for the server toggle button and keyboard shortcut
     gr.HTML("""
     <style>
+    /* Fallback styles in case external CSS fails to load */
+    * {
+        box-sizing: border-box;
+    }
+    
+    body {
+        font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+        margin: 0;
+        padding: 0;
+        background: #fafafa;
+        color: #2c3e50;
+    }
+    
     .server-toggle {
         position: fixed !important;
-        bottom: 10px !important;
-        right: 10px !important;
+        bottom: 24px !important;
+        right: 24px !important;
         z-index: 1000 !important;
-        opacity: 0.3 !important;
-        transition: opacity 0.3s !important;
+        opacity: 0.6 !important;
+        transition: all 0.3s ease !important;
         border-radius: 50% !important;
-        width: 40px !important;
-        height: 40px !important;
-        min-width: 40px !important;
-        min-height: 40px !important;
+        width: 48px !important;
+        height: 48px !important;
+        min-width: 48px !important;
+        min-height: 48px !important;
+        background: #667eea !important;
+        color: white !important;
+        border: none !important;
+        box-shadow: 0 4px 12px rgba(102, 126, 234, 0.3) !important;
+        cursor: pointer !important;
     }
+    
     .server-toggle:hover {
         opacity: 1 !important;
+        transform: scale(1.05) !important;
     }
     
     /* Mobile-friendly server toggle */
     @media (max-width: 768px) {
         .server-toggle {
-            width: 50px !important;
-            height: 50px !important;
-            min-width: 50px !important;
-            min-height: 50px !important;
-            bottom: 15px !important;
-            right: 15px !important;
-            font-size: 20px !important;
+            width: 56px !important;
+            height: 56px !important;
+            min-width: 56px !important;
+            min-height: 56px !important;
+            bottom: 20px !important;
+            right: 20px !important;
+        }
+    }
+    
+    /* Ensure basic styling works even without external CSS */
+    .gradio-container {
+        max-width: 900px !important;
+        margin: 0 auto !important;
+        padding: 20px !important;
+        font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif !important;
+    }
+    
+    .designer-panel {
+        background: white !important;
+        border-radius: 16px !important;
+        padding: 32px !important;
+        box-shadow: 0 1px 3px rgba(0,0,0,0.1) !important;
+        border: 1px solid #e2e8f0 !important;
+        margin-bottom: 24px !important;
+    }
+    
+    .image-container {
+        min-height: 280px !important;
+        min-width: 280px !important;
+        max-width: 280px !important;
+        display: flex !important;
+        align-items: center !important;
+        justify-content: center !important;
+        background: #f8fafc !important;
+        border: 2px solid #e2e8f0 !important;
+        border-radius: 12px !important;
+        margin: 0 auto !important;
+    }
+    
+    .designer-button {
+        background: #667eea !important;
+        color: white !important;
+        border: none !important;
+        border-radius: 8px !important;
+        padding: 12px 24px !important;
+        font-weight: 500 !important;
+        font-size: 14px !important;
+        cursor: pointer !important;
+    }
+    
+    .secondary-button {
+        background: #f7fafc !important;
+        color: #4a5568 !important;
+        border: 1px solid #e2e8f0 !important;
+        border-radius: 8px !important;
+        padding: 12px 24px !important;
+        font-weight: 500 !important;
+        font-size: 14px !important;
+        cursor: pointer !important;
+    }
+    
+    .status-display {
+        background: #f8fafc !important;
+        border: 1px solid #e2e8f0 !important;
+        border-radius: 8px !important;
+        padding: 16px !important;
+        font-size: 14px !important;
+        color: #4a5568 !important;
+    }
+    
+    .section-header {
+        font-size: 18px !important;
+        font-weight: 600 !important;
+        color: #1a202c !important;
+        margin-bottom: 16px !important;
+    }
+    
+    .subsection-header {
+        font-size: 14px !important;
+        font-weight: 500 !important;
+        color: #4a5568 !important;
+        margin-bottom: 12px !important;
+        text-transform: uppercase !important;
+    }
+    
+    .content-grid {
+        display: grid !important;
+        grid-template-columns: 1fr 1fr !important;
+        gap: 24px !important;
+    }
+    
+    .dual-image-row {
+        display: flex !important;
+        flex-direction: row !important;
+        gap: 24px !important;
+        justify-content: center !important;
+    }
+    
+    @media (max-width: 768px) {
+        .content-grid {
+            grid-template-columns: 1fr !important;
+            gap: 24px !important;
+        }
+        
+        .dual-image-row {
+            flex-direction: column !important;
+            gap: 24px !important;
+        }
+        
+        .image-container {
+            min-height: 240px !important;
+            min-width: 240px !important;
+            max-width: 240px !important;
         }
     }
     </style>
@@ -972,6 +1096,23 @@ with gr.Blocks(
                 }, 200);
             });
         }
+    });
+    
+    // Fallback for CSS loading issues
+    window.addEventListener('load', function() {
+        // Check if external CSS loaded properly
+        setTimeout(function() {
+            const testElement = document.createElement('div');
+            testElement.style.position = 'absolute';
+            testElement.style.left = '-9999px';
+            document.body.appendChild(testElement);
+            
+            const computedStyle = window.getComputedStyle(testElement);
+            if (computedStyle.position === 'static') {
+                console.log('External CSS may not have loaded properly, using fallback styles');
+            }
+            document.body.removeChild(testElement);
+        }, 1000);
     });
     </script>
     """)
@@ -1082,11 +1223,15 @@ with gr.Blocks(
                     if user_index < len(game_state['initial_images']):
                         image_path = game_state['initial_images'][user_index]
                         if os.path.exists(image_path):
-                            image = Image.open(image_path)
-                            resized_image = resize_image_to_canvas(image)
-                            return "🎨 Here's your initial image! Submit it to continue.", resized_image, None
+                            try:
+                                image = Image.open(image_path)
+                                resized_image = resize_image_to_canvas(image)
+                                return "🎨 Here's your initial image! Submit it to continue.", resized_image, None
+                            except Exception as e:
+                                print(f"Error loading initial image {image_path}: {e}")
+                                return "🎨 Error loading initial image. Please contact admin.", None, None
                 
-                return "🎨 Loading your initial image...", None, None
+                return "🎨 Waiting for initial image...", None, None
         
         elif stage == 'generating':
             if session.get('has_submitted', False):
@@ -1234,15 +1379,15 @@ with gr.Blocks(
     )
     
     # Auto-poll for generation status using Timer - Only when generating
-    timer = gr.Timer(2.0)  # Check every 2 seconds
+    timer = gr.Timer(3.0)  # Check every 3 seconds
     timer.tick(
         fn=poll_generation_status,
         inputs=[current_generation_id],
         outputs=[generated_image_display, client_status]
     )
     
-    # Auto-update client status based on game stage - Less frequent to prevent layout shifts
-    stage_timer = gr.Timer(5.0)  # Check every 5 seconds
+    # Auto-update client status based on game stage - Much less frequent
+    stage_timer = gr.Timer(10.0)  # Check every 10 seconds
     stage_timer.tick(
         fn=update_client_status,
         inputs=[session_state],
