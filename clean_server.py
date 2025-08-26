@@ -124,12 +124,26 @@ def load_models():
         
         if torch.cuda.is_available():
             sd_pipeline = sd_pipeline.to("cuda")
-            # Enable memory efficient attention if available
+            
+            # VRAM-saving switches
+            try:
+                sd_pipeline.enable_attention_slicing()
+                print("✓ Enabled attention slicing")
+            except:
+                print("ℹ️ Attention slicing not available")
+            
+            try:
+                sd_pipeline.enable_vae_slicing()
+                print("✓ Enabled VAE slicing")
+            except:
+                print("ℹ️ VAE slicing not available")
+            
             try:
                 sd_pipeline.enable_xformers_memory_efficient_attention()
                 print("✓ Enabled xformers memory efficient attention")
             except:
                 print("ℹ️ xformers not available, using standard attention")
+                
             print("✓ SDXL model loaded on GPU")
         else:
             print("✓ SDXL model loaded on CPU")

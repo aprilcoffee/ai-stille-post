@@ -356,14 +356,29 @@ class GenerationManager:
                 use_safetensors=True,
                 variant="fp16"
             )
+            
             if torch.cuda.is_available():
                 self.sd_pipeline = self.sd_pipeline.to("cuda")
-                # Enable memory efficient attention if available
+                
+                # VRAM-saving switches
+                try:
+                    self.sd_pipeline.enable_attention_slicing()
+                    print("✅ Enabled attention slicing")
+                except:
+                    print("ℹ️ Attention slicing not available")
+                
+                try:
+                    self.sd_pipeline.enable_vae_slicing()
+                    print("✅ Enabled VAE slicing")
+                except:
+                    print("ℹ️ VAE slicing not available")
+                
                 try:
                     self.sd_pipeline.enable_xformers_memory_efficient_attention()
                     print("✅ Enabled xformers memory efficient attention")
                 except:
                     print("ℹ️ xformers not available, using standard attention")
+                    
             print("✅ SDXL model loaded successfully")
             return True
         except Exception as e:
