@@ -110,14 +110,12 @@ def load_models():
             model_id, 
             torch_dtype=torch.float16,
             safety_checker=None,  # Disable safety checker to save memory
-            requires_safety_checker=False,
-            revision="fp16"  # Use fp16 revision for less memory
+            requires_safety_checker=False
         )
         
         if torch.cuda.is_available():
             # Enable memory optimization for multiple concurrent users
             sd_pipeline.enable_attention_slicing(slice_size="max")
-            sd_pipeline.enable_sequential_cpu_offload()
             sd_pipeline = sd_pipeline.to("cuda")
             
             # Clear memory after loading
@@ -135,8 +133,7 @@ def load_models():
                 model_id, 
                 torch_dtype=torch.float32,
                 safety_checker=None,
-                requires_safety_checker=False,
-                revision="fp16"
+                requires_safety_checker=False
             )
             sd_pipeline.enable_attention_slicing(slice_size="max")
             print("✓ Lightweight Stable Diffusion v1.4 loaded on CPU (slower but functional)")
@@ -406,7 +403,7 @@ with gr.Blocks(
             )
             
             # Progress tracking
-            progress_bar = gr.Progress(label="Generation Progress")
+            progress_bar = gr.Progress()
             
             # Submit section
             gr.Markdown("### 3. Submit Image")
