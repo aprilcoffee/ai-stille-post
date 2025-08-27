@@ -284,8 +284,8 @@ def submit_image(session_id: str, generation_id: str) -> str:
     if 'image' not in status:
         return "No image available to submit."
     
-    # Create timestamped filename
-    timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
+    # Create timestamped filename with exact time including milliseconds
+    timestamp = datetime.now().strftime("%Y%m%d_%H%M%S_%f")[:-3]  # Include milliseconds (3 digits)
     group = user_sessions[session_id]['group']
     filename = f"group_{group}_{timestamp}.png"
     filepath = os.path.join(output_dir, filename)
@@ -408,8 +408,8 @@ with gr.Blocks(
         if status['status'] != 'completed' or 'image' not in status:
             return session_id, "Image generation not completed yet.", True
             
-        # Save the image
-        timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
+        # Save the image with exact time including milliseconds
+        timestamp = datetime.now().strftime("%Y%m%d_%H%M%S_%f")[:-3]  # Include milliseconds (3 digits)
         group = user_sessions[session_id]['group']
         filename = f"group_{group}_{timestamp}.png"
         filepath = os.path.join(output_dir, filename)

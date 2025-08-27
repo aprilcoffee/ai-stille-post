@@ -4,6 +4,8 @@ import requests
 from transformers import CLIPProcessor, CLIPModel
 import os
 import torch
+import matplotlib.pyplot as plt
+import numpy as np
 
 # Load CLIP model
 print("Loading CLIP model...")
@@ -15,56 +17,127 @@ def analyze_image_with_text(image, text_prompt):
     """Analyze image with text using CLIP model"""
     try:
         if image is None:
-            return "❌ Please upload an image first."
+            return "❌ Please upload an image first.", None
         
         if not text_prompt.strip():
-            return "❌ Please enter a text prompt."
+            return "❌ Please enter a text prompt.", None
         
         # Convert image to RGB if needed
         if image.mode != 'RGB':
             image = image.convert("RGB")
         
-        # Process image and text with CLIP
-        inputs = processor(text=[text_prompt], images=image, return_tensors="pt", padding=True)
+        # Split by commas and clean up each keyword
+        keywords = [kw.strip() for kw in text_prompt.split(',') if kw.strip()]
         
-        # Get model outputs
-        outputs = model(**inputs)
-        logits_per_image = outputs.logits_per_image
+        if not keywords:
+            return "❌ No valid keywords found. Please enter keywords separated by commas.", None
         
-        # Get similarity score
-        similarity_score = logits_per_image.item()
+        # Collect all scores first
+        scores = []
+        valid_keywords = []
         
-        # Format the result
-        result = f"""
-## 📊 Analysis Results
-
-**Text Prompt:** {text_prompt}
-
-**Similarity Score:** {similarity_score:.4f}
-
-### Interpretation:
-- **Higher scores** (closer to positive numbers) indicate stronger similarity
-- **Lower scores** (closer to negative numbers) indicate weaker similarity
-- **Score range** typically varies between -10 and +10
-
-### What this means:
-The CLIP model has analyzed how well your image matches the text description. 
-A higher score suggests the image content aligns well with your text prompt.
-        """
+        for keyword in keywords:
+            try:
+                # Process image and text with CLIP
+                inputs = processor(text=[keyword], images=image, return_tensors="pt", padding=True)
+                outputs = model(**inputs)
+                similarity_score = outputs.logits_per_image.item()
+                
+                scores.append(similarity_score)
+                valid_keywords.append(keyword)
+                
+            except Exception as e:
+                print(f"Error analyzing keyword '{keyword}': {e}")
+                continue
         
-        return result
+        if not scores:
+            return "❌ No valid keywords could be analyzed.", None
+        
+        # Convert to numpy array for softmax
+        scores_array = np.array(scores)
+        
+        # Apply softmax to get probabilities
+        softmax_scores = torch.nn.functional.softmax(torch.tensor(scores_array), dim=0).numpy()
+        
+        # Create comparison graph
+        fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(15, 6))
+        
+        # Original scores bar chart
+        bars1 = ax1.bar(range(len(valid_keywords)), scores_array, 
+                       color=['#ff6b6b' if s < 0 else '#4ecdc4' if s < 5 else '#45b7d1' for s in scores_array])
+        ax1.set_title('Original CLIP Scores', fontsize=14, fontweight='bold')
+        ax1.set_xlabel('Keywords')
+        ax1.set_ylabel('Score')
+        ax1.set_xticks(range(len(valid_keywords)))
+        ax1.set_xticklabels(valid_keywords, rotation=45, ha='right')
+        ax1.grid(True, alpha=0.3)
+        
+        # Add value labels on bars
+        for i, (bar, score) in enumerate(zip(bars1, scores_array)):
+            height = bar.get_height()
+            ax1.text(bar.get_x() + bar.get_width()/2., height + 0.1,
+                    f'{score:.2f}', ha='center', va='bottom', fontweight='bold')
+        
+        # Softmax probabilities bar chart
+        bars2 = ax2.bar(range(len(valid_keywords)), softmax_scores * 100, 
+                       color=['#ff6b6b' if s < 0.1 else '#4ecdc4' if s < 0.3 else '#45b7d1' for s in softmax_scores])
+        ax2.set_title('Softmax Probabilities (%)', fontsize=14, fontweight='bold')
+        ax2.set_xlabel('Keywords')
+        ax2.set_ylabel('Probability (%)')
+        ax2.set_xticks(range(len(valid_keywords)))
+        ax2.set_xticklabels(valid_keywords, rotation=45, ha='right')
+        ax2.grid(True, alpha=0.3)
+        
+        # Add value labels on bars
+        for i, (bar, prob) in enumerate(zip(bars2, softmax_scores)):
+            height = bar.get_height()
+            ax2.text(bar.get_x() + bar.get_width()/2., height + 0.5,
+                    f'{prob*100:.1f}%', ha='center', va='bottom', fontweight='bold')
+        
+        plt.tight_layout()
+        
+        # Create text results
+        results = []
+        results.append("## 📊 Analysis Results\n")
+        
+        # Show results for each keyword
+        for i, (keyword, score, prob) in enumerate(zip(valid_keywords, scores_array, softmax_scores), 1):
+            results.append(f"**{i}. {keyword}**")
+            results.append(f"   Original Score: {score:.4f}")
+            results.append(f"   Probability: {prob*100:.2f}%")
+            
+            # Add interpretation
+            if score > 5:
+                results.append("   💚 Strong match")
+            elif score > 0:
+                results.append("   🟡 Moderate match")
+            else:
+                results.append("   🔴 Weak match")
+            results.append("")
+        
+        # Add overall interpretation
+        results.append("### 📈 Score Interpretation:")
+        results.append("- **💚 Strong match** (5+): Very good similarity")
+        results.append("- **🟡 Moderate match** (0-5): Some similarity")
+        results.append("- **🔴 Weak match** (<0): Little to no similarity")
+        results.append("\n### 🎯 Softmax Probabilities:")
+        results.append("- **Higher percentages** indicate relatively better matches")
+        results.append("- **Probabilities sum to 100%** across all keywords")
+        results.append("- **Useful for comparing** relative strengths between keywords")
+        
+        return "\n".join(results), fig
         
     except Exception as e:
-        return f"❌ Analysis failed: {str(e)}"
+        return f"❌ Analysis failed: {str(e)}", None
 
 def analyze_multiple_prompts(image, text_prompts):
     """Analyze image with multiple text prompts"""
     try:
         if image is None:
-            return "❌ Please upload an image first."
+            return "❌ Please upload an image first.", None
         
         if not text_prompts.strip():
-            return "❌ Please enter text prompts (one per line)."
+            return "❌ Please enter text prompts (one per line).", None
         
         # Convert image to RGB if needed
         if image.mode != 'RGB':
@@ -74,29 +147,95 @@ def analyze_multiple_prompts(image, text_prompts):
         prompts = [p.strip() for p in text_prompts.split('\n') if p.strip()]
         
         if not prompts:
-            return "❌ No valid prompts found."
+            return "❌ No valid prompts found.", None
         
-        results = []
-        results.append("## 📊 Multi-Prompt Analysis Results\n")
+        # Collect all scores first
+        scores = []
+        valid_prompts = []
         
-        for i, prompt in enumerate(prompts, 1):
+        for prompt in prompts:
             try:
                 # Process image and text with CLIP
                 inputs = processor(text=[prompt], images=image, return_tensors="pt", padding=True)
                 outputs = model(**inputs)
                 similarity_score = outputs.logits_per_image.item()
                 
-                results.append(f"**{i}. {prompt}**")
-                results.append(f"   Score: {similarity_score:.4f}\n")
+                scores.append(similarity_score)
+                valid_prompts.append(prompt)
                 
             except Exception as e:
-                results.append(f"**{i}. {prompt}**")
-                results.append(f"   Error: {str(e)}\n")
+                print(f"Error analyzing prompt '{prompt}': {e}")
+                continue
         
-        return "\n".join(results)
+        if not scores:
+            return "❌ No valid prompts could be analyzed.", None
+        
+        # Convert to numpy array for softmax
+        scores_array = np.array(scores)
+        
+        # Apply softmax to get probabilities
+        softmax_scores = torch.nn.functional.softmax(torch.tensor(scores_array), dim=0).numpy()
+        
+        # Create comparison graph
+        fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(15, 6))
+        
+        # Original scores bar chart
+        bars1 = ax1.bar(range(len(valid_prompts)), scores_array, 
+                       color=['#ff6b6b' if s < 0 else '#4ecdc4' if s < 5 else '#45b7d1' for s in scores_array])
+        ax1.set_title('Original CLIP Scores', fontsize=14, fontweight='bold')
+        ax1.set_xlabel('Prompts')
+        ax1.set_ylabel('Score')
+        ax1.set_xticks(range(len(valid_prompts)))
+        ax1.set_xticklabels([p[:20] + '...' if len(p) > 20 else p for p in valid_prompts], rotation=45, ha='right')
+        ax1.grid(True, alpha=0.3)
+        
+        # Add value labels on bars
+        for i, (bar, score) in enumerate(zip(bars1, scores_array)):
+            height = bar.get_height()
+            ax1.text(bar.get_x() + bar.get_width()/2., height + 0.1,
+                    f'{score:.2f}', ha='center', va='bottom', fontweight='bold')
+        
+        # Softmax probabilities bar chart
+        bars2 = ax2.bar(range(len(valid_prompts)), softmax_scores * 100, 
+                       color=['#ff6b6b' if s < 0.1 else '#4ecdc4' if s < 0.3 else '#45b7d1' for s in softmax_scores])
+        ax2.set_title('Softmax Probabilities (%)', fontsize=14, fontweight='bold')
+        ax2.set_xlabel('Prompts')
+        ax2.set_ylabel('Probability (%)')
+        ax2.set_xticks(range(len(valid_prompts)))
+        ax2.set_xticklabels([p[:20] + '...' if len(p) > 20 else p for p in valid_prompts], rotation=45, ha='right')
+        ax2.grid(True, alpha=0.3)
+        
+        # Add value labels on bars
+        for i, (bar, prob) in enumerate(zip(bars2, softmax_scores)):
+            height = bar.get_height()
+            ax2.text(bar.get_x() + bar.get_width()/2., height + 0.5,
+                    f'{prob*100:.1f}%', ha='center', va='bottom', fontweight='bold')
+        
+        plt.tight_layout()
+        
+        # Create text results
+        results = []
+        results.append("## 📊 Multi-Prompt Analysis Results\n")
+        
+        # Show results for each prompt
+        for i, (prompt, score, prob) in enumerate(zip(valid_prompts, scores_array, softmax_scores), 1):
+            results.append(f"**{i}. {prompt}**")
+            results.append(f"   Original Score: {score:.4f}")
+            results.append(f"   Probability: {prob*100:.2f}%")
+            
+            # Add interpretation
+            if score > 5:
+                results.append("   💚 Strong match")
+            elif score > 0:
+                results.append("   🟡 Moderate match")
+            else:
+                results.append("   🔴 Weak match")
+            results.append("")
+        
+        return "\n".join(results), fig
         
     except Exception as e:
-        return f"❌ Analysis failed: {str(e)}"
+        return f"❌ Analysis failed: {str(e)}", None
 
 def get_image_info(image):
     """Get basic information about the uploaded image"""
@@ -189,17 +328,18 @@ def create_interface():
         gr.Markdown("""
         # 🖼️ Image Analysis with CLIP
         
-        Upload an image from your phone and analyze it with text descriptions using OpenAI's CLIP model.
+        Upload an image from your phone and analyze it with multiple keywords using OpenAI's CLIP model.
         
         **How it works:**
         1. 📱 Upload an image from your phone
-        2. ✍️ Enter a text description
-        3. 🔍 Get a similarity score showing how well the image matches your text
+        2. ✍️ Enter keywords separated by commas (e.g., "cat, animal, pet, furry")
+        3. 🔍 Get similarity scores for each keyword showing how well the image matches
         
         **Perfect for:**
-        - Analyzing photos you take
-        - Testing image-text similarity
+        - Analyzing photos you take with multiple keywords
+        - Testing image-text similarity across different concepts
         - Understanding AI vision capabilities
+        - Quick keyword analysis of images
         """)
         
         with gr.Tabs():
@@ -222,8 +362,8 @@ def create_interface():
                     with gr.Column(scale=1):
                         gr.Markdown("### ✍️ Text Analysis")
                         text_input = gr.Textbox(
-                            label="Describe what you want to analyze in the image",
-                            placeholder="e.g., a cat sitting on a chair, a beautiful sunset, a person smiling...",
+                            label="Enter keywords to analyze (separated by commas)",
+                            placeholder="e.g., cat, animal, pet, furry, black, sitting, chair, indoor...",
                             lines=3,
                             elem_classes="mobile-friendly"
                         )
@@ -237,12 +377,13 @@ def create_interface():
                         
                         gr.Markdown("### 📊 Results")
                         results_output = gr.Markdown("Click 'Analyze Image' to see results.")
+                        graph_output = gr.Plot(label="Comparison Graph", visible=True)
                 
                 # Event handlers for single analysis
                 analyze_btn.click(
                     fn=analyze_image_with_text,
                     inputs=[image_input, text_input],
-                    outputs=[results_output]
+                    outputs=[results_output, graph_output]
                 )
                 
                 image_info_btn.click(
@@ -281,49 +422,57 @@ def create_interface():
                         
                         gr.Markdown("### 📊 Results")
                         results_output_multi = gr.Markdown("Click 'Analyze All Prompts' to see results.")
+                        graph_output_multi = gr.Plot(label="Comparison Graph", visible=True)
                 
                 # Event handlers for multiple analysis
                 analyze_multi_btn.click(
                     fn=analyze_multiple_prompts,
                     inputs=[image_input_multi, text_input_multi],
-                    outputs=[results_output_multi]
+                    outputs=[results_output_multi, graph_output_multi]
                 )
             
             # Examples and help
             with gr.TabItem("💡 Examples & Help", id=3):
                 gr.Markdown("""
-                ## 🎯 Example Prompts to Try
+                ## 🎯 Example Keyword Combinations to Try
                 
                 ### Basic Objects:
-                - "a cat"
-                - "a dog"
-                - "a car"
-                - "a tree"
+                - "cat, animal, pet, furry"
+                - "dog, canine, pet, loyal"
+                - "car, vehicle, transportation, metal"
+                - "tree, plant, nature, green"
                 
                 ### Actions:
-                - "a person running"
-                - "someone cooking"
-                - "a bird flying"
-                - "a child playing"
+                - "running, person, movement, athletic"
+                - "cooking, food, kitchen, chef"
+                - "flying, bird, sky, wings"
+                - "playing, child, fun, outdoor"
                 
                 ### Emotions:
-                - "a happy person"
-                - "a sad face"
-                - "an angry expression"
-                - "a surprised look"
+                - "happy, smile, joy, positive"
+                - "sad, frown, tears, negative"
+                - "angry, mad, upset, emotion"
+                - "surprised, shocked, amazed, expression"
                 
                 ### Scenes:
-                - "a beautiful sunset"
-                - "a busy street"
-                - "a quiet park"
-                - "a crowded restaurant"
+                - "sunset, beautiful, sky, orange"
+                - "street, busy, urban, city"
+                - "park, quiet, nature, peaceful"
+                - "restaurant, food, dining, people"
                 
                 ### Colors:
-                - "a red car"
-                - "a blue sky"
-                - "a green tree"
-                - "a yellow flower"
+                - "red, car, vehicle, bright"
+                - "blue, sky, color, bright"
+                - "green, tree, nature, plant"
+                - "yellow, flower, bright, color"
                 
+                ### Mixed Analysis:
+                - "cat, black, sitting, chair, indoor, pet"
+                - "person, smiling, outdoor, nature, happy"
+                - "food, delicious, colorful, fresh, healthy"
+                """)
+                
+                gr.Markdown("""
                 ## 📊 Understanding Scores
                 
                 **Score Range:** Typically between -10 and +10
@@ -334,8 +483,8 @@ def create_interface():
                 
                 ## 🔧 Tips for Better Analysis
                 
-                1. **Be specific:** "a black cat" is better than "an animal"
-                2. **Use descriptive words:** "a smiling person" vs "a person"
+                1. **Use comma-separated keywords:** "cat, animal, pet, furry"
+                2. **Be specific:** "black cat" is better than "animal"
                 3. **Try multiple variations:** Test different ways to describe the same thing
                 4. **Consider context:** Include background elements if relevant
                 
