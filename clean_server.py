@@ -292,26 +292,44 @@ def submit_image(session_id: str, generation_id: str) -> str:
     if 'image' not in status:
         return "No image available to submit."
     
+    # Check if session has required data
+    session_data = user_sessions[session_id]
+    if session_data.get('group') is None:
+        return "Please select a group first."
+    if session_data.get('round') is None:
+        return "Please select a round first."
+    if session_data.get('session_timestamp') is None:
+        return "Session data incomplete. Please select group and round again."
+    
     # Create folder structure: root/submitted_images/(sessiontimecode)/(Round)/
-    session_timestamp = user_sessions[session_id]['session_timestamp']
-    round_num = user_sessions[session_id]['round']
-    group = user_sessions[session_id]['group']
+    session_timestamp = session_data['session_timestamp']
+    round_num = session_data['round']
+    group = session_data['group']
     
-    # Create session folder
-    session_folder = os.path.join(output_dir, session_timestamp)
-    os.makedirs(session_folder, exist_ok=True)
-    
-    # Create round folder
-    round_folder = os.path.join(session_folder, str(round_num))
-    os.makedirs(round_folder, exist_ok=True)
-    
-    # Create timestamped filename
-    timestamp = datetime.now().strftime("%Y%m%d_%H%M%S_%f")[:-3]  # Include milliseconds (3 digits)
-    filename = f"group_{group}_{timestamp}.png"
-    filepath = os.path.join(round_folder, filename)
-    
-    # Save image
-    status['image'].save(filepath)
+    try:
+        # Create session folder
+        session_folder = os.path.join(output_dir, session_timestamp)
+        os.makedirs(session_folder, exist_ok=True)
+        print(f"Created session folder: {session_folder}")
+        
+        # Create round folder
+        round_folder = os.path.join(session_folder, str(round_num))
+        os.makedirs(round_folder, exist_ok=True)
+        print(f"Created round folder: {round_folder}")
+        
+        # Create timestamped filename
+        timestamp = datetime.now().strftime("%Y%m%d_%H%M%S_%f")[:-3]  # Include milliseconds (3 digits)
+        filename = f"group_{group}_{timestamp}.png"
+        filepath = os.path.join(round_folder, filename)
+        print(f"Saving image to: {filepath}")
+        
+        # Save image
+        status['image'].save(filepath)
+        print(f"Image saved successfully: {filepath}")
+        
+    except Exception as e:
+        print(f"Error saving image: {e}")
+        return f"❌ Error saving image: {str(e)}"
     
     # Record submission
     submission = {
@@ -445,28 +463,47 @@ with gr.Blocks(
         if not generation_id:
             return session_id, "No image to submit. Please generate an image first.", True
             
+        # Check if session has required data
+        session_data = user_sessions[session_id]
+        if session_data.get('group') is None:
+            return session_id, "Please select a group first.", True
+        if session_data.get('round') is None:
+            return session_id, "Please select a round first.", True
+        if session_data.get('session_timestamp') is None:
+            return session_id, "Session data incomplete. Please select group and round again.", True
+            
         status = generation_manager.get_generation_status(generation_id)
         if status['status'] != 'completed' or 'image' not in status:
             return session_id, "Image generation not completed yet.", True
             
         # Create folder structure: root/submitted_images/(sessiontimecode)/(Round)/
-        session_timestamp = user_sessions[session_id]['session_timestamp']
-        round_num = user_sessions[session_id]['round']
-        group = user_sessions[session_id]['group']
+        session_timestamp = session_data['session_timestamp']
+        round_num = session_data['round']
+        group = session_data['group']
         
-        # Create session folder
-        session_folder = os.path.join(output_dir, session_timestamp)
-        os.makedirs(session_folder, exist_ok=True)
-        
-        # Create round folder
-        round_folder = os.path.join(session_folder, str(round_num))
-        os.makedirs(round_folder, exist_ok=True)
-        
-        # Create timestamped filename
-        timestamp = datetime.now().strftime("%Y%m%d_%H%M%S_%f")[:-3]  # Include milliseconds (3 digits)
-        filename = f"group_{group}_{timestamp}.png"
-        filepath = os.path.join(round_folder, filename)
-        status['image'].save(filepath)
+        try:
+            # Create session folder
+            session_folder = os.path.join(output_dir, session_timestamp)
+            os.makedirs(session_folder, exist_ok=True)
+            print(f"Created session folder: {session_folder}")
+            
+            # Create round folder
+            round_folder = os.path.join(session_folder, str(round_num))
+            os.makedirs(round_folder, exist_ok=True)
+            print(f"Created round folder: {round_folder}")
+            
+            # Create timestamped filename
+            timestamp = datetime.now().strftime("%Y%m%d_%H%M%S_%f")[:-3]  # Include milliseconds (3 digits)
+            filename = f"group_{group}_{timestamp}.png"
+            filepath = os.path.join(round_folder, filename)
+            print(f"Saving image to: {filepath}")
+            
+            status['image'].save(filepath)
+            print(f"Image saved successfully: {filepath}")
+            
+        except Exception as e:
+            print(f"Error saving image: {e}")
+            return session_id, f"❌ Error saving image: {str(e)}", True
         
         # Record submission
         submission = {
