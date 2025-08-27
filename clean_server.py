@@ -46,10 +46,17 @@ class SimpleGenerationManager:
     def get_generation_status(self, generation_id: str) -> Dict:
         """Get the current status of a generation"""
         if generation_id in self.active_generations:
-            return self.active_generations[generation_id]
+            status = self.active_generations[generation_id]
+            print(f"📊 Generation {generation_id} status: {status['status']} (active)")
+            return status
         elif generation_id in self.generation_results:
-            return self.generation_results[generation_id]
+            status = self.generation_results[generation_id]
+            print(f"📊 Generation {generation_id} status: {status['status']} (completed)")
+            if status['status'] == 'completed' and 'image' in status:
+                print(f"   Image present: {type(status['image'])}")
+            return status
         else:
+            print(f"📊 Generation {generation_id} not found")
             return {'status': 'not_found'}
     
     def get_session_generations(self, session_id: str) -> List[str]:
@@ -77,9 +84,15 @@ class SimpleGenerationManager:
             
             if error is None:
                 generation_info['image'] = image
+                print(f"✅ Generation {generation_id} completed with image type: {type(image)}")
+            else:
+                generation_info['error'] = error
+                print(f"❌ Generation {generation_id} failed: {error}")
             
             self.generation_results[generation_id] = generation_info
             del self.active_generations[generation_id]
+        else:
+            print(f"⚠️ Generation {generation_id} not found in active generations")
 
 # Initialize manager
 generation_manager = SimpleGenerationManager()
@@ -527,21 +540,39 @@ with gr.Blocks(
     
     def poll_generation_status(generation_id, submission_flag):
         """Poll generation status until complete"""
-        # Don't update status if submission has occurred
-        if submission_flag:
-            return None, "✅ Image submitted! You can generate a new image."
-        
         if not generation_id:
             return None, "No generation in progress"
         
         status = generation_manager.get_generation_status(generation_id)
+        print(f"Polling generation {generation_id}: status = {status['status']}")
         
         if status['status'] == 'not_found':
             return None, "Generation not found"
         elif status['status'] == 'queued':
             return None, "Queued..."
         elif status['status'] == 'completed':
-            return status.get('image'), "✅ Generation completed! Click Submit when ready."
+            # Keep showing the image even after submission
+            image = status.get('image')
+            print(f"Generation completed, image type: {type(image)}")
+            
+            # Ensure image is in the right format for Gradio
+            if image is not None:
+                if hasattr(image, 'mode') and image.mode != 'RGB':
+                    image = image.convert('RGB')
+                print(f"Image converted, size: {image.size if hasattr(image, 'size') else 'unknown'}")
+                
+                # Force image to be displayed by ensuring it's a PIL Image
+                if not hasattr(image, 'save'):
+                    print("❌ Image is not a PIL Image object!")
+                    return None, "❌ Image format error"
+            else:
+                print("❌ No image found in completed generation!")
+                return None, "❌ No image available"
+            
+            if submission_flag:
+                return image, "✅ Image submitted! You can generate a new image."
+            else:
+                return image, "✅ Generation completed! Click Submit when ready."
         elif status['status'] == 'failed':
             return None, f"❌ Generation failed: {status.get('error', 'Unknown error')}"
         else:
