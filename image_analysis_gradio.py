@@ -366,6 +366,5 @@ if __name__ == "__main__":
         share=True,
         show_error=True,
         inbrowser=True,
-        auth=None,
-        show_tips=True
+        auth=None
     )
