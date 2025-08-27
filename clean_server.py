@@ -189,23 +189,31 @@ def create_session() -> str:
     cleanup_old_sessions()
     
     session_id = str(uuid.uuid4())
+    session_timestamp = datetime.now().strftime("%Y%m%d_%H%M%S_%f")[:-3]  # Include milliseconds
+    
     user_sessions[session_id] = {
         'created_at': datetime.now().isoformat(),
+        'session_timestamp': session_timestamp,
         'current_generation': None,
-        'group': None
+        'group': None,
+        'round': None
     }
-    print(f"Created new session: {session_id}")
+    print(f"Created new session: {session_id} with timestamp: {session_timestamp}")
     return session_id
 
-def select_group(group: int) -> Tuple[str, str]:
-    """Handle group selection"""
+def select_group_and_round(group: int, round_num: int) -> Tuple[str, str]:
+    """Handle group and round selection"""
     if not (0 <= group <= 10):
         return "Invalid group number. Please select 0-10.", ""
     
+    if not (0 <= round_num <= 10):
+        return "Invalid round number. Please select 0-10.", ""
+    
     session_id = create_session()
     user_sessions[session_id]['group'] = group
+    user_sessions[session_id]['round'] = round_num
     
-    return f"Group {group} selected.", session_id
+    return f"Group {group}, Round {round_num} selected.", session_id
 
 def generate_image(prompt: str, group: int, session_id: str) -> Tuple[str, str]:
     """Generate an image"""
@@ -284,11 +292,23 @@ def submit_image(session_id: str, generation_id: str) -> str:
     if 'image' not in status:
         return "No image available to submit."
     
-    # Create timestamped filename with exact time including milliseconds
-    timestamp = datetime.now().strftime("%Y%m%d_%H%M%S_%f")[:-3]  # Include milliseconds (3 digits)
+    # Create folder structure: root/submitted_images/(sessiontimecode)/(Round)/
+    session_timestamp = user_sessions[session_id]['session_timestamp']
+    round_num = user_sessions[session_id]['round']
     group = user_sessions[session_id]['group']
+    
+    # Create session folder
+    session_folder = os.path.join(output_dir, session_timestamp)
+    os.makedirs(session_folder, exist_ok=True)
+    
+    # Create round folder
+    round_folder = os.path.join(session_folder, str(round_num))
+    os.makedirs(round_folder, exist_ok=True)
+    
+    # Create timestamped filename
+    timestamp = datetime.now().strftime("%Y%m%d_%H%M%S_%f")[:-3]  # Include milliseconds (3 digits)
     filename = f"group_{group}_{timestamp}.png"
-    filepath = os.path.join(output_dir, filename)
+    filepath = os.path.join(round_folder, filename)
     
     # Save image
     status['image'].save(filepath)
@@ -298,6 +318,8 @@ def submit_image(session_id: str, generation_id: str) -> str:
         'session_id': session_id,
         'generation_id': generation_id,
         'group': group,
+        'round': round_num,
+        'session_timestamp': session_timestamp,
         'prompt': status['prompt'],
         'filename': filename,
         'filepath': filepath,
@@ -331,6 +353,21 @@ with gr.Blocks(
     <div style="text-align: center; margin-bottom: 2rem;">
         <h1>🎨 AI Image Generator</h1>
         <p>Generate and submit images for your group</p>
+        <p style="margin-top: 1rem;">
+            <a href="https://pad.riseup.net/p/stille-post" target="_blank" style="
+                color: #667eea; 
+                text-decoration: none; 
+                padding: 8px 16px; 
+                border: 2px solid #667eea; 
+                border-radius: 20px; 
+                background: rgba(102, 126, 234, 0.1);
+                font-weight: bold;
+                transition: all 0.3s ease;
+            " onmouseover="this.style.background='rgba(102, 126, 234, 0.2)'" 
+               onmouseout="this.style.background='rgba(102, 126, 234, 0.1)'">
+                📝 Collaborative Pad - Stille Post
+            </a>
+        </p>
     </div>
     """)
     
@@ -341,11 +378,16 @@ with gr.Blocks(
     
     with gr.Row():
         with gr.Column(scale=1):
-            # Group selection
-            gr.Markdown("### 1. Select Group")
+            # Group and Round selection
+            gr.Markdown("### 1. Select Group & Round")
             group_selector = gr.Slider(
                 minimum=0, maximum=10, value=0, step=1,
                 label="Group (0-10)"
+            )
+            
+            round_selector = gr.Slider(
+                minimum=0, maximum=10, value=0, step=1,
+                label="Round (0-10)"
             )
             
             # Image generation
@@ -361,29 +403,28 @@ with gr.Blocks(
             # Submit button will be moved below the image
         
         with gr.Column(scale=1):
-            # Status display
+            # Image display (larger)
+            gr.Markdown("### Generated Image")
+            image_display = gr.Image(
+                label="Image",
+                type="pil",
+                height=500
+            )
+            
+            # Status display (below image)
             status_display = gr.Textbox(
                 label="Status",
                 interactive=False,
                 value="Ready to generate"
             )
             
-                        # Image display
-            gr.Markdown("### Generated Image")
-            image_display = gr.Image(
-                label="Image",
-                type="pil",
-                height=400
-            )
-            
-            # Submit button below image
+            # Submit button below status
             gr.Markdown("### Submit Image")
             submit_btn = gr.Button("📤 Submit", variant="secondary", size="lg")
     
     # Event handlers
-    def handle_group(group):
-        session_id = create_session()
-        user_sessions[session_id]['group'] = group
+    def handle_group_and_round(group, round_num):
+        message, session_id = select_group_and_round(group, round_num)
         return session_id, False  # Reset submission flag
     
     def handle_generate(prompt, group, session_id):
@@ -408,11 +449,23 @@ with gr.Blocks(
         if status['status'] != 'completed' or 'image' not in status:
             return session_id, "Image generation not completed yet.", True
             
-        # Save the image with exact time including milliseconds
-        timestamp = datetime.now().strftime("%Y%m%d_%H%M%S_%f")[:-3]  # Include milliseconds (3 digits)
+        # Create folder structure: root/submitted_images/(sessiontimecode)/(Round)/
+        session_timestamp = user_sessions[session_id]['session_timestamp']
+        round_num = user_sessions[session_id]['round']
         group = user_sessions[session_id]['group']
+        
+        # Create session folder
+        session_folder = os.path.join(output_dir, session_timestamp)
+        os.makedirs(session_folder, exist_ok=True)
+        
+        # Create round folder
+        round_folder = os.path.join(session_folder, str(round_num))
+        os.makedirs(round_folder, exist_ok=True)
+        
+        # Create timestamped filename
+        timestamp = datetime.now().strftime("%Y%m%d_%H%M%S_%f")[:-3]  # Include milliseconds (3 digits)
         filename = f"group_{group}_{timestamp}.png"
-        filepath = os.path.join(output_dir, filename)
+        filepath = os.path.join(round_folder, filename)
         status['image'].save(filepath)
         
         # Record submission
@@ -420,6 +473,8 @@ with gr.Blocks(
             'session_id': session_id,
             'generation_id': generation_id,
             'group': group,
+            'round': round_num,
+            'session_timestamp': session_timestamp,
             'prompt': status['prompt'],
             'filename': filename,
             'filepath': filepath,
@@ -457,8 +512,14 @@ with gr.Blocks(
     
     # Connect events
     group_selector.change(
-        fn=handle_group,
-        inputs=[group_selector],
+        fn=handle_group_and_round,
+        inputs=[group_selector, round_selector],
+        outputs=[session_state, submission_flag]
+    )
+    
+    round_selector.change(
+        fn=handle_group_and_round,
+        inputs=[group_selector, round_selector],
         outputs=[session_state, submission_flag]
     )
     
