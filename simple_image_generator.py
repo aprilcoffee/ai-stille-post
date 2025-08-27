@@ -115,8 +115,8 @@ def generate_image_worker(generation_id: str):
                 prompt=generation_info['prompt'],
                 num_inference_steps=20,
                 guidance_scale=7.5,
-                width=768,
-                height=768
+                width=768,  # Base width
+                height=512  # 3:2 aspect ratio (768 * 2/3 = 512)
             ).images[0]
         
         generation_manager.complete_generation(generation_id, image)
