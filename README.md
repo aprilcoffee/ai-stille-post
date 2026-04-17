@@ -1,101 +1,48 @@
-# �� AI Image Generator - Clean Server
+# ai-stille-post
 
-A simple, clean Gradio-based web server for generating AI images with group-based submissions.
+Two small projects sharing one Stability AI key (in `.env`):
 
-## Features
+## [`clean_generator/`](clean_generator/)
 
-- **Simple Interface**: Clean, intuitive UI for image generation
-- **Group Management**: Submit images for specific groups (0-10)
-- **Automatic Polling**: Images appear automatically when ready
-- **Background Processing**: Non-blocking image generation
-- **File Management**: Automatic saving and organization of submitted images
+Plain Gradio web app: type a prompt, get an image, download it.
+Binds to `0.0.0.0:7860`, so it's reachable on your public IP out of the box.
 
-## Prerequisites
-
-- Python 3.8 or higher
-- CUDA-capable GPU (recommended for faster generation)
-- At least 4GB VRAM
-
-## Installation
-
-1. **Clone the repository**:
-   ```bash
-   git clone <your-repo-url>
-   cd ai-stille-post
-   ```
-
-2. **Create a virtual environment** (recommended):
-   ```bash
-   python -m venv venv
-   source venv/bin/activate  # On Windows: venv\Scripts\activate
-   ```
-
-3. **Install dependencies**:
-   ```bash
-   pip install -r requirements.txt
-   ```
-
-## Usage
-
-### Starting the Server
-
-Run the clean server:
 ```bash
-python clean_server.py
+cd clean_generator
+pip install -r requirements.txt
+python app.py
 ```
 
-The server will start on `http://localhost:7860` and create a shareable link.
+## [`stille_post/`](stille_post/)
 
-### First Run
+Multiplayer "telephone game" with images. A central Flask server orchestrates
+rounds; each group's image gets passed to the next group, who must reinterpret
+it through a new prompt.
 
-On the first run, the application will download the Stable Diffusion 2.1 model (~4GB). This may take several minutes depending on your internet connection.
-
-### Using the Interface
-
-1. **Select Group**: Choose your group number (0-10)
-2. **Enter Prompt**: Describe the image you want to generate
-3. **Generate**: Click "Generate" to start image creation
-4. **Wait**: The image will automatically appear when ready (checks every 2 seconds)
-5. **Submit**: Click "Submit" to save the image to your group folder
-
-### File Organization
-
-Generated images are automatically saved in the `submitted_images/` directory with the naming format:
-```
-group_{group_number}_{timestamp}.png
+```bash
+cd stille_post
+pip install -r requirements.txt
+python server.py
 ```
 
-A `submissions.json` file tracks all submissions with metadata.
+Then open:
+- **Server / admin**: `http://<host>:5050/`
+- **Players**: `http://<host>:5050/play?group=A` (one URL per group)
 
-## Example Prompts
+The on-disk layout (`stille_post/games/<id>/concepts/concept_X/`) is organised
+by **concept**, not by round, so you can scroll one folder to watch a single
+idea mutate as it travels through the groups.
 
-- `"A beautiful sunset over mountains, digital art, highly detailed"`
-- `"A cute robot playing with a cat in a cozy living room"`
-- `"A futuristic cityscape at night with neon lights"`
-- `"A serene Japanese garden with cherry blossoms"`
-- `"An astronaut riding a bicycle on the moon"`
+See each subfolder's README for details.
 
-## Tips for Better Results
+## Configuration
 
-- Be specific about style, lighting, and composition
-- Include artistic terms like "digital art", "oil painting", "photorealistic"
-- Specify camera angles: "wide shot", "close-up", "aerial view"
-- Add lighting details: "golden hour", "dramatic lighting", "soft shadows"
+Repo root `.env`:
+```
+STABILITY_API_KEY=sk-...
+```
 
-## Technical Details
+## Legacy
 
-- **Model**: Stable Diffusion 2.1 with DPM-Solver++ scheduler
-- **Image Size**: 768x768 pixels (higher resolution)
-- **Inference Steps**: 20 (optimized for DPM-Solver++)
-- **Guidance Scale**: 7.5 (balanced creativity/prompt adherence)
-- **Auto-polling**: Checks for completed images every 2 seconds
-
-## Troubleshooting
-
-- **Model Loading Issues**: Ensure you have sufficient disk space (~4GB) and a stable internet connection
-- **GPU Issues**: The server will fall back to CPU if CUDA is not available
-- **Memory Issues**: Close other applications to free up VRAM
-
-## License
-
-This project is licensed under the MIT License - see the LICENSE file for details.
+The previous local-Stable-Diffusion scripts live in [`legacy/`](legacy/) for
+reference. Nothing in the new projects depends on them.

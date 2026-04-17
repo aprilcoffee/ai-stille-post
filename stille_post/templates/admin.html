@@ -1,0 +1,45 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <title>Stille Post — Server</title>
+  <link rel="stylesheet" href="/static/style.css" />
+</head>
+<body>
+  <header>
+    <h1>Stille Post — Server</h1>
+    <nav>
+      <a href="/play">Open player view →</a>
+    </nav>
+  </header>
+
+  <section id="setup" class="card">
+    <h2>Start a new game</h2>
+    <label>Number of groups
+      <input type="number" id="num-groups" value="4" min="2" max="8" />
+    </label>
+    <button id="btn-new">Start</button>
+    <button id="btn-end" class="danger">End current game</button>
+  </section>
+
+  <section id="game-state" class="card hidden">
+    <h2>Game <span id="game-id"></span></h2>
+    <p>Round <strong id="round"></strong> · groups: <span id="groups"></span></p>
+
+    <h3>This round's routing</h3>
+    <table id="routing"></table>
+
+    <h3>Submission status</h3>
+    <table id="submissions"></table>
+
+    <button id="btn-advance">Advance to next round →</button>
+    <p id="advance-hint" class="hint"></p>
+
+    <h3>Concept history</h3>
+    <p class="hint">Each row follows one concept across the groups that worked on it.</p>
+    <div id="concepts"></div>
+  </section>
+
+  <script src="/static/admin.js"></script>
+</body>
+</html>

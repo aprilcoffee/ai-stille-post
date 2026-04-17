@@ -1,0 +1,59 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <title>Stille Post — Player</title>
+  <link rel="stylesheet" href="/static/style.css" />
+</head>
+<body>
+  <header>
+    <h1>Stille Post — Player</h1>
+    <nav>
+      <label>Group
+        <select id="group-select"></select>
+      </label>
+      <span class="badge">Round <strong id="round">–</strong></span>
+      <span class="badge" id="concept-badge" title="The concept you're working on">concept: —</span>
+    </nav>
+  </header>
+
+  <section id="no-game" class="card hidden">
+    <h2>No active game</h2>
+    <p>Wait for the server to start a game.</p>
+  </section>
+
+  <section id="play" class="card hidden">
+    <div class="row">
+      <div class="col">
+        <h3>Source image (this is what was passed to you)</h3>
+        <img id="source" alt="source" />
+      </div>
+      <div class="col">
+        <h3>Your draft</h3>
+        <img id="draft" alt="draft (none yet)" />
+      </div>
+    </div>
+
+    <h3>Your prompt</h3>
+    <textarea id="prompt" rows="3" placeholder="Describe how this image should change..."></textarea>
+    <label class="inline">Strength
+      <input type="range" id="strength" min="0.3" max="0.95" step="0.05" value="0.7" />
+      <span id="strength-val">0.70</span>
+    </label>
+
+    <div class="actions">
+      <button id="btn-generate">Generate (you can do this many times)</button>
+      <button id="btn-submit" class="primary" disabled>Submit this draft</button>
+    </div>
+
+    <p id="status" class="hint"></p>
+  </section>
+
+  <section id="waiting" class="card hidden">
+    <h2>Submitted ✓</h2>
+    <p>Waiting for the other groups and the server to advance the round.</p>
+  </section>
+
+  <script src="/static/player.js"></script>
+</body>
+</html>
