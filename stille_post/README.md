@@ -72,6 +72,14 @@ To find your IP: **System Settings → Network → Wi-Fi → Details → IP Addr
 
 ## 5 — How to run a game
 
+There are three pages, all served from the same server:
+
+| Page | URL | Who uses it |
+|------|-----|-------------|
+| Admin | `http://<host>:5050/` | You (game host) |
+| Player | `http://<host>:5050/play?group=A` | Each group |
+| Results | `http://<host>:5050/results` | Everyone — view any game |
+
 ### Server / admin (you)
 
 Open `http://localhost:5050/` in your browser.
@@ -107,6 +115,19 @@ Each group opens their own URL on their own device:
 
 > If you refresh or lose connection, your last draft and prompt are automatically
 > restored — you won't lose your work.
+
+---
+
+### Results gallery (everyone)
+
+Open `http://<host>:5050/results` — works during and after the game, no login needed.
+
+- **Left sidebar** lists all games, newest first. The active game has a green dot.
+- **Click any game** to load its full concept chains.
+- Each concept shows a scrollable row: seed → round 1 → round 2 → … with arrows
+  between each step.
+- The page refreshes automatically every 5 seconds, so you can leave it on a
+  screen and watch submissions appear in real time.
 
 ---
 
