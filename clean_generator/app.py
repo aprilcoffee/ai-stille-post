@@ -30,8 +30,8 @@ def generate(prompt: str, aspect_ratio: str):
     return Image.open(io.BytesIO(png_bytes))
 
 
-with gr.Blocks(title="AI Image Generator", theme=gr.themes.Soft()) as demo:
-    gr.Markdown("# AI Image Generator\nType a prompt, generate, then right-click or use the download button on the image.")
+with gr.Blocks(title="AI Image Generator") as demo:
+    gr.Markdown("# AI Image Generator\nType a prompt, generate, then right-click the image to save it (or use the download link below).")
 
     with gr.Row():
         with gr.Column(scale=1):
@@ -39,16 +39,25 @@ with gr.Blocks(title="AI Image Generator", theme=gr.themes.Soft()) as demo:
             aspect = gr.Dropdown(choices=ASPECT_RATIOS, value="1:1", label="Aspect ratio")
             btn = gr.Button("Generate", variant="primary")
         with gr.Column(scale=1):
-            # Gradio Image with show_download_button gives a download icon
-            out = gr.Image(label="Result", type="pil", height=600, show_download_button=True)
+            out = gr.Image(label="Result", type="pil", height=600)
+            download = gr.File(label="Download PNG", interactive=False)
 
-    btn.click(fn=generate, inputs=[prompt, aspect], outputs=out)
+    def generate_and_save(p, a):
+        img = generate(p, a)
+        # Save to a temp file so gr.File can serve it
+        import tempfile
+        tmp = tempfile.NamedTemporaryFile(delete=False, suffix=".png")
+        img.save(tmp.name)
+        return img, tmp.name
+
+    btn.click(fn=generate_and_save, inputs=[prompt, aspect], outputs=[out, download])
 
 
 if __name__ == "__main__":
     demo.launch(
         server_name="0.0.0.0",        # bind to all interfaces -> reachable on public IP
         server_port=int(os.environ.get("PORT", 7860)),
-        share=False,                   # set True if you want a *.gradio.live tunnel
+        share=True,                    # gives you a free https://*.gradio.live public URL
         show_error=True,
+        theme=gr.themes.Soft(),
     )

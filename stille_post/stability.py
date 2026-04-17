@@ -1,13 +1,13 @@
 """Stability AI v2beta wrappers used by the stille-post server.
 
-- text_to_image: not used directly by the game (round 1 still uses the seed image)
-- image_to_image: used every round to mutate the source image with a prompt
+All requests go through the SD3 endpoint, which accepts both text-to-image and
+image-to-image modes and the `model` field to pick a variant.
 """
 import os
 import requests
 
-T2I_URL = "https://api.stability.ai/v2beta/stable-image/generate/core"
 SD3_URL = "https://api.stability.ai/v2beta/stable-image/generate/sd3"
+MODEL = "sd3.5-flash"   # change here if Stability renames it
 
 
 def _api_key() -> str:
@@ -19,10 +19,16 @@ def _api_key() -> str:
 
 def text_to_image(prompt: str, aspect_ratio: str = "1:1") -> bytes:
     r = requests.post(
-        T2I_URL,
+        SD3_URL,
         headers={"Authorization": f"Bearer {_api_key()}", "Accept": "image/*"},
         files={"none": ""},
-        data={"prompt": prompt, "aspect_ratio": aspect_ratio, "output_format": "png"},
+        data={
+            "prompt": prompt,
+            "mode": "text-to-image",
+            "model": MODEL,
+            "aspect_ratio": aspect_ratio,
+            "output_format": "png",
+        },
         timeout=120,
     )
     if r.status_code != 200:
@@ -39,8 +45,8 @@ def image_to_image(prompt: str, image_bytes: bytes, strength: float = 0.7) -> by
         data={
             "prompt": prompt,
             "mode": "image-to-image",
+            "model": MODEL,
             "strength": str(strength),
-            "model": "sd3.5-large",
             "output_format": "png",
         },
         timeout=180,

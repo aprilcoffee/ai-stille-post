@@ -87,6 +87,10 @@ table { border-collapse: collapse; width: 100%; margin-top: 8px; }
 td, th { border: 1px solid var(--border); padding: 6px 10px; text-align: left; font-size: 0.9rem; }
 th { background: #f0eee7; }
 
+.muted { color: var(--muted); }
+.active-badge { background: #d1fae5; color: #065f46; }
+button.small { padding: 4px 10px; font-size: 0.82rem; }
+
 #concepts .concept-row {
   display: flex; gap: 8px; overflow-x: auto;
   padding: 8px 0; border-bottom: 1px dashed var(--border);

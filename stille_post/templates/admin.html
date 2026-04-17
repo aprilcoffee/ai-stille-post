@@ -8,36 +8,51 @@
 <body>
   <header>
     <h1>Stille Post — Server</h1>
-    <nav>
-      <a href="/play">Open player view →</a>
-    </nav>
+    <nav><a href="/play">Open player view →</a></nav>
   </header>
 
-  <section id="setup" class="card">
+  <!-- ── Start a new game ───────────────────────────────────────────── -->
+  <section class="card">
     <h2>Start a new game</h2>
     <label>Number of groups
       <input type="number" id="num-groups" value="4" min="2" max="8" />
     </label>
-    <button id="btn-new">Start</button>
-    <button id="btn-end" class="danger">End current game</button>
+    <button id="btn-new">Start new game</button>
   </section>
 
-  <section id="game-state" class="card hidden">
-    <h2>Game <span id="game-id"></span></h2>
-    <p>Round <strong id="round"></strong> · groups: <span id="groups"></span></p>
+  <!-- ── All games ──────────────────────────────────────────────────── -->
+  <section class="card">
+    <h2>All games</h2>
+    <p class="hint">Click <strong>Activate</strong> to make a past game the active one, or <strong>End</strong> to deactivate without deleting.</p>
+    <table id="games-table">
+      <tr><th>Started</th><th>Groups</th><th>Round</th><th>Status</th><th></th></tr>
+    </table>
+  </section>
 
-    <h3>This round's routing</h3>
+  <!-- ── Active game ────────────────────────────────────────────────── -->
+  <section id="game-state" class="card hidden">
+    <h2>Active game — <span id="game-id" class="muted"></span></h2>
+    <p>Round <strong id="round"></strong> &nbsp;·&nbsp; groups: <span id="groups"></span></p>
+
+    <h3>This round — who's working on what</h3>
     <table id="routing"></table>
 
     <h3>Submission status</h3>
     <table id="submissions"></table>
 
-    <button id="btn-advance">Advance to next round →</button>
+    <div class="actions">
+      <button id="btn-advance" class="primary">Advance to next round →</button>
+      <button id="btn-end" class="danger">End game</button>
+    </div>
     <p id="advance-hint" class="hint"></p>
 
-    <h3>Concept history</h3>
-    <p class="hint">Each row follows one concept across the groups that worked on it.</p>
+    <h3>Concept chains</h3>
+    <p class="hint">Each row shows one concept — scroll right to see how it mutated across groups.</p>
     <div id="concepts"></div>
+  </section>
+
+  <section id="no-game" class="card hidden">
+    <p class="muted">No active game. Start a new one above or activate a past game.</p>
   </section>
 
   <script src="/static/admin.js"></script>

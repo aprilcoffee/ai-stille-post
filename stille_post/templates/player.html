@@ -35,10 +35,16 @@
     </div>
 
     <h3>Your prompt</h3>
-    <textarea id="prompt" rows="3" placeholder="Describe how this image should change..."></textarea>
-    <label class="inline">Strength
-      <input type="range" id="strength" min="0.3" max="0.95" step="0.05" value="0.7" />
-      <span id="strength-val">0.70</span>
+    <p class="hint">Look at the source image, then describe what you want to make. Generation is pure text-to-image — only your prompt is used.</p>
+    <textarea id="prompt" rows="3" placeholder="A misty forest at dawn, watercolor..."></textarea>
+    <label class="inline">Aspect ratio
+      <select id="aspect">
+        <option value="1:1">1:1</option>
+        <option value="3:2">3:2</option>
+        <option value="2:3">2:3</option>
+        <option value="16:9">16:9</option>
+        <option value="9:16">9:16</option>
+      </select>
     </label>
 
     <div class="actions">

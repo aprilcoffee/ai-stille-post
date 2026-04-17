@@ -36,6 +36,7 @@ from threading import Lock
 from dotenv import load_dotenv
 from flask import (Flask, abort, jsonify, render_template, request,
                    send_file, send_from_directory)
+from PIL import Image
 
 import stability
 
@@ -174,6 +175,23 @@ def _load_active() -> Game | None:
     return Game(gid)
 
 
+def _find_seed(letter: str) -> Path:
+    """Find an initial image for the given group letter. Accepts PNG, JPG, JPEG."""
+    for ext in ("png", "jpg", "jpeg", "PNG", "JPG", "JPEG"):
+        p = INITIAL_DIR / f"{letter}.{ext}"
+        if p.exists():
+            return p
+    # Fall back to any image in the folder
+    for ext in ("png", "jpg", "jpeg"):
+        candidates = list(INITIAL_DIR.glob(f"*.{ext}"))
+        if candidates:
+            return candidates[0]
+    raise RuntimeError(
+        f"No initial image found in {INITIAL_DIR}. "
+        f"Add A.png (or A.jpg) for each group."
+    )
+
+
 def _new_game(num_groups: int) -> Game:
     if num_groups < 2 or num_groups > MAX_GROUPS:
         raise ValueError(f"num_groups must be 2..{MAX_GROUPS}")
@@ -194,18 +212,12 @@ def _new_game(num_groups: int) -> Game:
     }
     (gdir / "meta.json").write_text(json.dumps(meta, indent=2))
 
-    # Seed each concept with its origin image
-    for idx, g in enumerate(groups):
-        seed = INITIAL_DIR / f"{g}.png"
-        if not seed.exists():
-            # fall back to any initial image, or refuse
-            fallback = next(INITIAL_DIR.glob("*.png"), None)
-            if fallback is None:
-                raise RuntimeError(f"No initial image found for group {g} and no fallback in {INITIAL_DIR}")
-            seed = fallback
+    # Seed each concept — convert to PNG for consistency regardless of source format
+    for g in groups:
+        seed = _find_seed(g)
         cdir = gdir / "concepts" / f"concept_{g}"
         cdir.mkdir(parents=True)
-        shutil.copy(seed, cdir / "r0_origin.png")
+        Image.open(seed).convert("RGB").save(cdir / "r0_origin.png")
 
     _set_active(gid)
     return Game(gid)
@@ -222,6 +234,11 @@ def admin_page():
 @app.route("/play")
 def player_page():
     return render_template("player.html")
+
+
+@app.route("/results")
+def results_page():
+    return render_template("results.html")
 
 
 # ---------------------------------------------------------------------------
@@ -251,6 +268,45 @@ def api_end():
     with state_lock:
         _set_active(None)
     return jsonify({"ok": True})
+
+
+@app.get("/api/games")
+def api_list_games():
+    """Return all games on disk, newest first."""
+    active_id = _active_game_id()
+    games = []
+    for d in sorted(GAMES_DIR.iterdir(), key=lambda p: p.stat().st_mtime, reverse=True):
+        meta_file = d / "meta.json"
+        if not meta_file.exists():
+            continue
+        meta = json.loads(meta_file.read_text())
+        # Count how many rounds have at least one submission
+        rounds_with_data = sum(
+            1 for r, subs in meta.get("submissions", {}).items()
+            if any(subs.values())
+        )
+        games.append({
+            "id": d.name,
+            "started_at": meta.get("started_at", ""),
+            "num_groups": meta.get("num_groups"),
+            "groups": meta.get("groups", []),
+            "current_round": meta.get("current_round", 1),
+            "rounds_with_data": rounds_with_data,
+            "is_active": d.name == active_id,
+        })
+    return jsonify({"games": games})
+
+
+@app.post("/api/game/activate")
+def api_activate():
+    data = request.get_json(force=True) or {}
+    game_id = (data.get("game_id") or "").strip()
+    if not game_id or not (GAMES_DIR / game_id / "meta.json").exists():
+        abort(400, "Unknown game")
+    with state_lock:
+        _set_active(game_id)
+    g = _load_active()
+    return jsonify(_state(g))
 
 
 @app.get("/api/game/state")
@@ -321,7 +377,7 @@ def api_player_generate():
     data = request.get_json(force=True) or {}
     group = (data.get("group") or "").upper()
     prompt = (data.get("prompt") or "").strip()
-    strength = float(data.get("strength", 0.7))
+    aspect_ratio = data.get("aspect_ratio") or "1:1"
 
     g = _load_active()
     if not g:
@@ -334,17 +390,18 @@ def api_player_generate():
     if g.has_submitted(gi):
         abort(400, "Already submitted this round")
 
-    src_bytes = g.source_image_path(gi).read_bytes()
+    print(f"[generate] round={g.current_round} group={group} prompt={prompt!r}")
     try:
-        out_bytes = stability.image_to_image(prompt, src_bytes, strength=strength)
+        out_bytes = stability.text_to_image(prompt, aspect_ratio=aspect_ratio)
     except Exception as e:
+        print(f"[generate] FAILED: {e}")
         abort(502, str(e))
 
     draft_id = uuid.uuid4().hex[:12]
     ddir = g.draft_dir(g.current_round, gi)
     (ddir / f"draft_{draft_id}.png").write_bytes(out_bytes)
     (ddir / f"draft_{draft_id}.json").write_text(
-        json.dumps({"prompt": prompt, "strength": strength,
+        json.dumps({"prompt": prompt, "aspect_ratio": aspect_ratio,
                     "created_at": datetime.now().isoformat(timespec="seconds")}, indent=2)
     )
     return jsonify({"draft_id": draft_id, "url": f"/api/player/draft?group={group}&draft_id={draft_id}"})
@@ -364,39 +421,69 @@ def api_player_draft():
     return send_file(p, mimetype="image/png")
 
 
+@app.get("/api/player/drafts")
+def api_player_drafts():
+    """List drafts a group has made this round, newest first.
+    Used by the player UI to recover after a refresh / reconnection."""
+    group = (request.args.get("group") or "").upper()
+    g = _load_active()
+    if not g or group not in g.groups:
+        return jsonify({"drafts": []})
+    gi = g.groups.index(group)
+    ddir = g.draft_dir(g.current_round, gi)
+    out = []
+    for png in sorted(ddir.glob("draft_*.png"), key=lambda p: p.stat().st_mtime, reverse=True):
+        draft_id = png.stem.replace("draft_", "")
+        meta_path = png.with_suffix(".json")
+        meta = json.loads(meta_path.read_text()) if meta_path.exists() else {}
+        out.append({
+            "draft_id": draft_id,
+            "url": f"/api/player/draft?group={group}&draft_id={draft_id}",
+            "prompt": meta.get("prompt", ""),
+            "created_at": meta.get("created_at", ""),
+        })
+    return jsonify({"drafts": out})
+
+
 @app.post("/api/player/submit")
 def api_player_submit():
     data = request.get_json(force=True) or {}
     group = (data.get("group") or "").upper()
     draft_id = data.get("draft_id") or ""
-    g = _load_active()
-    if not g:
-        abort(400, "No active game")
-    if group not in g.groups:
-        abort(400, f"Unknown group {group}")
-    gi = g.groups.index(group)
-    if g.has_submitted(gi):
-        abort(400, "Already submitted this round")
-
-    draft_png = g.draft_dir(g.current_round, gi) / f"draft_{draft_id}.png"
-    draft_meta = g.draft_dir(g.current_round, gi) / f"draft_{draft_id}.json"
-    if not draft_png.exists():
-        abort(400, "Draft not found")
-
-    ci = concept_for(gi, g.current_round, g.num_groups)
-    target_png = g.submission_path(ci, g.current_round, gi)
-    target_meta = g.submission_meta_path(ci, g.current_round, gi)
-    shutil.copy(draft_png, target_png)
-    info = json.loads(draft_meta.read_text()) if draft_meta.exists() else {}
-    info["submitted_at"] = datetime.now().isoformat(timespec="seconds")
-    info["concept_origin_group"] = g.groups[ci]
-    info["round"] = g.current_round
-    info["group"] = group
-    target_meta.write_text(json.dumps(info, indent=2))
 
     with state_lock:
+        g = _load_active()
+        if not g:
+            abort(400, "No active game")
+        if group not in g.groups:
+            abort(400, f"Unknown group {group}")
+        gi = g.groups.index(group)
+        if g.has_submitted(gi):
+            abort(400, "Already submitted this round")
+
+        draft_png = g.draft_dir(g.current_round, gi) / f"draft_{draft_id}.png"
+        draft_meta = g.draft_dir(g.current_round, gi) / f"draft_{draft_id}.json"
+        if not draft_png.exists():
+            abort(400, f"Draft not found: {draft_png}")
+
+        ci = concept_for(gi, g.current_round, g.num_groups)
+        target_png = g.submission_path(ci, g.current_round, gi)
+        target_meta = g.submission_meta_path(ci, g.current_round, gi)
+        shutil.copy(draft_png, target_png)
+
+        info = json.loads(draft_meta.read_text()) if draft_meta.exists() else {}
+        info["submitted_at"] = datetime.now().isoformat(timespec="seconds")
+        info["concept_origin_group"] = g.groups[ci]
+        info["round"] = g.current_round
+        info["group"] = group
+        target_meta.write_text(json.dumps(info, indent=2))
+
         g.mark_submitted(gi)
-    return jsonify({"ok": True, "all_submitted": g.all_submitted()})
+        all_done = g.all_submitted()
+        print(f"[submit] round={g.current_round} group={group} -> {target_png.name} "
+              f"(concept_{g.groups[ci]}); all_submitted={all_done}")
+
+    return jsonify({"ok": True, "all_submitted": all_done})
 
 
 @app.get("/api/player/state")
@@ -438,6 +525,59 @@ def api_concept_round(concept, round_num):
     ci = g.groups.index(concept)
     grp_idx = (ci + round_num - 1) % g.num_groups
     p = g.submission_path(ci, round_num, grp_idx)
+    if not p.exists():
+        abort(404)
+    return send_file(p, mimetype="image/png")
+
+
+# ---------------------------------------------------------------------------
+# Results — any game, read-only
+# ---------------------------------------------------------------------------
+
+def _game_history(game_id: str) -> dict:
+    """Build a full history dict for any game on disk."""
+    meta_file = GAMES_DIR / game_id / "meta.json"
+    if not meta_file.exists():
+        return {}
+    meta = json.loads(meta_file.read_text())
+    g = Game(game_id)
+    return {
+        "id": game_id,
+        "started_at": meta.get("started_at", ""),
+        "groups": meta.get("groups", []),
+        "current_round": meta.get("current_round", 1),
+        "history": _history(g),
+    }
+
+
+@app.get("/api/game/<game_id>/history")
+def api_game_history(game_id):
+    if not (GAMES_DIR / game_id / "meta.json").exists():
+        abort(404, "Game not found")
+    return jsonify(_game_history(game_id))
+
+
+@app.get("/api/game/<game_id>/image/concept/<concept>/origin")
+def api_any_concept_origin(game_id, concept):
+    p = GAMES_DIR / game_id / "concepts" / f"concept_{concept}" / "r0_origin.png"
+    if not p.exists():
+        abort(404)
+    return send_file(p, mimetype="image/png")
+
+
+@app.get("/api/game/<game_id>/image/concept/<concept>/r<int:round_num>")
+def api_any_concept_round(game_id, concept, round_num):
+    meta_file = GAMES_DIR / game_id / "meta.json"
+    if not meta_file.exists():
+        abort(404)
+    meta = json.loads(meta_file.read_text())
+    groups = meta.get("groups", [])
+    if concept not in groups:
+        abort(404)
+    ci = groups.index(concept)
+    num_groups = len(groups)
+    grp_idx = (ci + round_num - 1) % num_groups
+    p = GAMES_DIR / game_id / "concepts" / f"concept_{concept}" / f"r{round_num}_group{groups[grp_idx]}.png"
     if not p.exists():
         abort(404)
     return send_file(p, mimetype="image/png")

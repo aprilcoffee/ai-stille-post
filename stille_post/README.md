@@ -1,45 +1,118 @@
-# stille_post
+# Stille Post
 
-A multiplayer "telephone game" with images. One central server, many players.
-Each round, every group's image is passed to the next group, who must reinterpret
-it through a new prompt. Concepts mutate as they travel around the table.
+A multiplayer image-telephone game. Each round, every group receives the previous
+group's image as inspiration, writes a text prompt, and generates a new image. Concepts
+mutate as they travel around the room.
 
-## Setup
+---
 
-1. Repo root `.env` must contain `STABILITY_API_KEY=...`
-2. Drop seed images into `initial/` named `A.png` … `H.png` (max 8 groups).
-   Falls back to any `.png` in the folder if a specific letter is missing.
-3. Install:
-   ```bash
-   pip install -r requirements.txt
-   ```
-4. Run:
-   ```bash
-   python server.py
-   ```
-   Server listens on `0.0.0.0:5050`. Reachable at `http://<host>:5050/`.
+## 1 — Prerequisites
 
-## Roles
+- Python 3.10 or newer
+- A [Stability AI](https://platform.stability.ai) account with an API key
 
-* **Admin / server**: open `http://<host>:5050/`. Set the number of groups
-  (2–8), click *Start*. Watch submission status. Click *Advance* to move to
-  the next round once everyone has submitted.
-* **Players**: open `http://<host>:5050/play?group=A` (or `?group=B`, etc.) on
-  each player's device.
+---
 
-## How a round works
+## 2 — API key (.env)
 
-1. Each player sees a **source image** (round 1 = the seed, later rounds = the
-   previous group's submission).
-2. They write a prompt and click **Generate**. They can regenerate as many
-   times as they want.
-3. When happy, they click **Submit**. That draft is locked into the chain.
-4. The admin advances the round when everyone has submitted.
+Create a file called `.env` in the **root of the repository** (the same folder
+that contains `clean_generator/` and `stille_post/`):
 
-## Concept routing
+```
+STABILITY_API_KEY=sk-xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
+```
 
-In round R, group G works on **concept (G − R + 1) mod N** — i.e. the concept
-that was *seeded* by group `(G − R + 1) mod N`. With 4 groups (A,B,C,D):
+> The server looks for `.env` in its own folder first, then one level up.
+> Never commit this file — it is already listed in `.gitignore`.
+
+---
+
+## 3 — Initial images
+
+Each group starts the game with their own seed image. Place them in:
+
+```
+stille_post/initial/
+```
+
+**Naming** — one file per group letter:
+
+| Group | File name |
+|-------|-----------|
+| A     | `A.png` or `A.jpg` |
+| B     | `B.png` or `B.jpg` |
+| C     | `C.png` or `C.jpg` |
+| …     | … |
+
+**Accepted formats:** PNG or JPG/JPEG (any mix is fine).  
+**Recommended size:** at least 512 × 512 px, roughly square.  
+**Placeholder images** for groups A–H are already in the folder — replace them
+with your own before starting the game.
+
+If a group letter is missing (e.g. you have 6 groups but only placed A–D), the
+server falls back to any image it finds in the folder.
+
+---
+
+## 4 — Install & run
+
+```bash
+cd stille_post
+pip install -r requirements.txt
+python server.py
+```
+
+The server starts on port **5050** and is reachable from any device on the same
+network at `http://<your-computer-ip>:5050`.
+
+To find your IP: **System Settings → Network → Wi-Fi → Details → IP Address**
+(e.g. `192.168.1.42`).
+
+---
+
+## 5 — How to run a game
+
+### Server / admin (you)
+
+Open `http://localhost:5050/` in your browser.
+
+1. **All games** — shows every past game. Click **Activate** to resume a previous
+   game, or start fresh below.
+2. **Start a new game** — enter the number of groups (2–8) and click **Start new game**.
+3. **Active game panel** shows:
+   - Which group is working on which concept this round.
+   - Submission status per group (✓ submitted / … waiting).
+   - **Advance to next round** — click when everyone is done (or whenever you
+     want to move on).
+   - **Concept chains** — a visual timeline showing how each idea mutated.
+
+### Players
+
+Each group opens their own URL on their own device:
+
+| Group | URL |
+|-------|-----|
+| A | `http://<host>:5050/play?group=A` |
+| B | `http://<host>:5050/play?group=B` |
+| C | `http://<host>:5050/play?group=C` |
+| … | … |
+
+**Each round:**
+1. Look at the **source image** shown on screen.
+2. Write a prompt describing what you want to make (you are inspired by the source,
+   but generation is purely text — your prompt is all that matters).
+3. Click **Generate**. You can generate as many times as you like.
+4. When you're happy, click **Submit**. The UI shows "Submitted ✓" and waits.
+5. Once the admin advances, your screen refreshes with the next round's source image.
+
+> If you refresh or lose connection, your last draft and prompt are automatically
+> restored — you won't lose your work.
+
+---
+
+## 6 — How concepts travel
+
+With 4 groups (A, B, C, D) over 4 rounds:
 
 | Round | A works on | B works on | C works on | D works on |
 |-------|------------|------------|------------|------------|
@@ -48,35 +121,26 @@ that was *seeded* by group `(G − R + 1) mod N`. With 4 groups (A,B,C,D):
 | 3     | concept C  | concept D  | concept A  | concept B  |
 | 4     | concept B  | concept C  | concept D  | concept A  |
 
-So with 4 rounds, every concept passes through every group exactly once.
+After 4 rounds every concept has passed through every group exactly once.
 
-## On-disk layout
+---
+
+## 7 — Where files are saved
 
 ```
-games/<game-id>/
-  meta.json
-  concepts/
-    concept_A/
-      r0_origin.png        # initial/A.png
-      r1_groupA.png        # group A's first generation
-      r1_groupA.json       # prompt, strength, timestamps
-      r2_groupB.png        # group B saw r1_groupA, made this
-      r3_groupC.png
-      r4_groupD.png
-    concept_B/ ...
-    concept_C/ ...
-    concept_D/ ...
-  drafts/                  # transient pre-submit drafts; safe to delete
-    r1/groupA/draft_<uuid>.png
+stille_post/
+  initial/          ← put your seed images here
+  games/            ← created automatically, ignored by git
+    <game-id>/
+      meta.json     ← game state
+      concepts/
+        concept_A/
+          r0_origin.png       ← your seed image
+          r1_groupA.png       ← group A's round-1 submission
+          r1_groupA.json      ← prompt + timestamp
+          r2_groupB.png       ← group B's round-2 submission
+          …
+      drafts/       ← temporary, safe to delete
 ```
 
-To trace **the journey of one concept**, just open `concepts/concept_X/` —
-the files are sorted by round and tagged with the group that handled each step.
-
-## Notes
-
-* Drafts are kept on disk until the game ends; if you want to clean up, just
-  `rm -rf games/<id>/drafts`.
-* Strength controls how much the source is preserved (0.3 = subtle changes,
-  0.95 = mostly ignore the source).
-* The Stability call uses the SD3.5-Large `image-to-image` endpoint.
+Open `concepts/concept_X/` to see the full chain of mutations for one idea.
