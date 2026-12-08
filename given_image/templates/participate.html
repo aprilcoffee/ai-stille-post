@@ -2,54 +2,51 @@
 {% block nav %}{% if archive_public %}<a href="/chains">All chains</a>{% endif %}{% endblock %}
 {% block body %}
 <main class="given-page">
-  <section id="work" class="hidden">
-    <div class="pair" id="pair">
+  <!-- Reading order follows the act: given image, words, new image, rating, decision. -->
+  <section id="work" class="stage looking hidden">
+    <div class="col col-given">
       <figure class="plate">
-        <div class="frame"><img id="given" alt="The image you were given"></div>
-        <figcaption class="under">
-          <span class="note" id="given-caption">The image you were given</span>
-          <button class="link note" id="btn-skip" type="button">Show me a different image</button>
-        </figcaption>
+        <img id="given" alt="The image you were given">
       </figure>
-      <figure class="plate hidden" id="draft-plate">
-        <div class="frame"><img id="draft" alt="The image made from your description"></div>
-        <figcaption>
-          <div class="reading hidden" id="reading" aria-label="How the machine reads your image">
-            <div class="row"><span>Match with your words</span><span class="value" id="v-match"></span></div>
-            <div class="bar-track"><div class="bar-fill" id="b-match"></div></div>
-            <div class="row"><span>Resemblance to the given image</span><span class="value" id="v-sim"></span></div>
-            <div class="bar-track"><div class="bar-fill" id="b-sim"></div></div>
-          </div>
-          <div class="tries hidden" id="tries"><span class="note">Your tries</span></div>
-        </figcaption>
-      </figure>
+      <div class="writing">
+        <label for="prompt" class="visually-hidden">Describe what you see</label>
+        <textarea id="prompt" rows="1" maxlength="1000" placeholder="Describe what you see."></textarea>
+        <div class="row">
+          <button id="btn-generate" type="button" class="hidden">Generate</button>
+          <span class="spacer"></span>
+          <button id="btn-skip" type="button" class="link">Show me a different image</button>
+        </div>
+        <p class="status" id="status" role="status"></p>
+      </div>
     </div>
 
-    <div class="writing">
-      <label for="prompt" class="hidden">Your description</label>
-      <textarea id="prompt" rows="1" maxlength="1000" placeholder="Describe what you see."></textarea>
-      <div class="actions">
-        <button id="btn-generate" type="button">Generate</button>
-        <button id="btn-submit" type="button" class="hidden">Add to the chain</button>
-        <span class="spacer"></span>
-        <select id="aspect" aria-label="Image format"></select>
-        <span class="note" id="left"></span>
+    <div class="col col-new" id="col-new">
+      <figure class="plate" id="new-plate">
+        <img id="draft" alt="The image made from your description">
+        <div class="pending" id="pending">Making an image from your words</div>
+      </figure>
+      <div class="verdict" id="verdict">
+        <p class="rating hidden" id="rating">
+          <span class="rating-value" id="rating-value"></span>
+          <span class="rating-label">resemblance to the given image, as SigLIP&nbsp;2 sees it</span>
+        </p>
+        <button id="btn-submit" type="button">Add to the chain</button>
+        <div class="tries hidden" id="tries"></div>
       </div>
-      <div class="status" id="status" role="status"></div>
     </div>
   </section>
 
   <section id="none" class="message hidden">
     <h1>No image is waiting right now.</h1>
     <p>Every chain end is being described by someone else, or all chains are closed. Try again in a few minutes.</p>
-    <div class="actions"><button id="btn-retry" type="button">Try again</button></div>
+    <div class="row center"><button id="btn-retry" type="button">Try again</button></div>
   </section>
 
   <section id="done" class="message hidden">
     <img id="done-img" alt="The image you added">
     <h1>Your image is now in the chain.</h1>
-    <p>The next person will be given it, without your words. It is step <span id="done-depth"></span> of its chain.</p>
-    <div class="actions">
+    <p>The next person will be given it, without your words.</p>
+    <div class="row center">
       <button id="btn-again" type="button">Describe another image</button>
       {% if archive_public %}<a href="/chains">See all chains</a>{% endif %}
     </div>

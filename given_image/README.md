@@ -16,7 +16,7 @@ no groups: anyone can join at any time.
 
 | Page | Who | What |
 |---|---|---|
-| `/` | participants | One image and a place to write. Each generation is read by SigLIP 2; the participant decides whether to add it to the chain or try again. |
+| `/` | participants | One image and a place to write. After generating, the page shows the given image with the words on the left, and the new image with its SigLIP 2 rating and "Add to the chain" on the right. The participant adds it or tries again. New images take the given image's format. |
 | `/chains` | public, linked from `/` | All chains at once, one row each, from seed to newest end (splits stacked). Switch between an overview and a view with every description; click an image to see it large with its scores. Updates live. |
 | `/screen` | installation | Full-screen slideshow: each chain from seed to newest end, image and description. `?seconds=8` sets the time per image, `?chain=<id>` shows one chain. |
 | `/admin` | you | Start chains from seed images, close/reopen chains, hide unwanted images, release held images, download the archive. |
@@ -36,8 +36,8 @@ no groups: anyone can join at any time.
   (`MAX_DRAFTS`), which caps API cost, then passes one on.
 - **Machine reading (SigLIP 2).** Every generation is scored by a multimodal
   embedding model, shown under the image and stored with every step:
-  - *Match with your words*: SigLIP's probability that the image and the description belong together.
-  - *Resemblance to the given image*: cosine similarity between the new image and the one the participant was given, i.e. how far this step drifted in the machine's eyes.
+  - *Resemblance to the given image* (shown): cosine similarity between the new image and the one the participant was given, i.e. how far this step drifted in the machine's eyes.
+  - *Match with the words* (stored only, for analysis): SigLIP's probability that the image and the description belong together.
 
   SigLIP reads at most 64 text tokens, so long descriptions are scored on their first ~45 words (the image is still generated from the full text).
 

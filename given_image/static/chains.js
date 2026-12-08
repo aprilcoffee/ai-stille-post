@@ -57,10 +57,9 @@ function openDetail(chain, n) {
       n.kind === "seed"
         ? el("blockquote", { class: "seed-note" }, n.note || "The seed image. Nobody described it; the chain starts here.")
         : el("blockquote", {}, n.prompt),
-      s && s.match != null ? el("div", { class: "reading" },
-        el("div", { class: "row" }, el("span", {}, "Match with the words"), el("span", { class: "value" }, `${Math.round(s.match * 100)}%`)),
-        s.similarity != null ? el("div", { class: "row" }, el("span", {}, "Resemblance to the image before"),
-          el("span", { class: "value" }, s.similarity.toFixed(2))) : null) : null,
+      s && s.similarity != null ? el("p", { class: "rating" },
+        el("span", { class: "rating-value" }, s.similarity.toFixed(2)),
+        el("span", { class: "rating-label" }, "resemblance to the image before, as SigLIP 2 sees it")) : null,
       el("p", { class: "note" }, fmtTime(n.created_at)),
       ADMIN && n.drafts_made != null ? el("p", { class: "note" },
         `${n.drafts_made} ${n.drafts_made === 1 ? "try" : "tries"}, ${Math.max(1, Math.round(n.seconds_spent / 60))} min`) : null,
