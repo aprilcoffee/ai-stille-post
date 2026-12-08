@@ -1,0 +1,4 @@
+-r requirements.txt
+# Optional: CLIP similarity hint (CPU is fine, ~600 MB download incl. model)
+torch>=2.0.0
+transformers>=4.30.0

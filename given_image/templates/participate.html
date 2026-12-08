@@ -1,0 +1,62 @@
+{% extends "base.html" %}
+{% block body %}
+<main>
+  <section class="intro">
+    <p>You are given one image. It is the latest end of a chain. Look at it and describe what you see.
+      Your words become a new image, and that image is given to the next person, who never sees your words.</p>
+    <p class="muted small">Only your description is used to make the new image.
+      You can generate a few times, then choose one to pass on.</p>
+  </section>
+
+  <section id="none" class="done hidden">
+    <h2>No image is waiting right now</h2>
+    <p class="muted" id="none-reason">Every chain end is being described by someone else, or all chains are closed.</p>
+    <button id="btn-retry">Try again</button>
+  </section>
+
+  <section id="done" class="done hidden">
+    <p class="label">Passed on</p>
+    <h2>Your image is now the given image for someone else.</h2>
+    <img id="done-img" alt="">
+    <p class="muted">It is step <span id="done-depth"></span> of its chain.</p>
+    <button id="btn-again">Describe another image</button>
+  </section>
+
+  <section id="work" class="stage hidden">
+    <div>
+      <div class="frame"><img id="given" alt="The image you were given"></div>
+      <div class="caption">
+        <span class="label">The given image</span>
+        <span class="label" id="held"></span>
+      </div>
+    </div>
+    <div>
+      <div class="frame" id="draft-frame">
+        <img id="draft" class="hidden" alt="Your generated image">
+        <div class="placeholder" id="draft-empty">Your image will appear here.</div>
+      </div>
+      <div class="caption">
+        <span class="label">Your image</span>
+        <span class="label clip hidden" id="clip"></span>
+      </div>
+      <div class="meter hidden" id="meter" title="How closely the model thinks the image matches your words (CLIP). Only a hint."><span></span></div>
+      <div class="drafts" id="drafts"></div>
+    </div>
+
+    <div class="controls" style="grid-column: 1 / -1">
+      <label class="label" for="prompt">Your description</label>
+      <textarea id="prompt" rows="4" maxlength="1000" placeholder="Describe what you see…"></textarea>
+      <div class="row">
+        <select id="aspect" aria-label="Aspect ratio"></select>
+        <button id="btn-generate">Generate</button>
+        <span class="muted small" id="left"></span>
+        <span style="flex:1"></span>
+        <button id="btn-skip" class="ghost">Give me a different image</button>
+        <button id="btn-submit" disabled>Pass this image on</button>
+      </div>
+      <div class="status" id="status"></div>
+    </div>
+  </section>
+</main>
+{% endblock %}
+{% block scripts %}<script src="/static/participate.js"></script>{% endblock %}

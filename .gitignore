@@ -183,6 +183,9 @@ cython_debug/
 # Stille-post runtime data (any location, incl. old stille_post/games/)
 **/games/
 
+# The Given Image runtime data (chains, images, drafts, secret key)
+given_image/data/
+
 # macOS
 .DS_Store
 **/.DS_Store
