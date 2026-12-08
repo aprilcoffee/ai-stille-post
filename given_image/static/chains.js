@@ -62,14 +62,14 @@ function openDetail(chain, n, fromImg) {
         ? el("blockquote", { class: "seed-note" }, n.note || "The seed image. Nobody described it; the chain starts here.")
         : el("blockquote", {}, n.prompt),
       s && s.similarity != null ? el("div", { class: "before" },
-        parent ? el("img", { src: withToken(parent.url), alt: "The image before" }) : null,
+        parent ? el("figure", {}, el("img", { src: withToken(parent.url), alt: "The image before" }), el("figcaption", {}, "before")) : null,
         el("p", { class: "rating" },
           el("span", { class: "rating-value" }, s.similarity.toFixed(2)),
           el("span", { class: "rating-label" }, "resemblance to the image before, read by SigLIP 2"))) : null,
       el("p", { class: "note" }, fmtTime(n.created_at)),
       ADMIN && n.drafts_made != null ? el("p", { class: "note" },
         `${n.drafts_made} ${n.drafts_made === 1 ? "try" : "tries"}, ${Math.max(1, Math.round(n.seconds_spent / 60))} min`) : null,
-      el("button", { class: "quiet", type: "button", onclick: () => d.close() }, "Close"))));
+    )));
   d.showModal();
   // Grow the image out of the thumbnail that was clicked.
   const big = d.querySelector("img");
@@ -95,16 +95,27 @@ async function loadChains() {
     }
   }
   seenIds = ids;
-  // Open every row at its newest end, which is the part that matters now.
   for (const t of document.querySelectorAll(".tree")) {
-    t.scrollLeft = t.scrollWidth;
-    const mark = () => t.classList.toggle("scrolled", t.scrollLeft > 4);
-    mark(); t.addEventListener("scroll", mark, { passive: true });
+    t.addEventListener("scroll", () => t.classList.toggle("scrolled", t.scrollLeft > 4), { passive: true });
+  }
+  scrollToEnds();
+  // Images and fonts change row widths after the first layout: scroll again once they're in.
+  document.fonts.ready.then(scrollToEnds);
+  for (const img of document.querySelectorAll(".tree img")) {
+    if (!img.complete) img.addEventListener("load", scrollToEnds, { once: true });
   }
   const images = chains.reduce((n, c) => n + c.nodes.length, 0);
   const count = document.getElementById("count");
   if (count) count.textContent = `${chains.length} ${chains.length === 1 ? "chain" : "chains"}, ${images} images`;
   document.getElementById("empty").textContent = chains.length ? "" : "No chains yet.";
+}
+
+// Open every row at its newest end, which is the part that matters now.
+function scrollToEnds() {
+  for (const t of document.querySelectorAll(".tree")) {
+    t.scrollLeft = t.scrollWidth;
+    t.classList.toggle("scrolled", t.scrollLeft > 4);
+  }
 }
 
 function setSize(size) {
@@ -113,6 +124,7 @@ function setSize(size) {
   document.documentElement.style.setProperty("--node", compact ? "96px" : "168px");
   for (const b of document.querySelectorAll("[data-size]")) b.setAttribute("aria-pressed", String(b.dataset.size === size));
   localStorage.setItem("tgi_size", size);
+  requestAnimationFrame(scrollToEnds);
 }
 
 function initChains() {

@@ -22,7 +22,7 @@ function setStage(stage) {
   if (work.classList.contains("looking") || stage === "looking") {
     flip([$("given")], apply);  // the image moves; text never scales
     animateIn(document.querySelector(".writing"), { opacity: [0, 1] }, { duration: 0.35, delay: 0.2 });
-    animateIn(document.querySelector(".new-block"), { opacity: [0, 1] }, { duration: 0.4, delay: 0.12 });
+    animateIn(document.querySelector(".new-block"), { opacity: [0, 1] }, { duration: 0.4, delay: 0.18 });
   } else {
     apply();
   }
@@ -138,6 +138,7 @@ $("btn-generate").onclick = () => {
   const aspect = aspectForGiven();
   const [aw, ah] = aspect.split(":").map(Number);
   $("pending").style.setProperty("--pending-ratio", `${aw} / ${ah}`);
+  $("pending").style.setProperty("--pending-r", String(aw / ah));
   setStage("making");
   withBusy(async () => {
     selected = null;
@@ -161,8 +162,12 @@ $("btn-submit").onclick = () => withBusy(async () => {
   show("done");
   $("given").removeAttribute("src"); $("draft").removeAttribute("src");
   flipFrom($("done-img"), from, { duration: 0.7, ease: [0.22, 1, 0.36, 1] });
-  for (const t of document.querySelectorAll("#done .was, #done .line, #done .next, #done h1, #done p, #done .row")) {
-    animateIn(t, { opacity: [0, 1] }, { duration: 0.4, delay: 0.45 });
+  // The chain piece is there first, so the image has a slot to land in; the words follow.
+  for (const t of document.querySelectorAll("#done .was, #done .line, #done .next")) {
+    animateIn(t, { opacity: [0, 1] }, { duration: 0.15 });
+  }
+  for (const t of document.querySelectorAll("#done h1, #done p, #done .row")) {
+    animateIn(t, { opacity: [0, 1] }, { duration: 0.4, delay: 0.6 });
   }
 });
 
