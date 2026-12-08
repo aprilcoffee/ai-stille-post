@@ -268,7 +268,7 @@ class Store:
                 "id": nid, "parent": parent["id"], "depth": parent["depth"] + 1,
                 "kind": "submission", "prompt": info["prompt"],
                 "aspect_ratio": info.get("aspect_ratio"),
-                "clip_score": info.get("clip_score"),
+                "scores": info.get("scores"),
                 "author": pid, "drafts_made": x["drafts"],
                 "seconds_spent": round(now() - x["assigned_at"]),
                 "created_at": now(), "hidden": False,

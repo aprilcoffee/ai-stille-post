@@ -51,9 +51,9 @@ async function step() {
   img.src = withToken(node.url);
   await img.decode().catch(() => {});
   document.getElementById("s-label").textContent =
-    node.kind === "seed" ? "the first given image" : `step ${node.depth} — described as`;
+    node.kind === "seed" ? "The seed image" : `Step ${node.depth}`;
   prompt.textContent = node.kind === "seed" ? "" : node.prompt;
-  document.getElementById("s-where").textContent = `${chain.title} · ${i + 1} / ${total}`;
+  document.getElementById("s-where").textContent = `${chain.title}, ${i + 1} of ${total}`;
   img.classList.remove("fade"); prompt.classList.remove("fade");
   setTimeout(step, SECONDS * 1000 * (node.kind === "seed" ? 0.6 : 1));
 }

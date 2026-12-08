@@ -16,8 +16,8 @@ no groups: anyone can join at any time.
 
 | Page | Who | What |
 |---|---|---|
-| `/` | participants | Shows the given image. Write a description, generate (a few tries), pass one image on. |
-| `/archive` | public | Every chain from its seed to its newest end, with each description. Updates live. |
+| `/` | participants | One image and a place to write. Each generation is read by SigLIP 2; the participant decides whether to add it to the chain or try again. |
+| `/chains` | public, linked from `/` | All chains at once, one row each, from seed to newest end (splits stacked). Switch between an overview and a view with every description; click an image to see it large with its scores. Updates live. |
 | `/screen` | installation | Full-screen slideshow: each chain from seed to newest end, image and description. `?seconds=8` sets the time per image, `?chain=<id>` shows one chain. |
 | `/admin` | you | Start chains from seed images, close/reopen chains, hide unwanted images, release held images, download the archive. |
 
@@ -34,15 +34,18 @@ no groups: anyone can join at any time.
   `BRANCH_ON_CONFLICT=0` to keep chains strictly linear (people then wait).
 - **Generations.** Each participant can generate up to 8 drafts per given image
   (`MAX_DRAFTS`), which caps API cost, then passes one on.
-- **CLIP hint.** If the optional CLIP packages are installed, each draft shows a
-  small "machine match" score: how close the model thinks the image is to the
-  words. It's stored with every step for later analysis.
+- **Machine reading (SigLIP 2).** Every generation is scored by a multimodal
+  embedding model, shown under the image and stored with every step:
+  - *Match with your words*: SigLIP's probability that the image and the description belong together.
+  - *Resemblance to the given image*: cosine similarity between the new image and the one the participant was given, i.e. how far this step drifted in the machine's eyes.
+
+  SigLIP reads at most 64 text tokens, so long descriptions are scored on their first ~45 words (the image is still generated from the full text).
 
 ## Run it
 
 ```bash
 cd given_image
-pip install -r requirements.txt          # add requirements-clip.txt for the CLIP score
+pip install -r requirements.txt          # add requirements-score.txt for SigLIP 2 scores
 python server.py                          # http://localhost:5070
 ```
 
@@ -52,11 +55,16 @@ Add seed images, either in `/admin` or from the command line:
 python server.py add-seed ../archive/stille_post/initial/*.png
 ```
 
-To try it without an API key or spending credits, use placeholder images:
+To try it without an API key or spending credits, use placeholder images
+(and `SCORER=fake` for made-up scores if SigLIP 2 isn't installed):
 
 ```bash
 GENERATOR=fake python server.py
 ```
+
+SigLIP 2 loads in the background when the server starts (from your Hugging Face
+cache, or downloaded on first use). The terminal prints `[score] loaded ...`, or
+`[score] disabled ...` with the reason; without it the app runs without scores.
 
 ## Settings (environment variables or `.env`)
 
@@ -67,21 +75,22 @@ GENERATOR=fake python server.py
 | `SECRET_KEY` | generated | Signs the anonymous participant cookie. Generated once into `data/.secret_key` if unset. |
 | `PORT` | `5070` | |
 | `DATA_DIR` | `./data` | Where chains, images and drafts are stored. |
-| `ARCHIVE_PUBLIC` | `1` | `0` hides `/archive` and `/screen` from the public (admin can still see them with the token). |
+| `ARCHIVE_PUBLIC` | `1` | `0` hides `/chains` and `/screen` from the public (admin can still see them with the token). With `1`, participants can read earlier descriptions in `/chains` before writing their own. |
 | `LEASE_MINUTES` | `30` | How long a given image is held for one participant. |
 | `MAX_DRAFTS` | `8` | Generations per participant per given image. |
 | `BRANCH_ON_CONFLICT` | `1` | `0` = never split chains. |
 | `GENERATOR` | `stability` | `fake` for placeholder images. |
 | `STABILITY_MODEL` | `sd3.5-flash` | |
-| `CLIP` | `on` | `off` to skip scoring even if installed. |
-| `CLIP_MODEL` | `openai/clip-vit-base-patch32` | |
+| `SCORER` | `siglip2` | `off` to skip scoring, `fake` for made-up scores while testing. |
+| `EMBED_MODEL` | `google/siglip2-base-patch16-224` | Any SigLIP / SigLIP 2 checkpoint name or local folder, e.g. `google/siglip2-so400m-patch14-384` for a larger model. |
+| `EMBED_DEVICE` | auto | `cuda`, `mps` or `cpu`. |
 
 ## Data on disk
 
 ```
 data/
   chains/<chain_id>/
-    chain.json          # title, status, and every step: parent, description, CLIP score, time
+    chain.json          # title, status, and every step: parent, description, SigLIP scores, time
     nodes/<node_id>.png
   drafts/<participant>/ # every generated draft, including ones not passed on
   assignments.json      # who currently holds which image
@@ -100,3 +109,13 @@ gunicorn -w 1 --threads 8 -b 0.0.0.0:5070 server:app
 ```
 
 Put it behind HTTPS (e.g. Caddy or nginx), set `ADMIN_TOKEN`, and back up `data/`.
+
+## Design
+
+Two typefaces with two roles: what people write is set in Newsreader (serif),
+the interface in IBM Plex Sans. One colour, ultramarine, is reserved for the
+machine and only ever marks a SigLIP score. Animation uses
+[Motion](https://motion.dev) from a CDN, only in answer to an action (a new
+image appearing, the confirmation after adding one). If the CDN or the font
+service can't be reached, or the visitor prefers reduced motion, the pages
+work the same without animation and with fallback fonts.

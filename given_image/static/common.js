@@ -1,5 +1,6 @@
 // Shared helpers for every page.
 const ADMIN_TOKEN = new URLSearchParams(location.search).get("token") || "";
+const REDUCED_MOTION = matchMedia("(prefers-reduced-motion: reduce)").matches;
 
 async function api(path, opts = {}) {
   const headers = { ...(opts.headers || {}) };
@@ -38,10 +39,21 @@ function withToken(url) {
   return ADMIN_TOKEN ? `${url}${url.includes("?") ? "&" : "?"}token=${encodeURIComponent(ADMIN_TOKEN)}` : url;
 }
 
-// Longest root-to-leaf path through a chain's visible nodes (for the screen).
 function childrenMap(nodes) {
   const kids = {};
   for (const n of nodes) (kids[n.parent] ||= []).push(n);
   for (const k in kids) kids[k].sort((a, b) => a.created_at - b.created_at);
   return kids;
+}
+
+// Motion (motion.dev) is loaded from a CDN. If it can't load (offline venue)
+// or the visitor prefers reduced motion, pages simply don't animate.
+let _motion;
+function motion() {
+  if (REDUCED_MOTION) return Promise.resolve(null);
+  return (_motion ||= import("https://esm.sh/motion@12").catch(() => null));
+}
+async function animateIn(target, keyframes, options) {
+  const m = await motion();
+  if (m && target) m.animate(target, keyframes, options);
 }

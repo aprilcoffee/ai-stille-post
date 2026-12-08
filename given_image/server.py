@@ -3,7 +3,7 @@
 Pages
 -----
 /          participate: you are given one image, describe it, generate, submit
-/archive   every chain as a (possibly branching) sequence, with prompts
+/chains    every chain as a (possibly branching) sequence, with prompts
 /screen    full-screen slideshow of the chains, for an installation
 /admin     add seed images, close/reopen chains, hide nodes, export
 
@@ -21,8 +21,8 @@ from functools import wraps
 from pathlib import Path
 
 from dotenv import load_dotenv
-from flask import (Flask, abort, jsonify, render_template, request, send_file,
-                   session)
+from flask import (Flask, abort, jsonify, redirect, render_template, request,
+                   send_file, session)
 from PIL import Image
 
 ROOT = Path(__file__).resolve().parent
@@ -31,7 +31,7 @@ for env_path in (ROOT / ".env", ROOT.parent / ".env"):
         load_dotenv(env_path)
         break
 
-import clip_score  # noqa: E402  (reads env vars at import time)
+import embed_score  # noqa: E402  (reads env vars at import time)
 import generator  # noqa: E402
 from store import Store, now  # noqa: E402
 
@@ -107,7 +107,7 @@ def node_url(cid: str, nid: str) -> str:
 
 def public_node(chain: dict, n: dict, admin: bool) -> dict:
     out = {k: n.get(k) for k in ("id", "parent", "depth", "kind", "prompt",
-                                  "clip_score", "created_at", "hidden", "note")}
+                                  "scores", "created_at", "hidden", "note")}
     out["url"] = node_url(chain["id"], n["id"])
     if admin:
         out.update({k: n.get(k) for k in ("drafts_made", "seconds_spent", "author")})
@@ -123,10 +123,10 @@ def given_payload(pid: str, x: dict | None) -> dict:
                   "expires_in": round(x["expires"] - now())},
         "drafts": [{"id": d["id"], "prompt": d["prompt"],
                     "aspect_ratio": d.get("aspect_ratio"),
-                    "clip_score": d.get("clip_score"),
+                    "scores": d.get("scores"),
                     "url": f"/draft/{d['id']}.png"} for d in drafts],
         "drafts_left": max(0, store.max_drafts - x["drafts"]),
-        "clip": clip_score.enabled(),
+        "scorer": embed_score.name(),
         "aspect_ratios": generator.ASPECT_RATIOS,
     }
 
@@ -138,11 +138,16 @@ def page_participate():
     return render_template("participate.html")
 
 
-@app.route("/archive")
-def page_archive():
+@app.route("/chains")
+def page_chains():
     if not (ARCHIVE_PUBLIC or is_admin()):
         abort(404)
-    return render_template("archive.html")
+    return render_template("chains.html")
+
+
+@app.route("/archive")
+def page_archive_old():
+    return redirect("/chains")
 
 
 @app.route("/screen")
@@ -223,12 +228,13 @@ def api_generate():
         print(f"[generate] failed: {e}")
         abort(502, str(e))
     try:
-        clip = clip_score.score(prompt, png)
+        given_png = store.node_image(x["chain"], x["node"]).read_bytes()
+        scores = embed_score.score(prompt, png, given_png)
     except Exception as e:
-        print(f"[clip] failed: {e}")
-        clip = None
+        print(f"[score] failed: {e}")
+        scores = None
     store.save_draft(pid, x, png, {"prompt": prompt, "aspect_ratio": aspect,
-                                   "clip_score": clip})
+                                   "scores": scores})
     return jsonify(given_payload(pid, store.assignments().get(pid)))
 
 
@@ -275,7 +281,7 @@ def api_admin_status():
                      "max_drafts": store.max_drafts,
                      "branch_on_conflict": store.branch_on_conflict,
                      "archive_public": ARCHIVE_PUBLIC,
-                     "clip": clip_score.enabled(),
+                     "scorer": embed_score.name(),
                      "generator": os.environ.get("GENERATOR", "stability")},
     })
 
@@ -370,6 +376,6 @@ if __name__ == "__main__":
     if len(sys.argv) > 1 and sys.argv[1] == "add-seed":
         cli_add_seed(sys.argv[2:])
         sys.exit(0)
-    clip_score.preload_in_background()
+    embed_score.preload_in_background()
     app.run(host="0.0.0.0", port=int(os.environ.get("PORT", 5070)),
             debug=False, threaded=True)
