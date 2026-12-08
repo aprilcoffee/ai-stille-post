@@ -1,0 +1,2 @@
+# Runtime game data (state, drafts, submissions) — never commit
+games/
