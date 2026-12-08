@@ -22,7 +22,7 @@ that contains `clean_generator/` and `stille_post/`):
 STABILITY_API_KEY=sk-xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
 ```
 
-> The server looks for `.env` in its own folder first, then one level up.
+> The server looks for `.env` in its own folder first, then up to two levels up.
 > Never commit this file — it is already listed in `.gitignore`.
 
 ---
