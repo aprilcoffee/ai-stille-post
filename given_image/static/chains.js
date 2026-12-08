@@ -111,9 +111,16 @@ async function loadChains() {
 }
 
 // Open every row at its newest end, which is the part that matters now.
+// Show the "next person" box too when there is room, but never cut the newest
+// image itself: at most a sliver of the step before sits under the fade.
 function scrollToEnds() {
   for (const t of document.querySelectorAll(".tree")) {
-    t.scrollLeft = t.scrollWidth;
+    const box = t.getBoundingClientRect();
+    const ends = [...t.querySelectorAll(".step.end")];
+    const endLeft = ends.length
+      ? Math.min(...ends.map((e) => e.getBoundingClientRect().left - box.left + t.scrollLeft))
+      : t.scrollWidth;
+    t.scrollLeft = Math.max(0, Math.min(t.scrollWidth - t.clientWidth, endLeft - 72));
     t.classList.toggle("scrolled", t.scrollLeft > 4);
   }
 }
@@ -121,7 +128,9 @@ function scrollToEnds() {
 function setSize(size) {
   const compact = size === "compact";
   document.body.classList.toggle("compact", compact);
-  document.documentElement.style.setProperty("--node", compact ? "96px" : "168px");
+  // On phones the description view uses smaller steps, so the newest one and its words fit the width.
+  const phone = matchMedia("(max-width: 600px)").matches;
+  document.documentElement.style.setProperty("--node", compact ? "96px" : phone ? "128px" : "168px");
   for (const b of document.querySelectorAll("[data-size]")) b.setAttribute("aria-pressed", String(b.dataset.size === size));
   localStorage.setItem("tgi_size", size);
   requestAnimationFrame(scrollToEnds);

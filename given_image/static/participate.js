@@ -83,6 +83,10 @@ function render(data) {
     setStage(d ? "deciding" : "looking");
   }
 
+  if (d && d.aspect_ratio) {
+    const [w, h] = d.aspect_ratio.split(":").map(Number);
+    document.querySelector(".new-block").style.setProperty("--pending-r", String(w / h));
+  }
   if (d && $("draft").getAttribute("src") !== d.url) {
     $("draft").src = d.url;
     if (d.id !== previous) {
@@ -129,7 +133,11 @@ $("prompt").addEventListener("input", () => {
   if (promptKey()) localStorage.setItem(promptKey(), $("prompt").value);
 });
 $("prompt").addEventListener("keydown", (e) => {
-  if (e.key === "Enter" && (e.metaKey || e.ctrlKey) && !$("btn-generate").disabled) $("btn-generate").click();
+  // Enter makes the image; Shift+Enter starts a new line.
+  if (e.key === "Enter" && !e.shiftKey && !e.isComposing) {
+    e.preventDefault();
+    if (!$("btn-generate").disabled && !$("btn-generate").classList.contains("hidden")) $("btn-generate").click();
+  }
 });
 
 $("btn-generate").onclick = () => {
@@ -137,8 +145,9 @@ $("btn-generate").onclick = () => {
   if (!prompt) return;
   const aspect = aspectForGiven();
   const [aw, ah] = aspect.split(":").map(Number);
-  $("pending").style.setProperty("--pending-ratio", `${aw} / ${ah}`);
-  $("pending").style.setProperty("--pending-r", String(aw / ah));
+  const block = document.querySelector(".new-block");
+  block.style.setProperty("--pending-ratio", `${aw} / ${ah}`);
+  block.style.setProperty("--pending-r", String(aw / ah));
   setStage("making");
   withBusy(async () => {
     selected = null;

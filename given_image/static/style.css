@@ -69,7 +69,7 @@ button:disabled { opacity: 0.35; cursor: default; }
 .visually-hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
 .stage { display: grid; align-items: start; }
 .stage.looking { grid-template-columns: auto; justify-content: center; }
-.stage.making, .stage.deciding { grid-template-columns: minmax(0, 4fr) minmax(0, 8fr); gap: var(--s8); }
+.stage.making, .stage.deciding { grid-template-columns: minmax(0, 4fr) minmax(0, 8fr); gap: var(--s8); max-width: 1200px; margin: 0 auto; }
 .stage.looking .col-new { display: none; }
 
 .plate { margin: 0; }
@@ -95,17 +95,20 @@ button:disabled { opacity: 0.35; cursor: default; }
 #btn-skip { font-size: var(--t-xs); }
 
 /* the new image: image, rating and decision form one block exactly as wide as the image */
-.new-block { width: fit-content; max-width: 100%; }
-.col-new .plate img { max-height: min(70vh, 820px); }
+.new-block { max-width: 100%; }
+/* the waiting frame and the new image share one box, so nothing jumps when the image arrives */
+/* the block is exactly the image's box (from the given image's format), so the waiting frame,
+   the new image and the rating row all share one width and nothing jumps */
+.new-block { --cap: min(70vh, 820px); width: min(100%, calc(var(--cap) * var(--pending-r, 1))); }
+.col-new .plate img { width: 100%; max-height: var(--cap); object-fit: contain; }
 .col-new .pending {
-  display: none; width: min(100%, calc(min(70vh, 820px) * var(--pending-r, 1))); aspect-ratio: var(--pending-ratio, 1);
+  display: none; width: 100%; aspect-ratio: var(--pending-ratio, 1);
   align-items: center; justify-content: center; text-align: center; padding: var(--s3);
   border: 1px dashed var(--stone); color: var(--stone); font-size: var(--t-s);
   animation: breathe 1.6s ease-in-out infinite alternate;
 }
 .stage.making .col-new .pending { display: flex; }
 .stage.making #draft, .stage.making .verdict { display: none; }
-.stage.making .new-block { width: 100%; }
 .stage.making #btn-generate { visibility: hidden; }
 @keyframes breathe { from { border-color: var(--stone); } to { border-color: var(--hairline); } }
 
@@ -131,11 +134,15 @@ button:disabled { opacity: 0.35; cursor: default; }
   .stage.making .writing, .stage.deciding .writing { margin-top: 0; min-width: 0; }
   .stage.making .writing textarea, .stage.deciding .writing textarea { font-size: var(--t-m); }
   .stage.making .writing .row, .stage.deciding .writing .row { margin-top: var(--s2); }
-  .new-block { width: 100%; }
-  .col-new .plate img { max-height: 62vh; margin: 0 auto; }
-  .col-new .pending { width: min(100%, calc(62vh * var(--pending-r, 1))); margin: 0 auto; }
+  .new-block { --cap: 62vh; margin: 0 auto; }
+  .col-new .plate img, .col-new .pending { margin: 0 auto; }
 }
-@media (max-width: 600px) { .given-page { padding: var(--s1) var(--s2) var(--s6); } }
+@media (max-width: 600px) {
+  .given-page { padding: var(--s1) var(--s2) var(--s6); }
+  /* keep the rating and "Add to the chain" on screen with the image */
+  .new-block { --cap: max(220px, calc(100svh - 440px)); }
+  .stage.making .col-given, .stage.deciding .col-given { grid-template-columns: min(28%, 104px) 1fr; }
+}
 @media (prefers-reduced-motion: reduce) { .col-new .pending { animation: none; } }
 
 /* ---------- done: a small piece of the chain, your image in the middle ---------- */
@@ -152,9 +159,9 @@ button:disabled { opacity: 0.35; cursor: default; }
 }
 .piece .line { width: clamp(16px, 3vw, 40px); border-top: 1px solid var(--stone); }
 @media (max-width: 600px) {
-  .piece .was, .piece .next { height: 48px; }
-  .piece .was { max-width: 64px; object-fit: cover; }
-  .piece .yours { height: auto; width: auto; max-width: calc(100vw - 32px - 64px - 48px - 24px); max-height: 32vh; }
+  .piece .was, .piece .next { height: 56px; }
+  .piece .was { width: 56px; object-fit: cover; }
+  .piece .yours { height: auto; width: auto; max-width: calc(100vw - 32px - 56px - 56px - 24px); max-height: 32vh; }
   .piece .line { width: 12px; }
   .piece .next { font-size: 10px; }
 }
