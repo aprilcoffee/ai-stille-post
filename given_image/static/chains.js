@@ -1,15 +1,16 @@
 // All chains as trees. Used by /chains and, with admin controls, by /admin.
 const ADMIN = document.body.dataset.admin === "1";
 let lastSig = "";
+let seenIds = null;  // node ids already shown, to spot new arrivals
 
 function words(n) {
   return n.kind === "seed" ? (n.note || "Seed image") : n.prompt;
 }
 
-function stepCard(chain, n) {
-  return el("div", { class: `step ${n.kind}${n.hidden ? " is-hidden" : ""}` },
+function stepCard(chain, n, isEnd) {
+  return el("div", { class: `step ${n.kind}${isEnd && n.kind !== "seed" ? " end" : ""}${n.hidden ? " is-hidden" : ""}` },
     el("button", { class: "thumb", type: "button", "aria-label": `Open ${n.kind === "seed" ? "seed image" : "step " + n.depth}`,
-                   onclick: () => openDetail(chain, n) },
+                   onclick: (e) => openDetail(chain, n, e.currentTarget.querySelector("img")) },
       el("img", { src: withToken(n.url), loading: "lazy", alt: words(n) })),
     el("div", { class: "words" }, words(n)),
     ADMIN && n.kind !== "seed" ? el("div", { class: "admin" },
@@ -19,9 +20,9 @@ function stepCard(chain, n) {
 
 function renderBranch(chain, kids, n) {
   const children = kids[n.id] || [];
-  const row = el("div", { class: "branch" }, stepCard(chain, n));
+  const row = el("div", { class: "branch" }, stepCard(chain, n, children.length === 0));
   if (!children.length) {
-    if (chain.status === "open" && !n.hidden) row.append(el("div", { class: "waiting" }, "Waiting for the next person"));
+    if (chain.status === "open" && !n.hidden) row.append(el("div", { class: "waiting" }, "next person"));
   } else if (children.length === 1) {
     row.append(renderBranch(chain, kids, children[0]));
   } else {
@@ -42,29 +43,38 @@ function renderChain(chain) {
     el("div", { class: "chain-head" },
       el("h2", {}, chain.title),
       el("p", {}, facts.join(", ")),
-      chain.updated_at ? el("p", {}, `Last step ${fmtTime(chain.updated_at)}`) : null,
       ADMIN ? adminChainControls(chain) : null),
     el("div", { class: "tree" }, seed ? renderBranch(chain, kids, seed) : null));
 }
 
-function openDetail(chain, n) {
+function openDetail(chain, n, fromImg) {
   const d = document.getElementById("detail");
+  const from = fromImg && fromImg.getBoundingClientRect();
+  const parent = chain.nodes.find((x) => x.id === n.parent);
   const s = n.scores;
-  d.replaceChildren(el("div", { class: "detail-body" },
+  d.replaceChildren(
+    el("button", { class: "detail-close", type: "button", "aria-label": "Close", onclick: () => d.close() }, "×"),
+    el("div", { class: "detail-body" },
     el("img", { src: withToken(n.url), alt: words(n) }),
     el("div", {},
       el("p", { class: "where" }, `${chain.title}, ${n.kind === "seed" ? "seed image" : "step " + n.depth}`),
       n.kind === "seed"
         ? el("blockquote", { class: "seed-note" }, n.note || "The seed image. Nobody described it; the chain starts here.")
         : el("blockquote", {}, n.prompt),
-      s && s.similarity != null ? el("p", { class: "rating" },
-        el("span", { class: "rating-value" }, s.similarity.toFixed(2)),
-        el("span", { class: "rating-label" }, "resemblance to the image before, as SigLIP 2 sees it")) : null,
+      s && s.similarity != null ? el("div", { class: "before" },
+        parent ? el("img", { src: withToken(parent.url), alt: "The image before" }) : null,
+        el("p", { class: "rating" },
+          el("span", { class: "rating-value" }, s.similarity.toFixed(2)),
+          el("span", { class: "rating-label" }, "resemblance to the image before, read by SigLIP 2"))) : null,
       el("p", { class: "note" }, fmtTime(n.created_at)),
       ADMIN && n.drafts_made != null ? el("p", { class: "note" },
         `${n.drafts_made} ${n.drafts_made === 1 ? "try" : "tries"}, ${Math.max(1, Math.round(n.seconds_spent / 60))} min`) : null,
       el("button", { class: "quiet", type: "button", onclick: () => d.close() }, "Close"))));
   d.showModal();
+  // Grow the image out of the thumbnail that was clicked.
+  const big = d.querySelector("img");
+  if (from) flipFrom(big, from, { duration: 0.45, ease: [0.22, 1, 0.36, 1] });
+  animateIn(d.querySelector(".detail-body > div"), { opacity: [0, 1] }, { duration: 0.3, delay: 0.2 });
 }
 
 async function loadChains() {
@@ -74,6 +84,23 @@ async function loadChains() {
   lastSig = sig;
   const chains = data.chains.slice().sort((a, b) => (b.updated_at || 0) - (a.updated_at || 0));
   document.getElementById("chains").replaceChildren(...chains.map(renderChain));
+  // Steps that arrived since the last refresh (someone just added them) fade in.
+  const ids = new Set(chains.flatMap((c) => c.nodes.map((n) => n.id)));
+  if (seenIds) {
+    for (const c of chains) for (const n of c.nodes) {
+      if (!seenIds.has(n.id)) {
+        const img = document.querySelector(`img[src^="${n.url}"]`);
+        if (img) animateIn(img.closest(".step"), { opacity: [0, 1], transform: ["translateX(-8px)", "none"] }, { duration: 0.8 });
+      }
+    }
+  }
+  seenIds = ids;
+  // Open every row at its newest end, which is the part that matters now.
+  for (const t of document.querySelectorAll(".tree")) {
+    t.scrollLeft = t.scrollWidth;
+    const mark = () => t.classList.toggle("scrolled", t.scrollLeft > 4);
+    mark(); t.addEventListener("scroll", mark, { passive: true });
+  }
   const images = chains.reduce((n, c) => n + c.nodes.length, 0);
   const count = document.getElementById("count");
   if (count) count.textContent = `${chains.length} ${chains.length === 1 ? "chain" : "chains"}, ${images} images`;

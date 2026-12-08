@@ -11,8 +11,21 @@ function show(section) {
   for (const id of ["work", "none", "done"]) $(id).classList.toggle("hidden", id !== section);
 }
 function setStage(stage) {
-  $("work").classList.remove("looking", "making", "deciding");
-  $("work").classList.add(stage);
+  const work = $("work");
+  if (work.classList.contains(stage)) return;
+  const apply = () => {
+    work.classList.remove("looking", "making", "deciding");
+    work.classList.add(stage);
+  };
+  // Leaving or entering "looking" changes the layout from one column to two:
+  // slide the given image and the words to their new place instead of jumping.
+  if (work.classList.contains("looking") || stage === "looking") {
+    flip([$("given")], apply);  // the image moves; text never scales
+    animateIn(document.querySelector(".writing"), { opacity: [0, 1] }, { duration: 0.35, delay: 0.2 });
+    animateIn(document.querySelector(".new-block"), { opacity: [0, 1] }, { duration: 0.4, delay: 0.12 });
+  } else {
+    apply();
+  }
 }
 function setStatus(msg, isError = false) {
   $("status").textContent = msg || "";
@@ -80,7 +93,10 @@ function render(data) {
 
   const sim = d && d.scores ? d.scores.similarity : null;
   $("rating").classList.toggle("hidden", sim == null);
-  if (sim != null) $("rating-value").textContent = sim.toFixed(2);
+  if (sim != null) {
+    if (d.id !== previous) countTo($("rating-value"), sim);
+    else $("rating-value").textContent = sim.toFixed(2);
+  }
 
   $("tries").classList.toggle("hidden", tries.length < 2);
   $("tries").replaceChildren(...tries.slice().reverse().map((t, i) => el("img", {
@@ -119,10 +135,13 @@ $("prompt").addEventListener("keydown", (e) => {
 $("btn-generate").onclick = () => {
   const prompt = $("prompt").value.trim();
   if (!prompt) return;
+  const aspect = aspectForGiven();
+  const [aw, ah] = aspect.split(":").map(Number);
+  $("pending").style.setProperty("--pending-ratio", `${aw} / ${ah}`);
   setStage("making");
   withBusy(async () => {
     selected = null;
-    const data = await api("/api/generate", { json: { prompt, aspect_ratio: aspectForGiven() } });
+    const data = await api("/api/generate", { json: { prompt, aspect_ratio: aspect } });
     busy = false;
     render(data);
   }).catch(() => {});
@@ -133,12 +152,18 @@ $("btn-submit").onclick = () => withBusy(async () => {
   const key = promptKey();
   await api("/api/submit", { json: { draft_id: selected } });
   if (key) localStorage.removeItem(key);
+  // The chosen image travels into the confirmation: you see it go into the chain.
+  const from = $("draft").getBoundingClientRect();
   $("done-img").src = url;
+  $("done-given").src = $("given").getAttribute("src");
+  await Promise.all([$("done-img").decode(), $("done-given").decode()]).catch(() => {});
   state = null; selected = null;
-  $("given").removeAttribute("src"); $("draft").removeAttribute("src");
   show("done");
-  animateIn($("done-img"), { opacity: [0, 1], transform: ["scale(0.96)", "none"] },
-    { duration: 0.6, ease: "easeOut" });
+  $("given").removeAttribute("src"); $("draft").removeAttribute("src");
+  flipFrom($("done-img"), from, { duration: 0.7, ease: [0.22, 1, 0.36, 1] });
+  for (const t of document.querySelectorAll("#done .was, #done .line, #done .next, #done h1, #done p, #done .row")) {
+    animateIn(t, { opacity: [0, 1] }, { duration: 0.4, delay: 0.45 });
+  }
 });
 
 $("btn-skip").onclick = () => withBusy(async () => {

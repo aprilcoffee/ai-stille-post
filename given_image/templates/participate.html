@@ -21,17 +21,19 @@
     </div>
 
     <div class="col col-new" id="col-new">
-      <figure class="plate" id="new-plate">
-        <img id="draft" alt="The image made from your description">
-        <div class="pending" id="pending">Making an image from your words</div>
-      </figure>
-      <div class="verdict" id="verdict">
-        <p class="rating hidden" id="rating">
-          <span class="rating-value" id="rating-value"></span>
-          <span class="rating-label">resemblance to the given image, as SigLIP&nbsp;2 sees it</span>
-        </p>
-        <button id="btn-submit" type="button">Add to the chain</button>
-        <div class="tries hidden" id="tries"></div>
+      <div class="new-block">
+        <figure class="plate" id="new-plate">
+          <img id="draft" alt="The image made from your description">
+          <div class="pending" id="pending">Making an image from your words</div>
+        </figure>
+        <div class="verdict" id="verdict">
+          <p class="rating hidden" id="rating">
+            <span class="rating-value" id="rating-value"></span>
+            <span class="rating-label">resemblance to the given image, read by SigLIP&nbsp;2</span>
+          </p>
+          <button id="btn-submit" type="button">Add to the chain</button>
+          <div class="tries hidden" id="tries"></div>
+        </div>
       </div>
     </div>
   </section>
@@ -43,7 +45,13 @@
   </section>
 
   <section id="done" class="message hidden">
-    <img id="done-img" alt="The image you added">
+    <div class="piece" aria-hidden="true">
+      <img class="was" id="done-given" alt="">
+      <span class="line"></span>
+      <img class="yours" id="done-img" alt="">
+      <span class="line"></span>
+      <span class="next">next person</span>
+    </div>
     <h1>Your image is now in the chain.</h1>
     <p>The next person will be given it, without your words.</p>
     <div class="row center">
