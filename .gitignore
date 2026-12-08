@@ -180,8 +180,8 @@ cython_debug/
 .cursorignore
 .cursorindexingignore
 
-# Stille-post runtime data (game state, drafts, submissions)
-archive/stille_post/games/
+# Stille-post runtime data (any location, incl. old stille_post/games/)
+**/games/
 
 # macOS
 .DS_Store
