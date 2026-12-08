@@ -41,7 +41,7 @@ from PIL import Image
 import stability
 
 ROOT = Path(__file__).resolve().parent
-for env_path in (ROOT / ".env", ROOT.parent / ".env"):
+for env_path in (ROOT / ".env", ROOT.parent / ".env", ROOT.parent.parent / ".env"):
     if env_path.exists():
         load_dotenv(env_path)
         break

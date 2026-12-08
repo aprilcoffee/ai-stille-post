@@ -181,8 +181,7 @@ cython_debug/
 .cursorindexingignore
 
 # Stille-post runtime data (game state, drafts, submissions)
-stille_post/games/
-clean_generator/generated_images/
+archive/stille_post/games/
 
 # macOS
 .DS_Store

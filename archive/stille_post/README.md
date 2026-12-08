@@ -16,13 +16,13 @@ mutate as they travel around the room.
 ## 2 — API key (.env)
 
 Create a file called `.env` in the **root of the repository** (the same folder
-that contains `clean_generator/` and `stille_post/`):
+that contains `archive/`):
 
 ```
 STABILITY_API_KEY=sk-xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
 ```
 
-> The server looks for `.env` in its own folder first, then one level up.
+> The server looks for `.env` in its own folder first, then up to two levels up.
 > Never commit this file — it is already listed in `.gitignore`.
 
 ---
