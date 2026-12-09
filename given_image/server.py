@@ -1,4 +1,4 @@
-"""The Given Image: a public, asynchronous image-telephone web app.
+"""Ekphrasis Slide: a public, asynchronous image-telephone web app.
 
 Pages
 -----

@@ -1,6 +1,6 @@
 # ai-stille-post
 
-## [`given_image/`](given_image/) — The Given Image
+## [`given_image/`](given_image/) — Ekphrasis Slide
 
 A public, asynchronous, continuously running image-telephone web app. A
 participant is given the current end of a chain, describes it, a model turns the
@@ -19,7 +19,7 @@ Requires `STABILITY_API_KEY=sk-...` in a `.env` file at the repo root
 ## Archive
 
 [`archive/stille_post/`](archive/stille_post/) — the synchronous workshop
-prototype (fixed groups, admin-advanced rounds) that The Given Image grows out of.
+prototype (fixed groups, admin-advanced rounds) that Ekphrasis Slide grows out of.
 No longer actively developed.
 
 The earlier `legacy/` (local Stable Diffusion) scripts and the `clean_generator/`

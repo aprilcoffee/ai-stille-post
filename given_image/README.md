@@ -1,4 +1,4 @@
-# The Given Image
+# Ekphrasis Slide
 
 A public, asynchronous web app built around one repeated act: **describing what you see**.
 
