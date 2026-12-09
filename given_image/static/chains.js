@@ -68,7 +68,7 @@ function threadRuns(kids, seed) {
 }
 
 function stepLabel(n) { return n.kind === "seed" ? "seed" : `step ${n.depth}`; }
-const simOf = (n) => (n && n.scores && n.scores.similarity != null ? n.scores.similarity : null);
+const simOf = (n) => (n && n.scores && !n.scores.fake && n.scores.similarity != null ? n.scores.similarity : null);  // fake scorer: not a measurement
 
 // ---------- the lock: measured from the images ----------
 // Each image is measured once (drawn small on a canvas, same origin) and the measurement is kept
@@ -203,7 +203,9 @@ async function measureLocks(chainId) {
 }
 
 // The step where the chain turned: the largest single drop in similarity to the seed.
-const seedSimOf = (n) => (n && n.scores && n.scores.to_seed != null ? n.scores.to_seed : null);
+// Numbers from the fake scorer (scores.fake, demo/dev only) are not measurements: they never make
+// a turn or a point on the ruler.
+const seedSimOf = (n) => (n && n.scores && !n.scores.fake && n.scores.to_seed != null ? n.scores.to_seed : null);
 function findTurn(chain) {
   const byId = new Map(chain.nodes.map((n) => [n.id, n]));
   const drops = chain.nodes.filter((n) => n.kind !== "seed" && n.depth > 1 && seedSimOf(n) != null && seedSimOf(byId.get(n.parent)) != null)
@@ -378,8 +380,8 @@ function renderThread(chain, kids, seed) {
       threadItems(chain, run, locks[i], turnId),
       open && !last.hidden ? el("li", { class: "tline waiting-line" },
         el("p", { class: "meta" }, `step ${last.depth + 1}`),
-        el("p", { class: "words next-words" }, "Given to whoever comes next."),
-        el("div", { class: "pic" }, el("div", { class: "waiting" }, "next person"))) : null);
+        // the next person is absent: said in words, never drawn as an empty slot (DIRECTION §11)
+        el("p", { class: "words next-words" }, "Given to whoever comes next.")) : null);
     if (i === 0) return list;
     return el("section", { class: "thread-branch", "aria-label": `Branch from ${stepLabel(run.from)}`, "data-run": i },
       el("p", { class: "branch-head" },
@@ -390,9 +392,9 @@ function renderThread(chain, kids, seed) {
 }
 
 // ---------- the ruler ----------
-// The chain's drift as one quiet instrument in the margin: one hairline tick per step, top to
-// bottom (y = depth), its length the distance of that step's image from the seed (1 - to_seed,
-// SigLIP 2) on one scale for all chains. A bracket marks a folded run (lock), a notch the turn,
+// The chain's drift as one quiet instrument in the margin: a line drawn down the steps, top to
+// bottom (y = depth), its distance from the baseline the distance of that step's image from the
+// seed (1 - to_seed, SigLIP 2) on one scale for all chains. A bracket marks a folded run (lock), a notch the turn,
 // a short ink rule the step being read. Branches get their own column of ticks. On a phone the
 // same ruler lies down: a strip of upright ticks under the chain's title (main line only).
 const SVGNS = "http://www.w3.org/2000/svg";
@@ -412,18 +414,32 @@ function ruler(chain) {
   const len = (d) => Math.max(1.5, Math.min(1, d / RULER_MAX) * colW);
   const turn = chain.nodes.find((n) => n.id === turnId);
 
-  // upright: x in px, y in steps (the svg is stretched to the height CSS gives it)
+  // upright: x in px, y in steps (the svg is stretched to the height CSS gives it).
+  // Drawn, not ticked: one hairline joins the ends of where the ticks would be (the coastline of
+  // drift); short ticks only where something is to be found: the seed and the turn (the stretch
+  // into the turn is drawn in ink). The bracket marks a folded run, the r-now rule the reader.
   const v = svgEl("svg", { class: "ruler-v", viewBox: `-14 -0.5 ${RULER_W + 14} ${maxDepth + 1}`, preserveAspectRatio: "none", "aria-hidden": "true" });
+  const pt = (n, x) => { const d = distOf(n); return d == null ? null : [x + len(d), n.depth]; };
+  v.append(svgEl("line", { class: "r-tick r-seed", x1: x0(0), x2: x0(0) + 6, y1: 0, y2: 0 }));
   runs.forEach((r, ri) => {
     const x = x0(ri);
     const top = r.from ? r.from.depth : 0, bottom = r.nodes[r.nodes.length - 1].depth;
     v.append(svgEl("line", { class: "r-base", x1: x, x2: x, y1: top, y2: bottom }));
     if (r.from) v.append(svgEl("line", { class: "r-base", x1: x0(runs.findIndex((q) => q.nodes.includes(r.from))), x2: x, y1: top, y2: top }));
-    r.nodes.forEach((n) => {
-      const d = distOf(n);
-      if (d == null || n.kind === "seed") return;
-      v.append(svgEl("line", { class: `r-tick${n.id === turnId ? " is-turn" : ""}`, x1: x, x2: x + len(d), y1: n.depth, y2: n.depth }));
+    const seq = (r.from ? [r.from] : []).concat(r.nodes);
+    let seg = [];
+    const flush = () => { if (seg.length > 1) v.append(svgEl("polyline", { class: "r-drift", points: seg.map((q) => q.join(",")).join(" ") })); seg = []; };
+    seq.forEach((n, i) => {
+      const q = n.kind === "seed" ? [x, n.depth] : pt(n, x);
+      if (!q) { flush(); return; }
+      seg.push(q);
+      if (n.id === turnId && i > 0) {
+        const prev = seq[i - 1].kind === "seed" ? [x, seq[i - 1].depth] : pt(seq[i - 1], x);
+        if (prev) v.append(svgEl("polyline", { class: "r-drift is-turn", points: `${prev.join(",")} ${q.join(",")}` }));
+        v.append(svgEl("line", { class: "r-tick is-turn", x1: x, x2: x + 6, y1: n.depth, y2: n.depth }));
+      }
     });
+    flush();
     for (const [a, b] of locks[ri]) {
       const y1 = r.nodes[a].depth - 0.35, y2 = r.nodes[b].depth + 0.35, bx = x - (ri ? 4 : 9);
       v.append(svgEl("path", { class: "r-lock", d: `M${bx + 4} ${y1} H${bx} V${y2} H${bx + 4}` }));
@@ -443,11 +459,20 @@ function ruler(chain) {
   const H = 12, main = runs[0];
   const h = svgEl("svg", { class: "ruler-h", viewBox: `-0.5 ${-H} ${maxDepth + 1} ${H + 1}`, preserveAspectRatio: "none", "aria-hidden": "true" });
   h.append(svgEl("line", { class: "r-base", x1: 0, x2: main.nodes[main.nodes.length - 1].depth, y1: 0, y2: 0 }));
-  main.nodes.forEach((n) => {
-    const d = distOf(n);
-    if (d == null || n.kind === "seed") return;
-    h.append(svgEl("line", { class: `r-tick${n.id === turnId ? " is-turn" : ""}`, x1: n.depth, x2: n.depth, y1: 0, y2: -Math.max(1, Math.min(1, d / RULER_MAX) * H) }));
+  const hy = (n) => { const d = distOf(n); return d == null ? null : -Math.max(1, Math.min(1, d / RULER_MAX) * H); };
+  let hseg = [];
+  const hflush = () => { if (hseg.length > 1) h.append(svgEl("polyline", { class: "r-drift", points: hseg.join(" ") })); hseg = []; };
+  main.nodes.forEach((n, i) => {
+    const y = n.kind === "seed" ? 0 : hy(n);
+    if (y == null) { hflush(); return; }
+    hseg.push(`${n.depth},${y}`);
+    if (n.id === turnId && i > 0) {
+      const p0 = main.nodes[i - 1], y0 = p0.kind === "seed" ? 0 : hy(p0);
+      if (y0 != null) h.append(svgEl("polyline", { class: "r-drift is-turn", points: `${p0.depth},${y0} ${n.depth},${y}` }));
+      h.append(svgEl("line", { class: "r-tick is-turn", x1: n.depth, x2: n.depth, y1: 0, y2: -3 }));
+    }
   });
+  hflush();
   for (const [a, b] of locks[0]) h.append(svgEl("line", { class: "r-lock", x1: main.nodes[a].depth - 0.3, x2: main.nodes[b].depth + 0.3, y1: 0.8, y2: 0.8 }));
   const strip = el("div", { class: "ruler-strip", style: `--steps:${maxDepth}` }, h, el("span", { class: "r-now", hidden: "" }),
     el("ol", { class: "r-links", "aria-label": `Steps of ${chain.title}` },
@@ -617,9 +642,9 @@ function renderDetail(chainId, nodeId) {
           ? el("blockquote", { class: "seed-note" }, n.note || "The seed image. Nobody described it; the chain starts here.")
           : el("blockquote", { class: "d-words" }, n.prompt),
         el("p", { class: "d-meta" },
-          s && s.similarity != null ? el("span", {}, el("span", { class: "rating-value" }, s.similarity.toFixed(2)),
+          s && !s.fake && s.similarity != null ? el("span", {}, el("span", { class: "rating-value" }, s.similarity.toFixed(2)),
             "image-to-image similarity to the image before, SigLIP 2") : null,
-          s && s.to_seed != null ? el("span", {}, el("span", { class: "num" }, s.to_seed.toFixed(2)), "similarity to the seed") : null,
+          seedSimOf(n) != null ? el("span", {}, el("span", { class: "num" }, seedSimOf(n).toFixed(2)), "similarity to the seed") : null,
           el("span", {}, fmtTime(n.created_at)),
           ADMIN && n.drafts_made != null ? el("span", {}, `${n.drafts_made} ${n.drafts_made === 1 ? "try" : "tries"}, ${Math.max(1, Math.round(n.seconds_spent / 60))} min`) : null),
         others.length ? el("p", { class: "d-branches" }, "This image was also given to ",

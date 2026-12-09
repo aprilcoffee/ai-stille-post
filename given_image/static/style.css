@@ -76,144 +76,203 @@ button:disabled { opacity: 0.35; cursor: default; }
 .error { color: var(--error); }
 
 /* ---------- front page: the given image ----------
-   Stages (class on .stage):
-   looking   one column: the given image, large, its caption and the rules, and the line to write on
-   making    the given image and the waiting frame side by side, the words large beneath
-   deciding  the given image and the new image side by side at comparable sizes, so the gap
-             between them is seen; the writer's words are the large thing beneath them; the
-             similarity is a mono metadata line under the new image; "Pass it on" is the one
-             solid object, "Try again" a text link. */
-.given-page { max-width: 1600px; margin: 0 auto; padding: var(--s2) var(--s4) var(--s8); }
-.visually-hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
-.stage { display: grid; align-items: start; }
-.stage.looking {
-  grid-template-columns: auto; justify-content: center;
-  grid-template-areas: "given" "words";
-}
-.stage.looking .new-block, .stage.looking .verdict { display: none; }
-.stage.making, .stage.deciding {
-  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); column-gap: var(--s6);
-  grid-template-areas: "given new" "words words" "act act";
-  max-width: 1200px; margin: 0 auto; width: 100%;
-}
+   Four beats, set as a class on .stage (participate.js):
+   looking   receive: the given image alone, as large as the screen allows with the first line of
+             the words and the act still in view; under it one quiet caption block (who looked
+             before you, the rules); then the line to write on, at reading width.
+   making    the given image and the waiting frame side by side, the words large beneath.
+   deciding  see: the given and the made image in two equal boxes (same width and height, the
+             given image's format, object-fit contain on the ground colour), so a square and a
+             landscape share one top and one baseline; one mono line under both is the
+             machine's reading; the writer's words, the largest type, under that; then the act:
+             "Try again" (text link) and "Pass it on" (the one solid object) on one line.
+   done      let go: see the hand-over below.
+   Areas: given, new | score | words | act | other. */
+.given-page { max-width: 1600px; margin: 0 auto; padding: var(--s2) var(--s4) var(--s8); --ground: #f0f0eb; }
+.visually-hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+.stage { display: grid; align-items: start; --given-r: 1; }
 .plate-given { grid-area: given; }
 .new-block { grid-area: new; }
+.rating { grid-area: score; }
 .writing { grid-area: words; }
 .verdict { grid-area: act; }
-
+.other { grid-area: other; }
 .plate { margin: 0; }
-.plate img { display: block; width: auto; height: auto; max-width: 100%; }
-.stage.looking .plate-given, .stage.looking .writing { width: fit-content; max-width: 100%; }
-.stage.looking .writing { width: auto; justify-self: stretch; }
-.stage.looking .plate-given img { max-height: min(62vh, 900px); }
-/* side by side: both images share one height cap so neither reads as the thumbnail of the other */
-.stage.making .plate-given img, .stage.deciding .plate-given img { width: 100%; max-height: var(--pair-cap); object-fit: contain; object-position: left top; }
-.stage.making, .stage.deciding { --pair-cap: min(52vh, 560px); }
+.plate img { display: block; max-width: 100%; }
 
-/* who looked before you, and the rules: set like a plate caption, shown only while looking */
-.plate-given figcaption { margin-top: var(--s1); display: grid; gap: 2px; font-size: var(--t-xs); color: var(--stone); letter-spacing: 0.02em; }
+/* receive / tell */
+.stage.looking {
+  grid-template-columns: minmax(0, 1fr); justify-items: center;
+  grid-template-areas: "given" "words" "act" "other";
+}
+.stage.looking .new-block, .stage.looking .rating, .stage.looking #btn-submit, .stage.looking #btn-tries, .stage.looking .tries { display: none; }
+.stage.looking .plate-given { width: fit-content; max-width: 100%; }
+.stage.looking .plate-given img { width: auto; height: auto; max-height: min(70vh, calc(100vh - 340px), 1000px); }  /* the first line and the act stay in view */
+/* who looked before you, and the rules: one block of small stone sans, two lines at most */
+.plate-given figcaption { margin-top: var(--s1); font: 400 13px/1.5 var(--sans); color: var(--stone); max-width: 62ch; }
+.plate-given figcaption .lineage::after { content: " "; }
+.rules { color: var(--stone); }
 .stage:not(.looking) .plate-given figcaption { display: none; }
-.rules { color: var(--ink); opacity: 0.7; }
-.writing { margin-top: var(--s4); min-width: min(100%, 460px); }
+.stage.looking .writing, .stage.looking .verdict, .stage.looking .other { width: min(100%, 760px); }
+.writing { margin-top: var(--s4); }
+/* the words: the largest type on the page, from the first letter */
 .writing textarea {
   width: 100%; resize: none; overflow: hidden; display: block;
-  font: 400 clamp(28px, 2.1vw, 40px)/1.35 var(--serif); color: var(--ink);
+  font: 400 clamp(28px, 2vw, 38px)/1.35 var(--serif); color: var(--ink);
   background: transparent; border: none; border-bottom: 1px solid var(--hairline);
-  padding: 0 0 var(--s2); min-height: 1.35em;
+  padding: 0 0 var(--s1); min-height: 1.35em; border-radius: 0;
+  scroll-margin-bottom: 96px;  /* the caret line keeps clear of the act and the keyboard edge */
 }
-.stage.making .writing textarea, .stage.deciding .writing textarea { font-size: clamp(28px, 2.3vw, 38px); max-width: 34em; }
 .writing textarea::placeholder { color: #a9a9a2; font-style: italic; }
 .writing textarea:focus { outline: none; border-bottom-color: var(--ink); }
+.status { min-height: 0; margin: var(--s1) 0 0; font-size: var(--t-s); color: var(--stone); }
+.status:empty { margin: 0; }
+/* the act: reserves its line while looking, so the words do not move when "Make an image" appears */
+.verdict { display: flex; align-items: center; gap: var(--s2) var(--s3); flex-wrap: wrap; margin-top: var(--s3); }
+.stage.looking .verdict { min-height: 44px; }
+.other { margin: var(--s2) 0 0; }
+#btn-skip { font-size: var(--t-xs); }
 .row { display: flex; align-items: center; gap: var(--s2); flex-wrap: wrap; margin-top: var(--s3); }
 .row .spacer { flex: 1; }
 .row.center { justify-content: center; }
-.status { min-height: 1.5em; margin: var(--s2) 0 0; font-size: var(--t-s); color: var(--stone); }
-#btn-skip { font-size: var(--t-xs); }
-.stage.deciding .writing .row { margin-top: var(--s2); }
-.stage.deciding .writing .status:empty { min-height: 0; margin: 0; }
-.stage.deciding .verdict { margin-top: var(--s2); }
-.stage.deciding #btn-generate.link { font-size: var(--t-s); }
 
-/* the new image: the waiting frame and the new image share one box, so nothing jumps
-   when the image arrives; the box takes the given image's format */
-.new-block { --cap: var(--pair-cap, 70vh); width: min(100%, calc(var(--cap) * var(--pending-r, 1))); }
-.col-new .plate img, .new-block .plate img { width: 100%; max-height: var(--cap); object-fit: contain; object-position: left top; }
+/* see: two equal boxes. --given-r is the given image's format (set by participate.js); the made
+   image takes the nearest supported format, and contain keeps any difference visible as ground. */
+.stage.making, .stage.deciding {
+  --pair-cap: min(52vh, 560px);
+  --plate-w: calc(var(--pair-cap) * var(--given-r));
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); column-gap: var(--s6);
+  grid-template-areas: "given new" "score score" "words words" "act act";
+  width: min(100%, calc(2 * var(--plate-w) + var(--s6)), 1200px); margin: 0 auto;
+}
+.stage.making .plate-given, .stage.deciding .plate-given, .stage.making .new-block, .stage.deciding .new-block { width: 100%; }
+.stage.making .plate img, .stage.deciding .plate img, .new-block .pending {
+  width: 100%; height: auto; aspect-ratio: var(--given-r); max-height: var(--pair-cap);
+  object-fit: contain; object-position: center; background: var(--ground);
+}
 .new-block .pending {
-  display: none; width: 100%; aspect-ratio: var(--pending-ratio, 1);
-  align-items: center; justify-content: center; text-align: center; padding: var(--s3);
-  border: 1px dashed var(--stone); color: var(--stone); font: 400 13px/1.4 var(--mono);
+  display: none; align-items: center; justify-content: center; text-align: center; padding: var(--s3);
+  outline: 1px dashed var(--stone); outline-offset: -1px; color: var(--stone); font: 400 13px/1.4 var(--mono);
 }  /* a still, empty frame: the place the image will be put. No loop, nothing that reads as loading. */
 .stage.making .new-block .pending { display: flex; }
-.stage.making #draft, .stage.making .rating, .stage.making .verdict { display: none; }
+.stage.making #draft, .stage.making .rating, .stage.making #btn-submit, .stage.making #btn-tries, .stage.making .tries { display: none; }
 .stage.making #btn-generate { visibility: hidden; }
+.stage.making .other, .stage.deciding .other { display: none; }  /* once there is an image of your own, another given image only distracts */
 
-/* the machine's reading: a metadata line, not a grade. Ultramarine only on the number. */
-.rating { margin: var(--s1) 0 0; display: block; font: 400 13px/1.5 var(--mono); color: var(--stone); }
+/* the machine's reading: one mono line under both images, a measurement, not a grade */
+.rating { margin: var(--s1) 0 0; font: 400 12px/1.5 var(--mono); color: var(--stone); white-space: nowrap; }
 .rating-value { color: var(--machine); font-variant-numeric: tabular-nums; margin-right: 0.6em; }
-.rating-label { font: inherit; }
+.rating .rl-short { display: none; }
 
-.verdict { display: flex; align-items: center; gap: var(--s2) var(--s3); flex-wrap: wrap; margin-top: var(--s3); }
-.tries { display: flex; gap: var(--s1); }
+.stage.making .writing, .stage.deciding .writing { margin-top: var(--s3); }
+.stage.making .writing textarea, .stage.deciding .writing textarea { max-width: 34em; border-bottom-color: transparent; }
+.stage.deciding .writing textarea:hover { border-bottom-color: var(--hairline); }
+.stage.deciding .writing textarea:focus { border-bottom-color: var(--ink); }
+.stage.deciding #btn-generate.link { font-size: var(--t-s); }
+.tries { display: flex; gap: var(--s1); flex-basis: 100%; }
 .tries img { width: 40px; height: 40px; object-fit: cover; cursor: pointer; opacity: 0.4; }
 .tries img[aria-pressed="true"] { opacity: 1; outline: 1px solid var(--ink); outline-offset: 2px; }
 
-/* once a person has an image of their own, asking for another given image only distracts */
-.stage.making #btn-skip, .stage.deciding #btn-skip { display: none; }
-
 @media (max-width: 1024px) {
-  .stage.looking .plate-given img { max-height: 56vh; }
-  .stage.making, .stage.deciding { column-gap: var(--s3); --pair-cap: 42vh; }
+  .stage.looking .plate-given img { max-height: 60vh; }
+  .stage.making, .stage.deciding { column-gap: var(--s3); --pair-cap: 42vh; width: min(100%, calc(2 * var(--plate-w) + var(--s3))); }
 }
 @media (max-width: 600px) {
   .given-page { padding: var(--s1) var(--s2) var(--s6); }
-  /* phone: the two images stay side by side, each half the width, so the comparison survives;
-     the words follow at reading size, and "Pass it on" stays at the bottom of the screen */
-  .stage.making, .stage.deciding { column-gap: var(--s1); --pair-cap: 34svh; }
-  .stage.making .writing textarea, .stage.deciding .writing textarea { font-size: 20px; }
+  /* receive: the image takes the width and about 55% of the height, so the first line of the
+     words and the act are still above the fold */
+  .stage.looking { justify-items: stretch; }
+  .stage.looking .plate-given { width: auto; }
+  .stage.looking .plate-given img { max-height: 55svh; }
+  /* a wide image cannot fill 55svh without being cut, and it is never cut: the screen holds it in
+     the middle of the space above the words instead of leaving a void under the words */
+  .given-page:has(.stage.looking) { padding-bottom: var(--s2); }
+  .stage.looking { min-height: calc(100svh - 61px - var(--s2)); grid-template-rows: 1fr auto auto auto; }
+  .stage.looking .plate-given { align-self: center; }
+  .stage.looking .writing, .stage.looking .verdict, .stage.looking .other { width: auto; }
   .writing { margin-top: var(--s3); }
-  .rating { font-size: 11px; }
+  .writing textarea { font-size: 24px; }
+  /* see: side by side, each about 46vw, equal boxes */
+  .stage.making, .stage.deciding { column-gap: var(--s1); --pair-cap: 40svh; width: 100%; }
+  .stage.making .writing textarea, .stage.deciding .writing textarea { font-size: 22px; }
+  /* the act stays under the thumb, clear of the home indicator */
   .stage.deciding .verdict {
     position: sticky; bottom: 0; z-index: 2; background: var(--paper);
-    margin: var(--s2) calc(-1 * var(--s2)) 0; padding: var(--s2);
-    border-top: 1px solid var(--hairline);
+    margin: var(--s2) calc(-1 * var(--s2)) 0; padding: var(--s2) var(--s2) calc(var(--s2) + env(safe-area-inset-bottom, 0px));
+    gap: var(--s1) var(--s3);
   }
   .stage.deciding #btn-submit { flex: 1; }
-  .tries { flex-basis: 100%; order: -1; }
+  /* with short words the act still sits at the bottom of the screen, under the thumb; the
+     space is between the words and the decision, not below it */
+  .given-page:has(.stage.deciding) { padding-bottom: 0; }
+  .stage.deciding { min-height: calc(100svh - 61px); grid-template-rows: auto auto auto 1fr; }
+  .stage.deciding .verdict { align-self: end; }
+  /* wide images side by side would be 100px tall: one above the other instead, still both in
+     view with the words, in the same equal boxes */
+  .stage.making[data-format="landscape"], .stage.deciding[data-format="landscape"] {
+    grid-template-columns: minmax(0, 1fr); grid-template-areas: "given" "new" "score" "words" "act"; row-gap: var(--s1); --pair-cap: 30svh;
+  }
+  .stage.deciding[data-format="landscape"] { grid-template-rows: auto auto auto auto 1fr; }
+  #btn-tries { order: -2; flex-basis: 100%; text-align: left; }
+  .tries { order: -1; }
+}
+@media (max-width: 359px) {
+  .rating .rl-long { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
+  .rating .rl-short { display: inline; }
 }
 
 /* ---------- done: the hand-over ----------
-   Left, what stays: the image you were given and the words you wrote, kept in the archive.
-   Right, what goes: your image, on its way to the next person. */
+   Left, what stays: the image you were given and your words, kept in the archive. Right, what
+   goes: your image. Both images in the same box (one height, one top line), so the given image
+   is never the thumbnail of the made one. The next person is absent and is not drawn: one line
+   under the going image says so. No solid object on this page: the ways on are text links. */
 .message { max-width: 760px; margin: 8vh auto 0; text-align: center; }
 .message h1 { font: 400 clamp(30px, 3vw, 52px)/1.15 var(--serif); margin: 0 0 var(--s2); letter-spacing: -0.01em; }
 .message p { color: var(--stone); margin: 0 0 var(--s4); }
-.message.done { max-width: 1100px; margin-top: 5vh; }
+.message.done { max-width: 1200px; margin-top: 4vh; }
 .handover {
+  --done-h: min(46vh, 480px);
   display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: var(--s8);
   text-align: left; margin: 0 0 var(--s6); align-items: start;
 }
-.handover-label { margin: 0 0 var(--s2) !important; font-size: var(--t-xs); color: var(--stone); letter-spacing: 0.02em; }
-.kept { border-right: 1px solid var(--hairline); padding-right: var(--s6); }
-.kept .was { width: auto; max-width: 100%; max-height: clamp(120px, 22vh, 240px); }
-.kept-words { margin: var(--s3) 0 0; font: 400 clamp(22px, 1.8vw, 30px)/1.4 var(--serif); color: var(--ink); overflow-wrap: anywhere; }
-.piece { display: flex; align-items: center; gap: 0; }
-.piece img { display: block; width: auto; }
-.piece .yours { height: clamp(160px, 30vh, 320px); max-width: calc(100% - 120px); object-fit: contain; }
-.piece .next {
-  flex: none; height: clamp(70px, 9vh, 110px); aspect-ratio: 1; border: 1px dashed var(--stone);
-  display: flex; align-items: center; justify-content: center; font-size: var(--t-xs); color: var(--stone); padding: var(--s1);
-}
-.piece .line { flex: none; width: clamp(16px, 3vw, 40px); border-top: 1px solid var(--stone); }
+@media (min-width: 1600px) { .message.done { max-width: 1520px; } }
+.message .handover-label { margin: 0 0 var(--s2); font-size: var(--t-xs); color: var(--stone); letter-spacing: 0.02em; }
+.kept { border-right: 1px solid var(--hairline); padding-right: var(--s8); }
+.handover .was, .handover .yours { display: block; width: auto; height: auto; max-width: 100%; max-height: var(--done-h); }
+.kept-words { margin: var(--s3) 0 0; font: 400 clamp(24px, 1.9vw, 32px)/1.4 var(--serif); color: var(--ink); overflow-wrap: anywhere; max-width: 30em; }
+.message .next { margin: var(--s2) 0 0; font: 400 13px/1.5 var(--sans); color: var(--stone); }
+.closing .row { justify-content: center; gap: var(--s4); margin: 0; font-size: var(--t-s); }
+.closing .row a, .closing .row .link { color: var(--ink); font-size: var(--t-s); }
+.closing .row .link:hover, .closing .row a:hover { color: var(--stone); }
 @media (max-width: 720px) {
   .message.done { margin-top: var(--s2); }
-  .handover { grid-template-columns: 1fr; gap: var(--s3); margin-bottom: var(--s4); }
-  .kept { border-right: none; padding-right: 0; border-bottom: 1px solid var(--hairline); padding-bottom: var(--s3); display: grid; grid-template-columns: 40% 1fr; gap: var(--s2); align-items: start; }
-  .kept .handover-label { grid-column: 1 / -1; }
-  .kept .was { width: 100%; max-height: none; }
-  .kept-words { margin: 0; font-size: 18px; }
-  .piece .yours { height: auto; width: calc(100% - 96px); max-height: 30vh; max-width: none; }
-  .piece .line { width: 12px; }
-  .piece .next { height: 72px; font-size: 10px; }
+  /* stacked: what stays (the given image at half the width, the words under it), then what goes,
+     set to the right half, on its way out */
+  .handover { grid-template-columns: 1fr; gap: var(--s4); margin-bottom: var(--s6); --done-h: none; }
+  .kept { border-right: none; padding-right: 0; }
+  .handover .was { width: 50%; max-width: none; }
+  .going { padding-left: 50%; }
+  .handover .yours { width: 100%; max-width: none; }
+  .kept-words { font-size: 22px; }
+  .message .next { margin-top: var(--s1); }
+}
+
+/* ---------- participate: motion (the timings are in participate.js) ----------
+   read:   the sentence is taken. The words dim and lock (no spinner, no dots, no pulse) and
+           simply wait; they come back once the image made from them is coming up.
+   let go: the image that went on leaves an empty place (not drawn: no frame, no box). */
+.writing textarea { transition: opacity var(--m-settle) var(--e-cross); }
+.given-page[data-beat="reading"] .writing textarea { opacity: 0.55; }
+.given-page[data-beat="deciding"] .writing textarea { transition-delay: calc(var(--m-arrive) * 0.5); }
+/* while the words are read, the line the reading will take is kept, so the words do not
+   jump when the made image and its reading arrive (the rating: 8px margin + one 18px line) */
+.stage.making .new-block { padding-bottom: calc(var(--s1) + 18px); }
+.handover .yours.gone { visibility: hidden; }
+/* what stayed on the deciding page, held where it was while it cross-fades into "Stays here" */
+.ghost { position: fixed; inset: 0; z-index: 1; pointer-events: none; }
+.ghost > * { position: fixed; margin: 0; box-sizing: border-box; max-width: none; max-height: none; }
+@media (prefers-reduced-motion: reduce) {
+  .writing textarea { transition-duration: 150ms; transition-delay: 0s !important; }
 }
 
 /* ---------- chains view ----------
@@ -243,6 +302,14 @@ button:disabled { opacity: 0.35; cursor: default; }
   padding: var(--s4) 0 var(--s6); border-bottom: 1px solid var(--hairline);
 }
 .chain-head .head-inner { position: sticky; top: var(--s3); display: grid; gap: var(--s2); justify-items: start; }
+/* the margin never runs past the screen: the ruler gives up height so its legend stays in view */
+@media (min-width: 721px) {
+  .chain-head .head-inner { display: flex; flex-direction: column; align-items: flex-start; max-height: calc(100vh - 2 * var(--s3)); }
+  .chain-head .head-inner > * { flex: none; }
+  .chain-head .head-inner > .ruler-fig { flex: 0 1 auto; min-height: 0; display: flex; flex-direction: column; }
+  .ruler-fig > .ruler { flex: 0 1 auto; min-height: 64px; }
+  .ruler-fig > .ruler-legend { flex: none; }
+}
 .chain-head h2 { font: 400 var(--t-xl)/1.2 var(--serif); margin: 0 0 4px; }
 .chain-head p { margin: 0; font-size: var(--t-xs); color: var(--stone); }
 .chain-head .seed-pin { width: 96px; height: 96px; object-fit: cover; background: var(--hairline); }
@@ -260,6 +327,10 @@ button:disabled { opacity: 0.35; cursor: default; }
 .r-base { stroke: var(--hairline); stroke-width: 1; }
 .r-tick { stroke: var(--stone); stroke-width: 1; }
 .r-tick.is-turn { stroke: var(--ink); }
+/* the drift drawn as one line (the coastline of drift): stone, the stretch into the turn in ink */
+.ruler polyline, .ruler-strip polyline { vector-effect: non-scaling-stroke; fill: none; stroke-linejoin: round; }
+.r-drift { stroke: var(--stone); stroke-width: 1; }
+.r-drift.is-turn { stroke: var(--ink); stroke-width: 1.5; }
 .r-lock { stroke: var(--ink); stroke-width: 1; }
 /* the turn: a notch cut into the left of the baseline */
 .r-notch { position: absolute; width: 0; height: 0; transform: translate(-6px, -3.5px);

@@ -88,12 +88,17 @@ function animateIn(target, keyframes, options) {
 // 0.17 opacity, so the settle is never seen. On the in-out curve the last 1.5 px land while
 // the image is visible.) The arrive curve is kept for moves: things carried to their place.
 // Under reduced motion nothing is hidden and nothing moves.
+// Returns a promise that resolves when the image starts to come up (after decoding), so what
+// follows it (a caption, a reading) can be timed from the moment the image is actually seen.
 function arriveImage(img, { duration = MOTION.arrive, delay = 0, shift = MOTION.shift } = {}) {
   const m = motion();
-  if (!m || !img) return;
+  if (!m || !img) return Promise.resolve();
   const src = img.getAttribute("src");
   img.style.opacity = "0";
+  let started;
+  const start = new Promise((r) => { started = r; });
   const go = () => {
+    started();
     if (img.getAttribute("src") !== src) return;  // replaced meanwhile: the newer call shows it
     const o = m.animate(img, { opacity: [0, 1] }, { duration, delay, ease: ease("cross") });
     if (shift) m.animate(img, { transform: [`translateY(${shift}px)`, "translateY(0px)"] },
@@ -103,6 +108,7 @@ function arriveImage(img, { duration = MOTION.arrive, delay = 0, shift = MOTION.
     setTimeout(() => { if (img.getAttribute("src") === src) img.style.opacity = ""; }, (duration + delay) * 1000 + 200);
   };
   (img.decode ? img.decode() : Promise.resolve()).then(go, go);
+  return start;
 }
 
 // FLIP: let `change()` move elements, then animate each from where it was.

@@ -83,7 +83,10 @@ def score(prompt: str, generated_png: bytes, given_png: bytes | None,
         return None
     if MODE == "fake":
         h = zlib.crc32(prompt.encode())
-        out = {"match": round((h % 1000) / 1000, 3), "similarity": round(((h >> 10) % 1000) / 1000, 3)}
+        # fake: true (additive) marks numbers that were not measured; the archive ignores their
+        # to_seed for the turn and the drift ruler, so a demo submission never draws a false turn
+        out = {"match": round((h % 1000) / 1000, 3), "similarity": round(((h >> 10) % 1000) / 1000, 3),
+               "fake": True}
         if seed_png is not None:
             # plausible, not measured: SigLIP 2 to-seed values in the demo run from about .5 to .85
             out["to_seed"] = round(0.5 + ((h >> 20) % 350) / 1000, 3)
