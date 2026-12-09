@@ -215,6 +215,20 @@ def test_healthz():
     assert set(d) == {"ok", "db", "phase", "scorer", "daily_generations", "generations_today"}
 
 
+def test_a_failed_generation_tells_the_public_nothing(monkeypatch):
+    def boom(prompt, aspect):
+        raise RuntimeError("Image generation failed (402): raw provider text with account details")
+    monkeypatch.setitem(server.generator.GENERATORS, "comfy", boom)
+    monkeypatch.setenv("GENERATOR", "comfy")
+    server.store.create_chain("h", SEED)
+    c = client()
+    left = c.get("/api/given").get_json()["drafts_left"]
+    r = c.post("/api/generate", json={"prompt": "w"})
+    assert r.status_code == 502 and "raw provider" not in r.get_data(as_text=True)
+    assert c.get("/api/given").get_json()["drafts_left"] == left          # given back
+    server.store.clear_assignments()
+
+
 def test_archive_phase():
     server.ARCHIVE_PHASE = True
     try:

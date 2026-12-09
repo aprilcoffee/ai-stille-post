@@ -237,13 +237,6 @@ def public_node(chain: dict, n: dict, admin: bool) -> dict:
     return out
 
 
-def generator_name() -> str:
-    """Which model made an image, kept with every draft (export.py)."""
-    if os.environ.get("GENERATOR", "stability").lower() == "fake":
-        return "fake"
-    return f"stability/{generator.MODEL}"
-
-
 def given_payload(pid: str, x: dict | None) -> dict:
     if not x:
         # paused: no new image today, the rest is kept for the images already held
@@ -448,7 +441,7 @@ def api_generate():
         print(f"[score] failed: {e}")
         scores = None
     store.save_draft(pid, x, png, {"prompt": prompt, "aspect_ratio": aspect, "scores": scores,
-                                   "generator": generator_name(), "scorer": embed_score.name()})
+                                   "generator": generator.name(), "scorer": embed_score.name()})
     return jsonify(given_payload(pid, store.assignments().get(pid)))
 
 
@@ -550,7 +543,7 @@ def api_admin_status():
                      "branch_on_conflict": store.branch_on_conflict,
                      "archive_public": ARCHIVE_PUBLIC,
                      "scorer": embed_score.name(),
-                     "generator": generator_name(),
+                     "generator": generator.name(),
                      "demo": DEMO, "data_dir": str(DATA_DIR)},
     })
 

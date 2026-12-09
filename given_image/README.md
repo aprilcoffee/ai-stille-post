@@ -94,8 +94,11 @@ cache, or downloaded on first use). The terminal prints `[score] loaded ...`, or
 | `MAX_DEPTH` | `12` | A chain grows this many steps: an end this deep is not given out, and the chain closes when every end has reached it. `0`: no limit. (Not decided yet.) |
 | `MAX_CHAIN_DAYS` | `30` | A chain closes this many days after it started, wherever its ends are, so a stalled end does not hold it open. `0`: no limit. (Not decided yet.) |
 | `BRANCH_ON_CONFLICT` | `1` | `0` = never split chains. |
-| `GENERATOR` | `stability` | `fake` for placeholder images. |
+| `GENERATOR` | `stability` | `comfy` to generate on Comfy Cloud with SD3.5 open weights, `fake` for placeholder images. |
 | `FAKE_POOL` | — | With `GENERATOR=fake`: a folder of PNGs to return instead of placeholders (for demos). |
+| `COMFY_API_KEY` | — | Required with `GENERATOR=comfy` (from platform.comfy.org; needs a Comfy Cloud subscription). |
+| `COMFY_CKPT` | `sd3.5_medium_incl_clips_t5xxlfp8scaled.safetensors` | Checkpoint on Comfy Cloud. |
+| `COMFY_STEPS` | `28` | Sampling steps (more is slower and finer). |
 | `STABILITY_MODEL` | `sd3.5-flash` | |
 | `SCORER` | `siglip2` | `off` to skip scoring, `fake` for made-up scores while testing. |
 | `EMBED_MODEL` | `google/siglip2-base-patch16-224` | Any SigLIP / SigLIP 2 checkpoint name or local folder, e.g. `google/siglip2-so400m-patch14-384` for a larger model. |
