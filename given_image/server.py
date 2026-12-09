@@ -118,8 +118,11 @@ def given_payload(pid: str, x: dict | None) -> dict:
     if not x:
         return {"given": None}
     drafts = store.drafts_for(pid, x)
+    chain = store.load_chain(x["chain"]) or {}
+    depth = (chain.get("nodes", {}).get(x["node"]) or {}).get("depth", 0)
     return {
         "given": {"url": node_url(x["chain"], x["node"]),
+                  "depth": depth,
                   "expires_in": round(x["expires"] - now())},
         "drafts": [{"id": d["id"], "prompt": d["prompt"],
                     "aspect_ratio": d.get("aspect_ratio"),

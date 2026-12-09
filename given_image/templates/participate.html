@@ -7,12 +7,13 @@
     <div class="col col-given">
       <figure class="plate">
         <img id="given" alt="The image you were given">
+        <figcaption class="lineage" id="lineage"></figcaption>
       </figure>
       <div class="writing">
         <label for="prompt" class="visually-hidden">Describe what you see</label>
         <textarea id="prompt" rows="1" maxlength="1000" placeholder="Describe what you see."></textarea>
         <div class="row">
-          <button id="btn-generate" type="button" class="hidden">Generate</button>
+          <button id="btn-generate" type="button" class="hidden">Make an image</button>
           <span class="spacer"></span>
           <button id="btn-skip" type="button" class="link">Show me a different image</button>
         </div>
@@ -31,7 +32,7 @@
             <span class="rating-value" id="rating-value"></span>
             <span class="rating-label">resemblance to the given image, read by SigLIP&nbsp;2</span>
           </p>
-          <button id="btn-submit" type="button">Add to the chain</button>
+          <button id="btn-submit" type="button">Pass it on</button>
           <div class="tries hidden" id="tries"></div>
         </div>
       </div>
@@ -52,8 +53,8 @@
       <span class="line"></span>
       <span class="next">next person</span>
     </div>
-    <h1>Your image is now in the chain.</h1>
-    <p>The next person will be given it, without your words.</p>
+    <h1>Passed on.</h1>
+    <p>Someone will be given your image. Not your words.</p>
     <div class="row center">
       <button id="btn-again" type="button">Describe another image</button>
       {% if archive_public %}<a href="/chains">See all chains</a>{% endif %}

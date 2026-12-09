@@ -1,7 +1,9 @@
 /* The Given Image
-   Human words are set in a serif (Newsreader); the interface and the
-   machine's reading are set in IBM Plex Sans. Ultramarine is reserved for
-   the machine: it only ever marks a SigLIP score. */
+   Three voices, three faces: what people write is set in a serif (Newsreader),
+   what the machine reads or does in a monospace (IBM Plex Mono), and the
+   interface, kept small and plain, in IBM Plex Sans. Ultramarine is reserved
+   for the machine: it only ever marks a SigLIP score.
+   Corners are square and buttons are plain blocks: this is a record, not a product. */
 :root {
   --paper: #fafaf8;
   --ink: #1c1c1a;
@@ -12,6 +14,7 @@
 
   --serif: "Newsreader", "Iowan Old Style", Georgia, serif;
   --sans: "IBM Plex Sans", "Helvetica Neue", Arial, sans-serif;
+  --mono: "IBM Plex Mono", ui-monospace, Menlo, monospace;
 
   /* type scale, 1.25 */
   --t-xs: 12px; --t-s: 14px; --t-m: 16px; --t-l: 20px; --t-xl: 25px; --t-2xl: 31px;
@@ -34,7 +37,7 @@ img { display: block; }
   display: flex; justify-content: space-between; align-items: baseline;
   padding: var(--s3) var(--s4);
 }
-.bar .name { font-weight: 500; text-decoration: none; }
+.bar .name { font: 400 var(--t-l)/1 var(--serif); text-decoration: none; }
 .bar nav { display: flex; gap: var(--s3); font-size: var(--t-s); }
 .bar { gap: var(--s2); }
 @media (max-width: 520px) { .bar { padding: var(--s2); } .bar nav { gap: var(--s2); } .bar nav a[aria-current] { display: none; } }
@@ -44,8 +47,8 @@ img { display: block; }
 button {
   font: 500 var(--t-s)/1 var(--sans); cursor: pointer;
   background: var(--ink); color: var(--paper);
-  border: 1px solid var(--ink); border-radius: 999px;
-  padding: 12px 22px;
+  border: 1px solid var(--ink); border-radius: 0;
+  padding: 13px 20px; letter-spacing: 0.01em;
 }
 button.quiet { background: transparent; color: var(--ink); border-color: var(--hairline); }
 button.quiet:hover { border-color: var(--ink); }
@@ -64,7 +67,7 @@ button:disabled { opacity: 0.35; cursor: default; }
    Stages (class on .stage):
    looking   one column: the given image, large, and the line to write on, as wide as the image
    making    two columns open: the given image steps back to a reference, the new frame is the focus
-   deciding  left: given image + words + "Try again"; right: new image with its rating and "Add to the chain" */
+   deciding  left: given image + words + "Try again"; right: new image with its rating and "Pass it on" */
 .given-page { max-width: 1600px; margin: 0 auto; padding: var(--s2) var(--s4) var(--s8); }
 .visually-hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
 .stage { display: grid; align-items: start; }
@@ -78,6 +81,9 @@ button:disabled { opacity: 0.35; cursor: default; }
 .stage.looking .col-given .plate img { max-height: min(62vh, 900px); }
 .stage.making .col-given .plate img, .stage.deciding .col-given .plate img { max-height: min(36vh, 420px); max-width: min(100%, 400px); }
 
+/* who looked before you: the only fact shown while looking, set like a plate caption */
+.lineage { margin-top: var(--s1); font-size: var(--t-xs); color: var(--stone); letter-spacing: 0.02em; }
+.stage:not(.looking) .lineage { display: none; }
 .writing { margin-top: var(--s4); min-width: min(100%, 460px); }
 .writing textarea {
   width: 100%; resize: none; overflow: hidden; display: block;
@@ -104,7 +110,7 @@ button:disabled { opacity: 0.35; cursor: default; }
 .col-new .pending {
   display: none; width: 100%; aspect-ratio: var(--pending-ratio, 1);
   align-items: center; justify-content: center; text-align: center; padding: var(--s3);
-  border: 1px dashed var(--stone); color: var(--stone); font-size: var(--t-s);
+  border: 1px dashed var(--stone); color: var(--stone); font: 400 13px/1.4 var(--mono);
   animation: breathe 1.6s ease-in-out infinite alternate;
 }
 .stage.making .col-new .pending { display: flex; }
@@ -114,8 +120,8 @@ button:disabled { opacity: 0.35; cursor: default; }
 
 .verdict { display: flex; align-items: flex-end; justify-content: space-between; gap: var(--s2) var(--s3); flex-wrap: wrap; margin-top: var(--s3); }
 .rating { margin: 0; display: grid; gap: 6px; }
-.rating-value { font: 500 clamp(40px, 3.3vw, 64px)/0.9 var(--sans); color: var(--machine); font-variant-numeric: tabular-nums; letter-spacing: -0.02em; }
-.rating-label { font-size: 13px; color: var(--stone); }
+.rating-value { font: 400 clamp(40px, 3.3vw, 64px)/0.9 var(--mono); color: var(--machine); font-variant-numeric: tabular-nums; letter-spacing: -0.04em; }
+.rating-label { font: 400 12px/1.4 var(--mono); color: var(--stone); }
 .tries { flex-basis: 100%; display: flex; gap: var(--s1); }
 .tries img { width: 40px; height: 40px; object-fit: cover; cursor: pointer; opacity: 0.4; }
 .tries img[aria-pressed="true"] { opacity: 1; outline: 1px solid var(--ink); outline-offset: 2px; }
@@ -139,7 +145,7 @@ button:disabled { opacity: 0.35; cursor: default; }
 }
 @media (max-width: 600px) {
   .given-page { padding: var(--s1) var(--s2) var(--s6); }
-  /* keep the rating and "Add to the chain" on screen with the image */
+  /* keep the rating and "Pass it on" on screen with the image */
   .new-block { --cap: max(220px, calc(100svh - 440px)); }
   .stage.making .col-given, .stage.deciding .col-given { grid-template-columns: min(28%, 104px) 1fr; }
 }
@@ -175,7 +181,9 @@ button:disabled { opacity: 0.35; cursor: default; }
 .chains-intro p { font-size: 15px; line-height: 1.5; color: var(--stone); max-width: 52ch; margin: 0; }
 .chains-tools { display: flex; gap: var(--s2); align-items: center; flex-wrap: wrap; font-size: var(--t-s); color: var(--stone); }
 .chains-tools #count { white-space: nowrap; }
+.toggle { display: inline-flex; }
 .toggle button { padding: 6px 12px; font-size: var(--t-xs); }
+.toggle button + button { border-left: none; }
 .toggle button[aria-pressed="false"] { background: transparent; color: var(--stone); border-color: var(--hairline); }
 
 .chain {
@@ -201,7 +209,7 @@ button:disabled { opacity: 0.35; cursor: default; }
 @media (min-width: 1600px) {
   :root { --k: 1.4; }
   #btn-submit { font-size: 18px; padding: 18px 30px; }
-  .rating-label { font-size: 16px; }
+  .rating-label { font-size: 14px; }
 }
 .step + .branch, .step + .fork, .step + .waiting { margin-left: var(--s3); position: relative; }
 .step + .branch::before, .step + .fork::before, .step + .waiting::before {
@@ -210,9 +218,28 @@ button:disabled { opacity: 0.35; cursor: default; }
 }
 .step button.thumb { all: unset; cursor: zoom-in; display: block; }
 .step img { width: var(--w); height: var(--w); object-fit: cover; background: var(--hairline); }
+
+/* Words and images (the default reading): the words are a step of their own between two
+   images, hanging from the line that joins them, set as large as the images allow. */
+body:not(.compact) .step:not(.seed) { display: flex; align-items: flex-start; flex: none; width: auto; }
+body:not(.compact) .step:not(.seed) .words {
+  flex: none; width: var(--ww, 15em); margin: 0; padding: 12px var(--s3) 0;
+  border-top: 1px solid var(--stone);
+  font: 400 17px/1.45 var(--serif); color: var(--ink);
+  -webkit-line-clamp: 9;
+}
+body:not(.compact) .step.end .words { font-size: 20px; --ww: 16em; -webkit-line-clamp: 14; }
+body:not(.compact) .step + .branch, body:not(.compact) .step + .fork { margin-left: 0; }
+body:not(.compact) .step + .branch::before, body:not(.compact) .step + .fork::before { display: none; }
+body:not(.compact) .fork { padding-left: 0; }
+body:not(.compact) .step + .waiting::before { top: 0; }
+@media (max-width: 600px) {
+  body:not(.compact) .step:not(.seed) .words { --ww: 9.5em; font-size: 15px; padding-right: 12px; padding-left: 12px; }
+  body:not(.compact) .step.end .words { --ww: 9.5em; font-size: 16px; }
+}
 .step.is-hidden img { opacity: 0.15; }
 .step .words {
-  margin-top: var(--s1); font: 400 13px/1.4 var(--serif);
+  margin: var(--s1) 0 0; font: 400 13px/1.4 var(--serif);
   display: -webkit-box; -webkit-line-clamp: 5; -webkit-box-orient: vertical; overflow: hidden;
 }
 .step.seed .words { color: var(--stone); font: 400 12px/1.4 var(--sans); }
@@ -227,7 +254,7 @@ button:disabled { opacity: 0.35; cursor: default; }
 dialog.detail { border: none; padding: 0; width: 100vw; height: 100vh; max-width: none; max-height: none; margin: 0; background: var(--paper); color: var(--ink); overflow: auto; }
 dialog.detail::backdrop { background: var(--paper); }
 .detail-close { position: fixed; top: var(--s2); right: var(--s3); font-size: 28px; line-height: 1; padding: 4px 10px; background: none; border: none; color: var(--ink); }
-.detail-body { display: grid; grid-template-columns: minmax(0, 3fr) minmax(0, 2fr); gap: var(--s6); padding: var(--s8) var(--s6) var(--s6); max-width: 1500px; margin: 0 auto; align-items: start; }
+.detail-body { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: var(--s6); padding: var(--s8) var(--s6) var(--s6); max-width: 1500px; margin: 0 auto; align-items: start; }
 @media (max-width: 820px) { .detail-body { grid-template-columns: 1fr; gap: var(--s3); padding: var(--s6) var(--s2) var(--s4); } }
 .detail-body > img { width: 100%; max-height: 80vh; object-fit: contain; object-position: left top; }
 .detail-body .before { display: flex; gap: var(--s2); align-items: center; margin-bottom: var(--s3); }
@@ -236,7 +263,7 @@ dialog.detail::backdrop { background: var(--paper); }
 .detail-body .before figcaption { font-size: 11px; color: var(--stone); margin-top: 4px; }
 @media (orientation: portrait) { .detail-body > img { max-height: 55vh; } }
 .detail-body .where { font-size: var(--t-s); color: var(--stone); margin: 0 0 var(--s2); }
-.detail-body blockquote { font: 400 clamp(22px, 1.8vw, 30px)/1.35 var(--serif); margin: 0 0 var(--s4); }
+.detail-body blockquote { font: 400 clamp(26px, 2.4vw, 44px)/1.3 var(--serif); margin: 0 0 var(--s4); letter-spacing: -0.005em; }
 .detail-body .seed-note { font: 400 var(--t-m)/1.5 var(--sans); color: var(--stone); }
 .detail-body .rating { margin-bottom: var(--s3); }
 
@@ -249,10 +276,11 @@ dialog.detail::backdrop { background: var(--paper); }
 
 /* ---------- installation screen ---------- */
 html:has(body.screen), body.screen { background: #000; color: #f2f2ee; overflow: hidden; }
-.screen-stage { position: fixed; inset: 0; background: #000; display: grid; grid-template-columns: 2fr 1fr; gap: 4vw; padding: 5vh 5vw; align-items: center; }
+.screen-stage { position: fixed; inset: 0; background: #000; display: grid; grid-template-columns: 1fr 1fr; gap: 5vw; padding: 6vh 5vw; align-items: center; }
 .screen-stage img { width: 100%; height: 90vh; object-fit: contain; transition: opacity 0.8s; }
 .screen-text .step-no { color: #8a8a84; font-size: 14px; }
-.screen-text .prompt { font: 400 clamp(18px, 1.8vw, 32px)/1.4 var(--serif); margin-top: 16px; transition: opacity 0.8s; }
+.screen-text .prompt { font: 400 clamp(26px, 2.6vw, 56px)/1.3 var(--serif); margin-top: 16px; transition: opacity 0.8s; }
+.screen-text .step-no, .screen-text .where { font-family: var(--mono); }
 .screen-text .where { margin-top: 32px; color: #8a8a84; font-size: 14px; }
 .fade { opacity: 0; }
 

@@ -16,7 +16,7 @@ no groups: anyone can join at any time.
 
 | Page | Who | What |
 |---|---|---|
-| `/` | participants | One image and a place to write. After generating, the page shows the given image with the words on the left, and the new image with its SigLIP 2 rating and "Add to the chain" on the right. The participant adds it or tries again. New images take the given image's format. |
+| `/` | participants | One image and a place to write. After generating, the page shows the given image with the words on the left, and the new image with its SigLIP 2 rating and "Pass it on" on the right. The participant passes it on or tries again. New images take the given image's format. |
 | `/chains` | public, linked from `/` | All chains at once, one row each, from seed to newest end (splits stacked). Switch between an overview and a view with every description; click an image to see it large with its scores. Updates live. |
 | `/screen` | installation | Full-screen slideshow: each chain from seed to newest end, image and description. `?seconds=8` sets the time per image, `?chain=<id>` shows one chain. |
 | `/admin` | you | Start chains from seed images, close/reopen chains, hide unwanted images, release held images, download the archive. |
@@ -112,10 +112,18 @@ Put it behind HTTPS (e.g. Caddy or nginx), set `ADMIN_TOKEN`, and back up `data/
 
 ## Design
 
-Two typefaces with two roles: what people write is set in Newsreader (serif),
-the interface in IBM Plex Sans. One colour, ultramarine, is reserved for the
-machine and only ever marks a SigLIP score. Animation uses
-[Motion](https://motion.dev) from a CDN, only in answer to an action (a new
-image appearing, the confirmation after adding one). If the CDN or the font
-service can't be reached, or the visitor prefers reduced motion, the pages
-work the same without animation and with fallback fonts.
+Three voices, three typefaces: what people write is set in Newsreader (serif),
+what the machine reads or does in IBM Plex Mono, and the interface, kept small,
+in IBM Plex Sans. One colour, ultramarine, is reserved for the machine and only
+ever marks a SigLIP score. Corners are square and buttons are plain blocks, so
+the pages read as a record rather than a product.
+
+In `/chains` the default view reads each row as the act happened: an image, the
+words someone wrote about it, the image made from those words. The words sit
+on the line between two images, as large as the images allow. "Images only"
+hides them. `/screen` shows the words first, then the image made from them.
+
+Animation uses [Motion](https://motion.dev), vendored in `static/vendor/`, only
+in answer to an action (a new image appearing, the image passing into the chain).
+If the font service can't be reached, or the visitor prefers reduced motion,
+the pages work the same with fallback fonts and without animation.

@@ -48,13 +48,16 @@ async function step() {
   const prompt = document.getElementById("s-prompt");
   img.classList.add("fade"); prompt.classList.add("fade");
   await new Promise((r) => setTimeout(r, 800));
-  img.src = withToken(node.url);
-  await img.decode().catch(() => {});
+  // The words come first, alone; the image made from them follows.
   document.getElementById("s-label").textContent =
     node.kind === "seed" ? "The seed image" : `Step ${node.depth}`;
   prompt.textContent = node.kind === "seed" ? "" : node.prompt;
   document.getElementById("s-where").textContent = `${chain.title}, ${i + 1} of ${total}`;
-  img.classList.remove("fade"); prompt.classList.remove("fade");
+  prompt.classList.remove("fade");
+  img.src = withToken(node.url);
+  await img.decode().catch(() => {});
+  if (node.kind !== "seed") await new Promise((r) => setTimeout(r, Math.min(3000, SECONDS * 300)));
+  img.classList.remove("fade");
   setTimeout(step, SECONDS * 1000 * (node.kind === "seed" ? 0.6 : 1));
 }
 

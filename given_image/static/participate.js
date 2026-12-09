@@ -1,7 +1,7 @@
 // Front page. The layout moves through three stages, set as a class on #work:
 //   looking    only the given image and the line to write on
 //   making     the new image is being generated
-//   deciding   given + words on the left, new image + rating + "Add" on the right
+//   deciding   given + words on the left, new image + rating + "Pass it on" on the right
 const $ = (id) => document.getElementById(id);
 let state = null;      // last /api/given payload
 let selected = null;   // the try currently shown
@@ -55,7 +55,7 @@ function updateGenerateButton() {
   const hasText = $("prompt").value.trim().length > 0;
   const deciding = $("work").classList.contains("deciding");
   $("btn-generate").classList.toggle("hidden", !hasText);
-  $("btn-generate").textContent = deciding ? "Try again" : "Generate";
+  $("btn-generate").textContent = deciding ? "Try again" : "Make an image";
   $("btn-generate").classList.toggle("quiet", deciding);
   $("btn-generate").disabled = busy || (state && state.drafts_left === 0);
 }
@@ -68,6 +68,9 @@ function render(data) {
 
   if ($("given").getAttribute("src") !== data.given.url) {
     $("given").src = data.given.url;
+    const n = data.given.depth || 0;
+    $("lineage").textContent = n === 0 ? "Nobody has described this image yet."
+      : n === 1 ? "One person looked at this before you." : `${n} people looked at this before you.`;
     $("prompt").value = localStorage.getItem(promptKey()) || "";
     selected = null;
     animateIn($("given"), { opacity: [0, 1] }, { duration: 0.6, ease: "easeOut" });
@@ -112,7 +115,7 @@ function render(data) {
 
   $("btn-submit").disabled = busy;
   $("btn-skip").disabled = busy;
-  if (data.drafts_left === 0 && !busy) setStatus("No more tries for this image. Add one of your images to the chain, or ask for a different image.");
+  if (data.drafts_left === 0 && !busy) setStatus("No more tries for this image. Pass one of your images on, or ask for a different image.");
   updateGenerateButton();
   growTextarea();
 }

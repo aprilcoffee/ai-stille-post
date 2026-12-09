@@ -7,12 +7,15 @@ function words(n) {
   return n.kind === "seed" ? (n.note || "Seed image") : n.prompt;
 }
 
+// A step reads left to right as the act happened: the words someone wrote about the
+// image before, then the image made from those words. The seed has no words before it.
 function stepCard(chain, n, isEnd) {
-  return el("div", { class: `step ${n.kind}${isEnd && n.kind !== "seed" ? " end" : ""}${n.hidden ? " is-hidden" : ""}` },
-    el("button", { class: "thumb", type: "button", "aria-label": `Open ${n.kind === "seed" ? "seed image" : "step " + n.depth}`,
+  const thumb = el("button", { class: "thumb", type: "button", "aria-label": `Open ${n.kind === "seed" ? "seed image" : "step " + n.depth}`,
                    onclick: (e) => openDetail(chain, n, e.currentTarget.querySelector("img")) },
-      el("img", { src: withToken(n.url), loading: "lazy", alt: words(n) })),
-    el("div", { class: "words" }, words(n)),
+      el("img", { src: withToken(n.url), loading: "lazy", alt: words(n) }));
+  const text = el("p", { class: "words" }, words(n));
+  return el("div", { class: `step ${n.kind}${isEnd && n.kind !== "seed" ? " end" : ""}${n.hidden ? " is-hidden" : ""}` },
+    ...(n.kind === "seed" ? [thumb, n.note ? text : null] : [text, thumb]),
     ADMIN && n.kind !== "seed" ? el("div", { class: "admin" },
       el("button", { class: "small quiet", type: "button", onclick: () => setHidden(chain, n, !n.hidden) },
         n.hidden ? "Show again" : "Hide")) : null);
@@ -120,7 +123,8 @@ function scrollToEnds() {
     const endLeft = ends.length
       ? Math.min(...ends.map((e) => e.getBoundingClientRect().left - box.left + t.scrollLeft))
       : t.scrollWidth;
-    t.scrollLeft = Math.max(0, Math.min(t.scrollWidth - t.clientWidth, endLeft - 72));
+    const lead = Math.min(72, t.clientWidth * 0.08);  // a sliver of the step before, under the fade
+    t.scrollLeft = Math.max(0, Math.min(t.scrollWidth - t.clientWidth, endLeft - lead));
     t.classList.toggle("scrolled", t.scrollLeft > 4);
   }
 }
@@ -128,17 +132,17 @@ function scrollToEnds() {
 function setSize(size) {
   const compact = size === "compact";
   document.body.classList.toggle("compact", compact);
-  // On phones the description view uses smaller steps, so the newest one and its words fit the width.
+  // On phones the reading view uses smaller images, so the newest words and image fit the width.
   const phone = matchMedia("(max-width: 600px)").matches;
-  document.documentElement.style.setProperty("--node", compact ? "96px" : phone ? "128px" : "168px");
+  document.documentElement.style.setProperty("--node", compact ? "96px" : phone ? "88px" : "132px");
   for (const b of document.querySelectorAll("[data-size]")) b.setAttribute("aria-pressed", String(b.dataset.size === size));
-  localStorage.setItem("tgi_size", size);
+  localStorage.setItem("tgi_view", size);
   requestAnimationFrame(scrollToEnds);
 }
 
 function initChains() {
   for (const b of document.querySelectorAll("[data-size]")) b.onclick = () => setSize(b.dataset.size);
-  setSize(localStorage.getItem("tgi_size") || "compact");
+  setSize(localStorage.getItem("tgi_view") || "read");
   document.getElementById("detail").addEventListener("click", (e) => { if (e.target.id === "detail") e.target.close(); });
   loadChains();
   setInterval(loadChains, 15000);
