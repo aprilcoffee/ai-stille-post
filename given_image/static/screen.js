@@ -19,7 +19,6 @@ const SECONDS = Number(params.get("seconds")) || 8;
 const ONLY = params.get("chain");
 const DEBUG = params.get("debug") === "1";
 const SCALE = SECONDS / 8;                         // the other holds scale with ?seconds
-const clampScale = (lo, hi) => Math.min(hi, Math.max(lo, SCALE));
 
 // How long the words stand alone before the image made from them arrives: reading time,
 // about 0.25 s a word, at least 3 s, at most 14 s, scaled by ?seconds (8 is the default).
@@ -36,7 +35,7 @@ const T = {
   wordsIn: RM ? 0 : MOTION.arrive * 1000,        // the words come up
   imageIn: RM ? 0 : MOTION.arrive * 1.5 * 1000,  // the new image comes up...
   wordsOut: RM ? 0 : MOTION.hand * 1000,         // ...while the words go, faster: gone before it settles
-  black: 2500 * clampScale(0.8, 1.2),            // between two chains
+  black: 2500,                                   // between two chains: a pause, not scaled by ?seconds
   seed: SECONDS * 1000,                          // the seed is held like any image
   hold: SECONDS * 1000,
 };

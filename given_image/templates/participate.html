@@ -10,10 +10,9 @@
   <section id="work" class="stage looking hidden">
     <figure class="plate plate-given">
       <img id="given" alt="The image you were given">
-      <!-- who looked before you, and the rules: one quiet block, at most two lines -->
+      <!-- the rules of the work, said once, quietly. No count of who looked before you: a number
+           here is a counter, and the chain is not for you to see. -->
       <figcaption>
-        <span class="lineage" id="lineage"></span>
-        <!-- DRAFT copy (round 1): the rules of the work, said once, quietly. -->
         <span class="rules" id="rules">You see one image. You write once. You will not see what happens next.</span>
       </figcaption>
     </figure>
@@ -40,14 +39,14 @@
     </div>
 
     <!-- The act. Looking: "Make an image" (shown once there are words). Deciding: "Try again",
-         a text link, on the same line as "Pass it on", the one solid object. -->
+         a text link, on the same line as "Pass it on", the one solid object; once there are two
+         tries, a quiet row of them under it (the one shown is underlined). -->
     <div class="verdict" id="verdict">
       <button id="btn-generate" type="button" class="hidden">Make an image</button>
       <button id="btn-submit" type="button">Pass it on</button>
-      <!-- Tries: kept, but behind a text link. Whether a visitor may try several times is the
-           artist's open decision (it pushes the act toward prompt engineering). -->
-      <button id="btn-tries" type="button" class="link hidden" aria-expanded="false" aria-controls="tries">Your earlier tries</button>
-      <div class="tries hidden" id="tries" role="group" aria-label="Your tries"></div>
+      <!-- OPEN DECISION (artist): whether a visitor may try several times at all (it pushes the
+           act toward prompt engineering). Kept, quiet, and only once there is a choice. -->
+      <div class="tries hidden" id="tries" role="group" aria-label="Your tries: choose the image to pass on"></div>
     </div>
 
     <p class="other"><button id="btn-skip" type="button" class="link">Show me a different image</button></p>
@@ -72,8 +71,9 @@
       <img class="yours" id="done-img" alt="The image made from your words">
       <div class="closing">
         <h1 id="done-title" tabindex="-1">Passed on.</h1>
-        <!-- DRAFT copy (round 4, for round 7): folds in "to someone you will not meet" -->
-        <p>Someone you will not meet will be given your image. Not your words.</p>
+        <!-- OPEN DECISION (artist): what "given" means (a responsibility, a gift, an inheritance).
+             The sentence says only what happens; it does not choose. -->
+        <p>Someone you will not meet will be given your image, not your words.</p>
         <p class="ways">
           <button id="btn-again" type="button" class="link">Describe another image</button>
           {% if archive_public %}<a href="/chains">See all chains</a>{% endif %}

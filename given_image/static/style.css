@@ -31,6 +31,7 @@
   --m-settle: 400ms;   /* words or a reading appear and come to rest */
   --m-quick: 200ms;    /* the interface answering a touch */
   --m-leave: 1600ms;   /* a thing goes away for good */
+  --m-rm: 150ms;       /* reduced motion: the only fade (participate.js FADE_RM) */
   --e-arrive: cubic-bezier(0.16, 1, 0.3, 1);   /* expo-out-like: long soft rest */
   --e-cross: cubic-bezier(0.45, 0, 0.55, 1);   /* gentle in-out, opacity cross-fades */
   --e-leave: cubic-bezier(0.55, 0, 0.75, 0.4); /* holds, then lets go */
@@ -78,17 +79,17 @@ button:disabled { opacity: 0.35; cursor: default; }
 /* ---------- front page: the given image ----------
    Four beats, set as a class on .stage (participate.js):
    looking   receive: the given image alone, as large as the screen allows with the first line of
-             the words and the act still in view; under it one quiet caption block (who looked
-             before you, the rules); then the line to write on, at reading width.
-   making    the given image and the waiting frame side by side, the words large beneath.
+             the words and the act still in view; under it one quiet caption, the rules;
+             then the line to write on, at reading width.
+   making    reading: the pair grid below, the words locked under the given image.
    deciding  see: the given and the made image in two equal boxes (same width and height, the
-             given image's format, object-fit contain on the ground colour), so a square and a
-             landscape share one top and one baseline; one mono line under both is the
+             given image's format, the made one contained in it on the page colour), so a square
+             and a landscape share one top line; one mono line under both is the
              machine's reading; the writer's words, the largest type, under that; then the act:
              "Try again" (text link) and "Pass it on" (the one solid object) on one line.
    done      let go: see the hand-over below.
    Areas: given, new | score | words | act | other. */
-.given-page { max-width: 2400px; margin: 0 auto; padding: var(--s2) var(--s4) var(--s8); --ground: #f0f0eb; }
+.given-page { max-width: 2400px; margin: 0 auto; padding: var(--s2) var(--s4) var(--s8); }
 .visually-hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
 .stage { display: grid; align-items: start; --given-r: 1; }
 .plate-given { grid-area: given; }
@@ -105,12 +106,11 @@ button:disabled { opacity: 0.35; cursor: default; }
   grid-template-columns: minmax(0, 1fr); justify-items: center;
   grid-template-areas: "given" "words" "act" "other";
 }
-.stage.looking .new-block, .stage.looking .rating, .stage.looking #btn-submit, .stage.looking #btn-tries, .stage.looking .tries { display: none; }
+.stage.looking .new-block, .stage.looking .rating, .stage.looking #btn-submit, .stage.looking .tries { display: none; }
 .stage.looking .plate-given { width: fit-content; max-width: 100%; }
 .stage.looking .plate-given img { width: auto; height: auto; max-height: min(70vh, calc(100vh - 340px), 1000px); }  /* the first line and the act stay in view */
-/* who looked before you, and the rules: one block of small stone sans, two lines at most */
+/* the rules: one block of small stone sans, two lines at most */
 .plate-given figcaption { margin-top: var(--s1); font: 400 13px/1.5 var(--sans); color: var(--stone); max-width: 62ch; }
-.plate-given figcaption .lineage::after { content: " "; }
 .rules { color: var(--stone); }
 .stage:not(.looking) .plate-given figcaption { display: none; }
 .stage.looking .writing, .stage.looking .verdict, .stage.looking .other { width: min(100%, 760px); }
@@ -151,7 +151,7 @@ button:disabled { opacity: 0.35; cursor: default; }
    words); the right column is what goes (the made image, the machine's reading under it, then the
    act: "Try again" and "Pass it on"). The two images stand in equal boxes on one top line:
    --given-r is the given image's format (participate.js sets it on #work and on #done), the made
-   image is contained in the same box on the ground colour.
+   image is contained in the same box, on the page colour (no visible field).
    A label row (--lab) is kept on every beat. It is empty while reading and deciding; on done it
    holds "Stays here, in the archive" and "Goes on", so nothing moves when the labels appear.
    Done (#done .handover) is the same grid without the reading and the act; once the made image
@@ -174,15 +174,22 @@ button:disabled { opacity: 0.35; cursor: default; }
 /* large screens: the comparison grows to use the height (about min(52vh, 560px) per image) */
 @media (min-width: 1600px) { .stage.making, .stage.deciding, .handover { --pair-max: 100%; } }
 .stage.making .plate-given, .stage.deciding .plate-given, .stage.making .new-block, .stage.deciding .new-block { width: 100%; }
+/* Each image box is the given image's own shape at --pair-cap (or the column's width, whichever is
+   smaller): the given image fills its box exactly; the made image is contained in the same box,
+   set to its top-left corner, on the page colour. So there is no field around either image (no
+   grey band, no slot), a square and a landscape share one top line, and the made image is never
+   taller than the given one (the words under the given image do not move when it arrives).
+   On done the closing starts at the box's top-left, which is where the made image's top edge was. */
 .stage.making .plate img, .stage.deciding .plate img, .new-block .pending, .handover .was, .handover .yours {
-  display: block; width: 100%; max-width: 100%; height: auto; aspect-ratio: var(--given-r, 1); max-height: var(--pair-cap);
-  object-fit: contain; object-position: center; background: var(--ground);
+  display: block; width: min(100%, calc(var(--pair-cap) * var(--given-r, 1))); max-width: 100%; height: auto;
+  aspect-ratio: var(--given-r, 1); max-height: none;
+  object-fit: contain; object-position: left top; background: transparent;
 }
 /* reading: the place the image will be put is the ground colour and nothing else: no frame, no
    text, no loop (the beat is said to screen readers by #announce) */
 .new-block .pending { display: none; }
 .stage.making .new-block .pending { display: block; }
-.stage.making #draft, .stage.making .rating, .stage.making #btn-submit, .stage.making #btn-tries, .stage.making .tries { display: none; }
+.stage.making #draft, .stage.making .rating, .stage.making #btn-submit, .stage.making .tries { display: none; }
 .stage.making #btn-generate { visibility: hidden; }
 .stage.making .other, .stage.deciding .other { display: none; }  /* once there is an image of your own, another given image only distracts */
 
@@ -195,9 +202,16 @@ button:disabled { opacity: 0.35; cursor: default; }
 .stage.making .writing textarea, .stage.deciding .writing textarea { max-width: 34em; border-bottom-color: transparent; }
 .stage.deciding .writing textarea:hover { border-bottom-color: var(--hairline); }
 .stage.deciding .writing textarea:focus { border-bottom-color: var(--ink); }
-.tries { display: flex; gap: var(--s1); flex-basis: 100%; flex-wrap: wrap; }
-.tries img { width: 40px; height: 40px; object-fit: cover; cursor: pointer; opacity: 0.4; }
-.tries img[aria-pressed="true"] { opacity: 1; outline: 1px solid var(--ink); outline-offset: 2px; }
+/* the tries (only once there are two): one quiet row under the act, no wider than the made image,
+   each try in its own shape, a quarter of the row and 120 px at most (eight share it). No frames; the one
+   shown is full strength with a thin rule under it, the others are faint. */
+.tries { display: flex; align-items: flex-start; gap: var(--s1); flex-basis: 100%; flex-wrap: nowrap;
+         max-width: min(100%, calc(var(--pair-cap) * var(--given-r, 1))); margin-top: var(--s1); }
+.tries img { flex: 1 1 0; min-width: 0; max-width: min(calc(25% - var(--s1) * 3 / 4), 120px); height: auto; cursor: pointer;
+             opacity: 0.45; padding-bottom: 5px; border-bottom: 1px solid transparent; transition: opacity var(--m-quick) var(--e-cross); }
+.tries img:hover { opacity: 0.8; }
+.tries img[data-chosen] { opacity: 1; border-bottom-color: var(--ink); }
+.tries img:focus-visible { outline-offset: 2px; opacity: 1; }  /* (round 5, interaction: focus) a faint try is at full strength while it has the ring; the rule under it still says which is chosen */
 
 /* ---------- done: the hand-over (the pair grid above) ----------
    Left, what stays: the image you were given and your words, at the pixel where they were on
@@ -278,19 +292,22 @@ button:disabled { opacity: 0.35; cursor: default; }
   .given-page:has(.stage.deciding) { padding-bottom: 0; }
   .stage.deciding { min-height: calc(100svh - 61px); }
   .stage.deciding .verdict { align-self: end; }
-  /* wide images side by side would be 100px tall: one above the other instead, still both in
-     view with the words, in the same equal boxes. Done: "Goes on" is said by the closing. */
-  /* (round 4, interaction) square images too: side by side they were 170 px with a third of the
-     screen empty under the words; one above the other they are about 270 px and the act still
-     sits under the thumb */
+  /* Wide and square images, one column, in the order of the act: the given image, your words,
+     the image they made, the act (sticky under the thumb). Side by side they would be 100-170 px.
+     Done is the same column: the made image's place is under the words, so once it has left the
+     closing is the last thing on the page (given, words, "Passed on."), with no gap in the middle;
+     the words stand at the same pixel on reading, deciding and done. "Goes on" is said by the
+     closing. */
   .stage.making:is([data-format="landscape"], [data-format="square"]), .stage.deciding:is([data-format="landscape"], [data-format="square"]), #done:is([data-format="landscape"], [data-format="square"]) .handover {
-    grid-template-columns: minmax(0, 1fr); row-gap: var(--s1); --pair-cap: 30svh;
+    grid-template-columns: minmax(0, 1fr); row-gap: 0; --pair-cap: 32svh;
     grid-template-rows: var(--lab) auto auto auto auto 1fr;
-    grid-template-areas: "lab-g" "given" "new" "score" "words" "act";
+    grid-template-areas: "lab-g" "given" "words" "new" "score" "act";
   }
+  .stage:is([data-format="landscape"], [data-format="square"]) .new-block,
+  #done:is([data-format="landscape"], [data-format="square"]) .handover :is(.yours, .closing) { margin-top: var(--s3); }
+  #done:is([data-format="landscape"], [data-format="square"]) .handover .kept-words { margin-top: var(--s3); }
   #done:is([data-format="landscape"], [data-format="square"]) .lab-going { display: none; }
-  #btn-tries { order: -2; flex-basis: 100%; text-align: left; }
-  .tries { order: -1; }
+  .tries { order: -1; margin-top: 0; }
 }
 @media (max-width: 359px) {
   .rating .rl-long { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
@@ -310,10 +327,35 @@ button:disabled { opacity: 0.35; cursor: default; }
 .given-page[data-beat="letting-go"] #btn-submit:disabled,
 .given-page[data-beat="reading"] .verdict button:disabled { opacity: 1; }
 .handover .yours.gone { visibility: hidden; }
+/* the leaving image drifts 24 px outward: on a phone that must not open a sideways scroll */
+.given-page { overflow-x: clip; }
 /* the done section holds focus only while the image leaves (participate.js); it is not a control */
 #done:focus { outline: none; }
+/* (round 5, interaction: focus) A ring only on what the person pressed or moved to. Places that
+   hold focus for the reader are not controls and draw nothing: the place of the made image (while
+   it is read, and when it arrives), the given image after "Describe another image". "Pass it on"
+   keeps the focus of the press while it fades with the act, without a ring: it is leaving. */
+#new-plate:focus, .plate-given:focus { outline: none; }
+.given-page[data-beat="letting-go"] #btn-submit:focus-visible { outline: none; }
 @media (prefers-reduced-motion: reduce) {
-  .writing textarea { transition-duration: 150ms; transition-delay: 0s !important; }
+  .writing textarea { transition-duration: var(--m-rm); transition-delay: 0s !important; }
+}
+/* (round 5, interaction: telling -> reading) The words are written at the width they will be read
+   at: on wide screens the line to write on (and the act under it) is the pair grid's left column,
+   computed from the same --pair-cap / --pair-gap / --pair-max and the given image's format, still
+   centred under the image. So nothing rewraps at the press; the words are only carried to the
+   column's place. On phones the words keep one size from the first letter to done. */
+@media (min-width: 800px) {
+  .stage.looking { --pair-cap: min(52vh, 560px); --pair-gap: var(--s6); --pair-max: 1200px; }
+  .stage.looking .writing, .stage.looking .verdict, .stage.looking .other {
+    width: calc((min(100%, max(calc(2 * var(--pair-cap) * var(--given-r, 1) + var(--pair-gap)), 880px), var(--pair-max)) - var(--pair-gap)) / 2);
+  }
+}
+@media (min-width: 800px) and (max-width: 1024px) { .stage.looking { --pair-gap: var(--s3); --pair-cap: 42vh; } }
+@media (min-width: 1600px) { .stage.looking { --pair-max: 100%; } }
+@media (max-width: 600px) {
+  .stage.looking .writing textarea { font-size: 22px; }
+  .stage.looking[data-words="long"] .writing textarea { font-size: 20px; }
 }
 
 /* ---------- chains view ----------
