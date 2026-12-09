@@ -80,6 +80,7 @@ cache, or downloaded on first use). The terminal prints `[score] loaded ...`, or
 | `MAX_DRAFTS` | `8` | Generations per participant per given image. |
 | `BRANCH_ON_CONFLICT` | `1` | `0` = never split chains. |
 | `GENERATOR` | `stability` | `fake` for placeholder images. |
+| `FAKE_POOL` | — | With `GENERATOR=fake`: a folder of PNGs to return instead of placeholders (for demos). |
 | `STABILITY_MODEL` | `sd3.5-flash` | |
 | `SCORER` | `siglip2` | `off` to skip scoring, `fake` for made-up scores while testing. |
 | `EMBED_MODEL` | `google/siglip2-base-patch16-224` | Any SigLIP / SigLIP 2 checkpoint name or local folder, e.g. `google/siglip2-so400m-patch14-384` for a larger model. |
