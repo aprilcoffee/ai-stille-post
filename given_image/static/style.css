@@ -426,6 +426,9 @@ button:disabled { opacity: 0.35; cursor: default; }
 .j-seam-title { font: 400 var(--t-s)/1.45 var(--sans); color: var(--quiet); }
 .j-seam-word { font: italic 400 var(--words)/1.2 var(--serif); color: var(--ink); }
 .j-seam-fork { font: 400 var(--t-m)/1.45 var(--sans); color: var(--ink); }
+/* the bridge word again, where it stands in the words you arrive at (chains.js wraps it in
+   <em class="j-bridge">): the seam's italic, nothing more: same ink, no box, no underline */
+.j-text .j-bridge { font: inherit; font-style: italic; color: inherit; background: none; }
 
 /* the end of a chain, in the words slot, in the interface voice */
 .j-end { padding: 0 var(--gap-out) 0 var(--gap-in); }
@@ -440,6 +443,8 @@ button:disabled { opacity: 0.35; cursor: default; }
   transition: opacity var(--m-settle) var(--e-cross);
 }
 .j-hint.gone { opacity: 0; }
+/* a permalink that leads nowhere: one quiet line above the hint (chains.js prepends it to #hint) */
+.j-missing { display: block; margin: 0 0 2px; font: 400 14px/1.45 var(--sans); color: var(--quiet); }
 .j-hint .touch { display: none; }
 @media (pointer: coarse) { .j-hint .fine { display: none; } .j-hint .touch { display: inline; } }
 
@@ -457,7 +462,8 @@ button:disabled { opacity: 0.35; cursor: default; }
 .j-copy:hover { color: var(--ink); }
 
 @media (min-width: 1600px) {
-  .journey { --img-h: 66vh; --col-h: 66vh; --words: 28px; --measure: 32ch; }
+  /* the seam 24vw (461px at 1920): at 30vw it was a 576px field with one word in it, a hole */
+  .journey { --img-h: 66vh; --col-h: 66vh; --words: 28px; --measure: 32ch; --seam-w: 24vw; }
   .j-end-in { font-size: 20px; }
   .j-hint { top: 72px; }
 }
@@ -476,6 +482,48 @@ button:disabled { opacity: 0.35; cursor: default; }
   .j-where span { margin-right: 1.4em; }
   /* host: two lines reserved, filled from the top, so ", one of N paths" wrapping never moves the line */
   .j-where { display: flex; flex-wrap: wrap; align-content: flex-start; min-height: 3.2em; }
+}
+/* phone, portrait: a step is one panel, 100vw wide: the image on top at the full content width
+   (100vw - 32px; a tall image is held to 46vh), the words written about it under it, on the same
+   measure; travel stays horizontal, one panel per step. Every panel hangs from the same line
+   (--stack-top, under the hint), so the images do not jump up and down as you swipe. The words'
+   column is what is left of the height under the image (the slot's padding: --stack-top + the
+   image's height from its --ar + --stack-gap above, --stack-bottom for the orientation line
+   below); a long description grows a second column to the right, out of the panel, never clamped.
+   chains.js reads --stack: 1 and puts the words (and a chain's end) at their image's x
+   (class is-under, --ar = the image's aspect). A chain's end stands alone, 40vw, and the seam is
+   36vw: at the seam's resting place (chains.js: centred, but never cutting the end panel off) you
+   read the end, the word and the title, and see the new chain's first image come in at the right. */
+@media (max-width: 600px) and (orientation: portrait) {
+  .journey {
+    --stack: 1;
+    --stack-top: 104px; --stack-gap: 16px; --stack-bottom: 76px;
+    --img-h: 46vh; --img-wmax: calc(100vw - 32px); --measure: calc(100vw - 32px);
+    --gap-in: 0px; --gap-out: 32px; --seam-w: 36vw;
+  }
+  .j-img { align-items: flex-start; padding-top: var(--stack-top); }
+  .j-words.is-under {
+    align-items: flex-start;
+    padding-top: calc(var(--stack-top) + min(var(--img-h), calc(var(--img-wmax) / var(--ar, 1.75))) + var(--stack-gap));
+    padding-bottom: var(--stack-bottom);
+  }
+  .j-words.is-under .j-text { max-height: 100%; }
+  /* the words' slot lies over its image's column: only the picture and the text take a tap */
+  .j-img, .j-words.is-under { pointer-events: none; }
+  .j-img img, .j-words.is-under .j-text { pointer-events: auto; }
+  /* a chain's end stands on its own, narrow, so the seam's resting place shows it whole: the end,
+     the word, and the new chain's first image at the right edge */
+  .j-end { padding-right: var(--s2); }
+  .j-seam-in { max-width: calc(var(--seam-w) - 2 * var(--s1)); }
+  .j-end-in { width: 40vw; }
+}
+/* phone, landscape (and any short screen): the same line, set for 390px of height: the words at
+   19px on a 34ch measure (24px gave 4-line columns, three of them), the image under the hint */
+@media (max-height: 500px) and (orientation: landscape) {
+  .journey { --img-h: 56vh; --col-h: 62vh; --words: 19px; --measure: 34ch; --gap-in: 6vw; --gap-out: 3vw; --seam-w: 30vw; }
+  .j-hint { top: 56px; }
+  .j-end-in { font-size: 16px; }
+  .j-foot { padding-top: var(--s1); padding-bottom: max(var(--s2), env(safe-area-inset-bottom)); }
 }
 /* motion: a tap on an image is answered by the road ahead leaving (chains.js), not by a grey flash */
 .j-img { -webkit-tap-highlight-color: transparent; }

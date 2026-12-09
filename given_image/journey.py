@@ -135,10 +135,12 @@ class ArchiveIndex:
             self._drop_words(old)
         if not raw or raw.get("seed") not in raw.get("nodes", {}):
             return
+        vis = self.store.visible_nodes(raw)
+        if raw.get("hidden") or raw["seed"] not in vis:
+            return  # a hidden chain (or one whose seed is hidden) is not in the journey at all
         c = ChainIx()
         c.id, c.title, c.status = raw["id"], raw.get("title") or "", raw.get("status", "open")
         c.created_at, c.seed, c.mtime = raw.get("created_at", 0), raw["seed"], mtime
-        vis = self.store.visible_nodes(raw)
         c.nodes = {nid: {"id": nid, "parent": n.get("parent"), "depth": n.get("depth", 0),
                          "prompt": n.get("prompt"), "created_at": n.get("created_at", 0)}
                    for nid, n in vis.items()}
@@ -210,11 +212,13 @@ class ArchiveIndex:
                 "being_described": (not kids) and (c.id, nid) in live}
 
     def meta(self, c: ChainIx, steps: int) -> dict:
+        # rev: the chain file's mtime as the index last read it; a reader waiting at the chain's end
+        # polls with it and gets {"same": true} while nothing has changed (journey(..., rev=))
         return {"id": c.id, "title": c.title, "status": c.status, "created_at": c.created_at,
-                "seed": c.seed, "steps": steps}
+                "seed": c.seed, "steps": steps, "rev": c.mtime}
 
     def journey(self, cid: str, frm: str | None, direction: str = "fwd", limit: int = 24,
-                via: str | None = None, live: set = frozenset()) -> dict | None:
+                via: str | None = None, live: set = frozenset(), rev: float | None = None) -> dict | None:
         self.fresh()
         c = self.chains.get(cid)
         if not c:
@@ -222,6 +226,9 @@ class ArchiveIndex:
         frm = frm or c.seed
         if frm not in c.nodes:
             return None
+        if rev is not None and rev == c.mtime and direction == "fwd" and frm not in c.next:
+            # the end has not moved: only whether someone holds it now (a lease) can have changed
+            return {"same": True, "rev": c.mtime, "being_described": (c.id, frm) in live}
         limit = max(1, min(int(limit or 24), 400))
         path: list[str] = []
         if direction == "back":
@@ -243,7 +250,8 @@ class ArchiveIndex:
                 "path": [self.item(c, nid, live) for nid in path]}
 
     def elsewhere(self, cid: str, nid: str | None, seen: list[str], forks: set[str],
-                  at_end: bool = False, rng=random) -> dict | None:
+                  at_end: bool = False, read: str | None = None, avoid: str | None = None,
+                  rng=random) -> dict | None:
         """Where a click (or a chain's end) takes the reader, in the plan's order (2.4):
         the other path at a fork; else another chain through the rarest word just read;
         else a chain not visited yet (least recently visited when every chain has been)."""
@@ -273,11 +281,18 @@ class ArchiveIndex:
         words = []
         if c and n:
             src = n["prompt"] if n["prompt"] else None
+            # read: the words the reader had in front of them, if they are the next words after nid
+            # (on a phone a panel shows an image with the words written about it under it)
+            if read and read in c.kids.get(nid, ()) and c.nodes[read]["prompt"]:
+                src = c.nodes[read]["prompt"]
             if not src and c.next.get(nid):
                 src = c.nodes[c.next[nid]]["prompt"]  # a seed: the words that come next
             words = sorted(words_of(src), key=lambda w: self.df.get(w, 0))
         cap = max(8, 0.05 * self.n_desc)
         rare = [w for w in words if 0 < self.df.get(w, 0) <= cap]
+        if avoid in rare and len(rare) > 1:  # the word that brought you here: another one first
+            rare.remove(avoid)
+            rare.append(avoid)
         for w in rare:
             hits = [x for x in self.post.get(w, {}) if x != cid and x not in seen_order]
             if hits:

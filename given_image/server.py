@@ -354,7 +354,8 @@ def api_journey_elsewhere():
     seen = [s for s in (request.args.get("seen") or "").split(",") if s][-1000:]
     forks = {s for s in (request.args.get("forks") or "").split(",") if s}
     out = archive_ix.elsewhere(request.args.get("cid", ""), request.args.get("nid") or None, seen, forks,
-                               at_end=request.args.get("at") == "end")
+                               at_end=request.args.get("at") == "end", read=request.args.get("read") or None,
+                               avoid=request.args.get("avoid") or None)
     if not out:
         abort(404, "The archive is empty.")
     return jsonify(out)
@@ -366,7 +367,8 @@ def api_journey(cid):
     direction = "back" if request.args.get("dir") == "back" else "fwd"
     out = archive_ix.journey(cid, request.args.get("from") or None, direction,
                              request.args.get("limit", 24, type=int) or 24,
-                             via=request.args.get("via") or None, live=_live_ends())
+                             via=request.args.get("via") or None, live=_live_ends(),
+                             rev=request.args.get("rev", type=float))
     if not out:
         if request.args.get("soft"):  # a permalink to a place that is gone: no error in the console
             return jsonify({"missing": True})
