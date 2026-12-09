@@ -116,6 +116,7 @@ function flip(targets, change, options = HAND) {
   if (!m) return;
   targets.forEach((t, i) => flipFrom(t, before[i], options));
 }
+const flipping = new WeakMap();  // element -> its current FLIP animation
 function flipFrom(target, before, options = HAND) {
   const m = motion();
   if (!m || !before || !before.width) return;
@@ -124,8 +125,27 @@ function flipFrom(target, before, options = HAND) {
   const dx = before.left - after.left, dy = before.top - after.top;
   const s = target.tagName === "IMG" ? before.width / after.width : 1;  // text never scales
   if (Math.abs(dx) < 1 && Math.abs(dy) < 1 && Math.abs(s - 1) < 0.01) return;
+  const start = `translate(${dx}px, ${dy}px) scale(${s})`;
   target.style.transformOrigin = "top left";
+  // Held at the start inline, so a delayed move (a stagger) never shows its end place first.
+  target.style.transform = start;
   // Explicit end values: Motion can't interpolate to "none", which left elements stuck.
-  const a = m.animate(target, { transform: [`translate(${dx}px, ${dy}px) scale(${s})`, "translate(0px, 0px) scale(1)"] }, options);
-  a.finished.then(() => { target.style.transform = ""; target.style.transformOrigin = ""; }).catch(() => {});
+  const a = m.animate(target, { transform: [start, "translate(0px, 0px) scale(1)"] }, options);
+  flipping.set(target, a);
+  const done = () => { if (flipping.get(target) === a) { flipping.delete(target); target.style.transform = ""; target.style.transformOrigin = ""; } };
+  a.finished.then(done, done);
+  return a;
+}
+
+// Words or a reading come to rest: an opacity fade only (text never moves or scales here).
+// Held at 0 inline during a delay, so it never shows before its turn. Nothing under reduced motion.
+function settleIn(targets, { duration = MOTION.settle, delay = 0 } = {}) {
+  const m = motion();
+  if (!m) return;
+  for (const t of [].concat(targets).filter(Boolean)) {
+    t.style.opacity = "0";
+    const a = m.animate(t, { opacity: [0, 1] }, { duration, delay, ease: ease("cross") });
+    const done = () => { t.style.opacity = ""; };
+    a.finished.then(done, done);
+  }
 }

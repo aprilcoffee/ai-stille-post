@@ -17,7 +17,7 @@ import os
 import secrets
 import sys
 import zipfile
-from functools import wraps
+from functools import lru_cache, wraps
 from pathlib import Path
 
 from dotenv import load_dotenv
@@ -185,7 +185,24 @@ def img_node(cid, nid):
         abort(404)
     if nid not in store.visible_nodes(chain) and not is_admin():
         abort(404)
-    return send_file(store.node_image(cid, nid), mimetype="image/png")
+    path = store.node_image(cid, nid)
+    w = request.args.get("w", type=int)
+    if w in THUMB_WIDTHS:  # additive: a smaller copy (the archive measures images at 96px wide)
+        return send_file(io.BytesIO(_thumb(str(path), path.stat().st_mtime, w)), mimetype="image/png",
+                         max_age=86400)
+    return send_file(path, mimetype="image/png")
+
+
+THUMB_WIDTHS = (96,)
+
+
+@lru_cache(maxsize=1024)
+def _thumb(path: str, mtime: float, w: int) -> bytes:
+    img = Image.open(path).convert("RGB")
+    img = img.resize((w, max(1, round(img.height * w / img.width))), Image.LANCZOS)
+    buf = io.BytesIO()
+    img.save(buf, "PNG")
+    return buf.getvalue()
 
 
 @app.get("/draft/<did>.png")
@@ -232,7 +249,13 @@ def api_generate():
         abort(502, str(e))
     try:
         given_png = store.node_image(x["chain"], x["node"]).read_bytes()
-        scores = embed_score.score(prompt, png, given_png)
+        # to_seed (additive): similarity of the new image to the chain's seed image
+        chain = store.load_chain(x["chain"])
+        seed_id = chain and chain.get("seed")
+        seed_png = (given_png if seed_id == x["node"]
+                    else store.node_image(x["chain"], seed_id).read_bytes()) if seed_id else None
+        scores = embed_score.score(prompt, png, given_png, seed_png=seed_png,
+                                   seed_key=f"{x['chain']}/{seed_id}" if seed_id else None)
     except Exception as e:
         print(f"[score] failed: {e}")
         scores = None

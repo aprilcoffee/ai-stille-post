@@ -8,6 +8,9 @@ For every generation we compute, with one forward pass:
   similarity  cosine similarity between the generated image and the image the
               participant was given (how far this step drifted, in the
               machine's eyes).
+  to_seed     cosine similarity between the generated image and the chain's
+              seed image (how far the chain has drifted so far). Only when the
+              caller passes the seed; its embedding is cached per seed_key.
 
 Settings (environment / .env):
   SCORER=siglip2 (default) | off | fake
@@ -34,6 +37,7 @@ MODE = os.environ.get("SCORER", "siglip2").lower()
 _lock = threading.Lock()
 _model = _processor = _device = None
 _failed = False
+_seed_embs: dict = {}   # seed_key -> normalised image embedding of that chain's seed
 
 
 def enabled() -> bool:
@@ -71,13 +75,19 @@ def preload_in_background() -> None:
         threading.Thread(target=_load, daemon=True).start()
 
 
-def score(prompt: str, generated_png: bytes, given_png: bytes | None) -> dict | None:
-    """Return {"match": 0..1, "similarity": -1..1 or None}, or None if scoring is off."""
+def score(prompt: str, generated_png: bytes, given_png: bytes | None,
+          seed_png: bytes | None = None, seed_key: str | None = None) -> dict | None:
+    """Return {"match": 0..1, "similarity": -1..1 or None[, "to_seed": -1..1]},
+    or None if scoring is off. to_seed is added only when seed_png is given."""
     if not enabled():
         return None
     if MODE == "fake":
         h = zlib.crc32(prompt.encode())
-        return {"match": round((h % 1000) / 1000, 3), "similarity": round(((h >> 10) % 1000) / 1000, 3)}
+        out = {"match": round((h % 1000) / 1000, 3), "similarity": round(((h >> 10) % 1000) / 1000, 3)}
+        if seed_png is not None:
+            # plausible, not measured: SigLIP 2 to-seed values in the demo run from about .5 to .85
+            out["to_seed"] = round(0.5 + ((h >> 20) % 350) / 1000, 3)
+        return out
     _load()
     if _model is None:
         return None
@@ -88,6 +98,10 @@ def score(prompt: str, generated_png: bytes, given_png: bytes | None) -> dict | 
     images = [Image.open(io.BytesIO(generated_png)).convert("RGB")]
     if given_png:
         images.append(Image.open(io.BytesIO(given_png)).convert("RGB"))
+    cached_seed = _seed_embs.get(seed_key) if seed_key else None
+    embed_seed = seed_png is not None and cached_seed is None
+    if embed_seed:
+        images.append(Image.open(io.BytesIO(seed_png)).convert("RGB"))
     inputs = _processor(text=[prompt], images=images, padding="max_length",
                         max_length=64, truncation=True, return_tensors="pt").to(_device)
     with torch.no_grad():
@@ -95,5 +109,11 @@ def score(prompt: str, generated_png: bytes, given_png: bytes | None) -> dict | 
     match = torch.sigmoid(out.logits_per_image[0, 0]).item()
     emb = out.image_embeds / out.image_embeds.norm(dim=-1, keepdim=True)
     similarity = float(emb[0] @ emb[1]) if given_png else None
-    return {"match": round(match, 4),
-            "similarity": None if similarity is None else round(similarity, 4)}
+    result = {"match": round(match, 4),
+              "similarity": None if similarity is None else round(similarity, 4)}
+    if seed_png is not None:
+        seed_emb = emb[-1].detach() if embed_seed else cached_seed
+        if embed_seed and seed_key:
+            _seed_embs[seed_key] = seed_emb
+        result["to_seed"] = round(float(emb[0] @ seed_emb.to(emb.device)), 4)
+    return result

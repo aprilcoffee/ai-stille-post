@@ -50,7 +50,6 @@ document.getElementById("btn-clear").onclick = async () => {
 document.getElementById("export").href = withToken("/api/admin/export.zip");
 document.getElementById("screen-link").href = withToken("/screen");
 
-document.body.classList.remove("compact");
 document.documentElement.style.setProperty("--node", "144px");
 document.getElementById("detail").addEventListener("click", (e) => { if (e.target.id === "detail") e.target.close(); });
 initAddresses();

@@ -2,7 +2,8 @@
    Three voices, three faces: what people write is set in a serif (Newsreader),
    what the machine reads or does in a monospace (IBM Plex Mono), and the
    interface, kept small and plain, in IBM Plex Sans. Ultramarine is reserved
-   for the machine: it only ever marks a SigLIP score.
+   for the machine's number at the moment of making (deciding stage); in the archive the
+   numbers are stone mono, and ultramarine marks only the turn's number.
    Corners are square and buttons are plain blocks: this is a record, not a product. */
 :root {
   --paper: #fafaf8;
@@ -216,95 +217,142 @@ button:disabled { opacity: 0.35; cursor: default; }
 }
 
 /* ---------- chains view ----------
-   Read view: each chain is a thread read top to bottom. The margin (chain-head) holds the
-   title, the seed pinned small and a line drawing of the chain's shape; it stays in view
-   while the thread scrolls past, so every image is seen against where the chain began.
-   Each line of the thread: [step · similarity] [the words, whole] [the image they made].
-   Human words are never clamped or masked here. */
-.chains-page { padding: 0 var(--s4) var(--s8); }
+   Read view: each chain is a thread read top to bottom. The margin (chain-head) holds the seed
+   pinned small, the title and the ruler (the chain's drift from the seed, one tick per step);
+   it stays in view while the thread scrolls past, so every image is seen against where the
+   chain began and the whole chain is seen at once. Each line of the thread:
+   [step · similarity] [the words, whole] [the image they made]. The images form one column
+   at a common left edge, so they can be compared down the page; at large sizes that column
+   grows (the words keep their measure). Human words are never clamped or masked here. */
+.chains-page { padding: 0 var(--s4) var(--s8); max-width: 1880px; margin: 0 auto; }
 .chains-intro {
   padding: var(--s3) 0 var(--s4); border-bottom: 1px solid var(--hairline);
   display: grid; gap: var(--s2);
 }
 .chains-intro p { font-size: 15px; line-height: 1.55; color: var(--stone); max-width: 62ch; margin: 0; }
-.chains-intro .intro-note { font-size: var(--t-xs); }
 .chains-tools { display: flex; justify-content: space-between; align-items: baseline; gap: var(--s2) var(--s4); flex-wrap: wrap; font-size: var(--t-s); color: var(--stone); margin-top: var(--s1); }
 .chain-list { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: var(--s1) var(--s3); }
 .chain-list a { color: var(--stone); text-decoration: none; }
 .chain-list a:hover { color: var(--ink); text-decoration: underline; }
 /* the view switch is two words, not a control panel */
-.view-links { display: inline-flex; gap: var(--s1); align-items: baseline; font-size: var(--t-s); white-space: nowrap; }
-.view-links .link { font-size: var(--t-s); text-decoration: none; }
-.view-links .link[aria-pressed="true"] { color: var(--ink); text-decoration: underline; cursor: default; }
 .page-foot { margin: var(--s6) 0 0; font-size: var(--t-xs); color: var(--stone); }
 
 .chain {
-  display: grid; grid-template-columns: 200px minmax(0, 1fr); gap: var(--s3) var(--s6);
+  --margin: 160px;
+  display: grid; grid-template-columns: var(--margin) minmax(0, 1fr); gap: var(--s3) var(--s6);
   padding: var(--s4) 0 var(--s6); border-bottom: 1px solid var(--hairline);
 }
 .chain-head .head-inner { position: sticky; top: var(--s3); display: grid; gap: var(--s2); justify-items: start; }
 .chain-head h2 { font: 400 var(--t-xl)/1.2 var(--serif); margin: 0 0 4px; }
 .chain-head p { margin: 0; font-size: var(--t-xs); color: var(--stone); }
-.chain-head .seed-pin { width: 120px; height: 120px; object-fit: cover; background: var(--hairline); }
+.chain-head .seed-pin { width: 96px; height: 96px; object-fit: cover; background: var(--hairline); }
 .chain-head .admin { display: grid; gap: var(--s1); justify-items: start; }
 .chain.closed .chain-head h2 { color: var(--stone); }
-.tree-index { display: block; overflow: visible; }
-.tree-index path { fill: none; stroke: var(--stone); stroke-width: 1; vector-effect: non-scaling-stroke; }
+.chain-head .to-end a { color: var(--stone); font-size: var(--t-xs); }
+
+/* the ruler: hairlines only. No axis, no grid, no fill. The svg is stretched to the height
+   the margin can give, so the whole chain is in view; strokes keep 1px whatever the stretch. */
+.ruler-fig { margin: var(--s1) 0 0; width: 100%; }
+.ruler { position: relative; width: calc(132px + 14px); margin-left: -14px;
+         height: clamp(64px, calc(var(--steps) * 11px), calc(100vh - 330px)); }
+.ruler svg, .ruler-strip svg { display: block; width: 100%; height: 100%; overflow: visible; }
+.ruler line, .ruler path, .ruler-strip line { vector-effect: non-scaling-stroke; fill: none; shape-rendering: crispEdges; }
+.r-base { stroke: var(--hairline); stroke-width: 1; }
+.r-tick { stroke: var(--stone); stroke-width: 1; }
+.r-tick.is-turn { stroke: var(--ink); }
+.r-lock { stroke: var(--ink); stroke-width: 1; }
+/* the turn: a notch cut into the left of the baseline */
+.r-notch { position: absolute; width: 0; height: 0; transform: translate(-6px, -3.5px);
+           border-style: solid; border-width: 3.5px 0 3.5px 5px; border-color: transparent transparent transparent var(--ink); }
+/* the step being read: one short ink rule across the column, set by markRuler() */
+.ruler .r-now { position: absolute; width: 12px; height: 0; border-top: 1.5px solid var(--ink); transform: translateY(-0.75px); }
+.ruler-strip { display: none; }
+/* the ticks as links (the chain's table of contents): invisible hit rows over the ticks; the
+   focused one shows a ring, the hovered one darkens its row */
+.r-links { list-style: none; margin: 0; padding: 0; position: absolute; inset: 0; }
+.r-links li { display: contents; }
+.r-link { position: absolute; display: block; }
+.r-link:hover { background: rgba(20, 20, 18, 0.05); }
+.r-link:focus-visible { outline: 1.5px solid var(--ink); outline-offset: 0; }
+.ruler-strip .r-link { top: -8px; bottom: -6px; }
+.ruler-legend { margin-top: var(--s1); font: 400 10.5px/1.45 var(--mono); color: var(--stone); letter-spacing: 0.01em; display: grid; gap: 2px; }
+.ruler-legend .legend-2 { color: #a9a9a2; }
+.ruler-fig.unmeasured .ruler { display: none; }
 
 /* the thread */
 .thread { list-style: none; margin: 0; padding: 0; }
 .tline {
-  display: grid; grid-template-columns: 6.5em minmax(0, 34em) auto; gap: 0 var(--s4);
-  align-items: start; padding: var(--s3) 0; border-top: 1px solid var(--hairline);
+  --pic: calc(220px * var(--k, 1));
+  display: grid; grid-template-columns: 7.5em minmax(0, 32em) minmax(var(--pic), 1fr); gap: 0 var(--s4);
+  align-items: start; padding: var(--s3) 0; border-top: 1px solid var(--hairline); position: relative;
 }
 .tline:first-child { border-top: none; padding-top: 0; }
-.tline .meta { margin: 4px 0 0; font: 400 var(--t-xs)/1.4 var(--mono); color: var(--stone); font-variant-numeric: tabular-nums; }
-.tline .meta .num { color: var(--machine); }
-.tline .words { margin: 0; font: 400 20px/1.5 var(--serif); color: var(--ink); overflow-wrap: anywhere; }
-.tline .seed-words, .tline .next-words { font: 400 var(--t-s)/1.5 var(--sans); color: var(--stone); }
-.tline .pic { --pic: calc(220px * var(--k, 1)); width: var(--pic); }
-.tline.end .pic { --pic: calc(300px * var(--k, 1)); }
-.tline .pic button.thumb { all: unset; cursor: zoom-in; display: block; }
+.tline .meta { grid-column: 1; white-space: nowrap; margin: 5px 0 0; font: 400 var(--t-xs)/1.4 var(--mono); color: var(--stone); font-variant-numeric: tabular-nums; }
+.tline .words { grid-column: 2; margin: 0; font: 400 20px/1.5 var(--serif); color: var(--ink); overflow-wrap: anywhere; }
+.tline .next-words { font: 400 var(--t-s)/1.5 var(--sans); color: var(--stone); }
+.tline .pic { grid-column: 3; width: 100%; max-width: var(--pic-max, 340px); }
+.tline.end .pic { max-width: var(--end-max, 420px); }
+.tline .pic button.thumb { all: unset; cursor: zoom-in; display: block; width: 100%; }  /* a button shrinks to its content unless told */
 .tline .pic button.thumb:focus-visible { outline: 2px solid var(--ink); outline-offset: 3px; }
-.tline .pic img { width: 100%; height: auto; max-height: var(--pic); object-fit: contain; object-position: left top; background: var(--hairline); }
+/* until an image loads it holds the demo's usual format, so lazy loading does not move the page */
+.tline .pic img { width: 100%; height: auto; aspect-ratio: auto 1344 / 768; background: var(--hairline); }
 .tline .admin { grid-column: 2; margin-top: var(--s1); }
 .tline.is-hidden .pic img { opacity: 0.15; }
-.tline .waiting { width: calc(var(--pic) * 0.6); height: calc(var(--pic) * 0.6); }
+.tline .waiting { width: 60%; aspect-ratio: 16 / 9; }
+/* the seed line: only the image, at the head of the image column, with a one-line mono label */
+.tline.seed .seed-label { margin: var(--s1) 0 0; font: 400 var(--t-xs)/1.4 var(--mono); color: var(--stone); }
 .thread-branch { margin-top: var(--s4); padding-top: var(--s3); border-top: 1px solid var(--stone); }
 .branch-head { display: flex; gap: var(--s2); align-items: center; margin: 0 0 var(--s3); font-size: var(--t-s); color: var(--stone); }
 .branch-head img { width: 48px; height: 48px; object-fit: cover; }
+/* the machine's number, in the archive, is a stone mono figure; only the turn's is ultramarine */
+.tline .meta .num { color: var(--stone); }
+.tline.turn > .meta .num { color: var(--machine); }
+/* the turn: a notch in the left margin of the line, the same mark as on the ruler */
+.tline.turn::before { content: ""; position: absolute; left: -20px; top: calc(var(--s3) + 9px);
+  border-style: solid; border-width: 4px 0 4px 6px; border-color: transparent transparent transparent var(--ink); }
+.tline.turn:first-child::before { top: 9px; }
 
+/* 1280-1599: words 20px on 32em; image column 220-340px. 1600 and up: the image column grows,
+   so two images seen one above the other can be compared; the words keep their measure. */
 @media (min-width: 1600px) {
-  .tline { grid-template-columns: 7em minmax(0, 36em) auto; gap: 0 var(--s6); }
+  .chains-page { max-width: 1760px; }
+  .chain { --margin: 176px; }
+  .ruler { height: clamp(64px, calc(var(--steps) * 13px), calc(100vh - 330px)); }
+  .tline { grid-template-columns: 8em minmax(0, 34em) minmax(360px, 1fr); gap: 0 var(--s6); --pic-max: 640px; --end-max: 720px; }
   .tline .words { font-size: 22px; }
+  .tline.turn::before { left: -28px; }
 }
 @media (max-width: 1100px) {
-  .tline { grid-template-columns: 5.5em minmax(0, 1fr) auto; gap: 0 var(--s3); }
-  .tline .pic { --pic: 200px; } .tline.end .pic { --pic: 240px; }
+  .tline { grid-template-columns: 7.5em minmax(0, 1fr) minmax(200px, 30%); gap: 0 var(--s3); }
+  .tline .pic { --pic-max: 260px; }
 }
 @media (max-width: 720px) {
   .chains-page { padding: 0 var(--s2) var(--s6); }
   .chain { grid-template-columns: 1fr; gap: var(--s2); padding-top: var(--s3); }
-  /* on a phone the margin becomes a thin band that stays at the top: the seed, small, and the title */
+  /* on a phone the margin becomes a thin band that stays at the top: the seed, small, the title,
+     and the ruler lying down as a strip of upright ticks */
   .chain-head { position: sticky; top: 0; z-index: 2; background: var(--paper); padding: var(--s1) 0; border-bottom: 1px solid var(--hairline); }
-  .chain-head .head-inner { position: static; grid-template-columns: auto 1fr; align-items: center; gap: var(--s2); }
-  .chain-head .seed-pin { width: 48px; height: 48px; }
-  .chain-head h2 { font-size: var(--t-l); }
-  .tree-index { display: none; }
+  .chain-head .head-inner { position: static; grid-template-columns: 48px minmax(0, 1fr); align-items: center; gap: 0 var(--s2); }
+  .chain-head .head-inner > div:not(.admin) { display: flex; align-items: baseline; gap: var(--s2); min-width: 0; }
+  .chain-head .head-inner > div > p:not(.to-end) { display: none; }
+  .chain-head .seed-pin { width: 48px; height: 48px; grid-row: span 2; }
+  .chain-head h2 { font-size: 18px; margin: 0; white-space: nowrap; }
+  .ruler-fig { grid-column: 2; margin: 2px 0 0; }
+  .ruler { display: none; }
+  .ruler-strip { display: block; position: relative; height: 13px; width: 100%; }
+  .ruler-strip .r-now { position: absolute; height: 5px; width: 0; border-left: 1.5px solid var(--ink); transform: translateX(-0.75px); }
+  .ruler-legend { margin-top: 3px; font-size: 9.5px; }
+  .ruler-legend .legend-2 { display: none; }
+  .ruler-fig.unmeasured .ruler-strip { display: none; }
   .chain-head .admin { grid-column: 1 / -1; }
   .tline { grid-template-columns: 1fr; gap: var(--s1); }
+  .tline .meta, .tline .words, .tline .pic, .tline .admin { grid-column: 1; }
   .tline .words { font-size: 18px; }
-  .tline .pic, .tline.end .pic { --pic: min(72vw, 300px); margin-top: var(--s1); }
-  .tline .admin { grid-column: 1; }
+  .tline .pic, .tline.end .pic { max-width: none; margin-top: var(--s1); }
+  .tline.turn::before { left: -14px; top: calc(var(--s3) + 5px); }
 }
 
 /* Images only: the old horizontal tree, small, opening at the seed */
-.tree { display: none; overflow-x: auto; padding-bottom: var(--s1); padding-right: var(--s3); scrollbar-width: thin; }
-.compact .thread-view { display: none; }
-.compact .tree { display: block; }
-.compact .chain-head .seed-pin, .compact .tree-index { display: none; }
-.compact .chain { padding: var(--s3) 0; }
-@media (max-width: 720px) { .compact .chain-head { position: static; border: none; } }
 
 /* a run of steps goes left to right; a split stacks its branches */
 .branch { display: flex; align-items: flex-start; }
@@ -333,8 +381,9 @@ button:disabled { opacity: 0.35; cursor: default; }
 
 /* ---------- one step (detail) ----------
    An address, not a lightbox: a bar with where you are and the walk along the chain, then the
-   image the writer was given and the image their words made at the same size, then the words,
-   whole, then the measurement as a metadata line. (Round 1 interaction: structure; restyle freely.) */
+   step in the order of the act: the image this person was given | the words they wrote | the
+   image their words made. Both images at the same size, the words between them at reading size;
+   on a phone the three stack in the same order. */
 dialog.detail { border: none; padding: 0; width: 100vw; height: 100vh; max-width: none; max-height: none; margin: 0; background: var(--paper); color: var(--ink); overflow: auto; }
 dialog.detail::backdrop { background: var(--paper); }
 .detail-bar {
@@ -343,51 +392,77 @@ dialog.detail::backdrop { background: var(--paper); }
   padding: var(--s2) var(--s4); border-bottom: 1px solid var(--hairline); font-size: var(--t-s);
 }
 .detail-bar .where { margin: 0; color: var(--stone); }
+.detail-bar .where:focus { outline: none; }
 .detail-bar .d-step { color: var(--ink); }
-.detail-bar .d-addr { margin-left: var(--s2); font: 400 var(--t-xs)/1 var(--mono); color: var(--stone); text-decoration: none; }
+.detail-bar .d-addr { margin-left: var(--s2); font: 400 var(--t-xs)/1 var(--mono); color: var(--stone); text-decoration: none; border: none; }
+.detail-bar .d-addr:hover { text-decoration: underline; }
 .d-nav { display: flex; gap: var(--s3); align-items: baseline; }
 .d-nav .link { font-size: var(--t-s); padding: 6px 0; }
 .d-nav .link[disabled] { opacity: 1; text-decoration: none; color: var(--stone); }
 .d-nav .detail-close { color: var(--ink); }
-.detail-body { max-width: 1400px; margin: 0 auto; padding: var(--s4) var(--s4) var(--s6); }
-.d-pair { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--s4); align-items: start; }
-.detail-body.is-seed .d-pair { grid-template-columns: minmax(0, 1fr); max-width: 700px; }
+.detail-body {
+  --img: min(56vh, 600px);
+  max-width: 1800px; margin: 0 auto; padding: var(--s4) var(--s4) var(--s6);
+  min-height: calc(100vh - 56px); align-content: center;
+  display: grid; grid-template-columns: minmax(0, 1fr) minmax(16em, 22em) minmax(0, 1fr); gap: var(--s4) var(--s6); align-items: start;
+}
+.detail-body.is-seed { grid-template-columns: minmax(16em, 22em) minmax(0, 1fr); max-width: 1200px; }
 .d-fig { margin: 0; }
-.d-fig img { width: 100%; height: auto; max-height: min(62vh, 640px); object-fit: contain; object-position: left top; }
+.d-fig img { width: 100%; height: auto; max-height: var(--img); object-fit: contain; object-position: left top; }
 .d-fig figcaption { margin-top: var(--s1); font: 400 var(--t-xs)/1.4 var(--mono); color: var(--stone); }
-.detail-body blockquote { font: 400 clamp(24px, 2.2vw, 40px)/1.35 var(--serif); margin: var(--s4) 0 var(--s2); max-width: 34em; letter-spacing: -0.005em; overflow-wrap: anywhere; }
+.d-text { display: grid; gap: var(--s3); align-content: start; }
+.detail-body blockquote { margin: 0; font: 400 clamp(22px, 1.45vw, 28px)/1.4 var(--serif); letter-spacing: -0.005em; overflow-wrap: anywhere; }
+.detail-body.long blockquote { font-size: clamp(20px, 1.25vw, 24px); }
 .detail-body .seed-note { font: 400 var(--t-m)/1.5 var(--sans); color: var(--stone); }
-.d-meta { font: 400 var(--t-xs)/1.5 var(--mono); color: var(--stone); margin: 0; }
-.d-meta .rating-value { margin-right: 0.6em; }
-.d-branches { font-size: var(--t-s); color: var(--stone); margin: var(--s2) 0 0; }
+.d-meta { font: 400 var(--t-xs)/1.5 var(--mono); color: var(--stone); margin: 0; display: grid; gap: 2px; }
+.d-meta .rating-value, .d-meta .num { color: var(--stone); margin-right: 0.6em; font-variant-numeric: tabular-nums; }
+.d-branches { font-size: var(--t-s); color: var(--stone); margin: 0; }
+@media (min-width: 1600px) { .detail-body { grid-template-columns: minmax(0, 1fr) minmax(18em, 24em) minmax(0, 1fr); --img: min(64vh, 720px); } }
+@media (max-width: 960px) {
+  .detail-body, .detail-body.is-seed { grid-template-columns: minmax(0, 1fr); gap: var(--s3); max-width: 720px; min-height: 0; align-content: start; }
+  .detail-body .d-fig img { max-height: none; }
+}
 @media (max-width: 720px) {
   .detail-bar { padding: var(--s1) var(--s2); }
   .detail-bar .d-addr { display: none; }
   .d-nav { width: 100%; justify-content: space-between; }
-  .detail-body { padding: var(--s2) var(--s2) var(--s6); }
-  .d-pair { gap: var(--s1); }
-  .d-fig img { max-height: 40svh; }
-  .detail-body blockquote { font-size: 20px; }
+  .detail-body { padding: var(--s2) var(--s2) var(--s6); gap: var(--s2); min-height: 0; align-content: start; }
+  .detail-body blockquote, .detail-body.long blockquote { font-size: 20px; }
 }
 
-/* ---------- lock band and turn (round 1 interaction: structure; restyle freely) ----------
-   A lock is one line of the thread: N steps in which the image barely changed. Its first and
-   last words stay whole; the images are stacked like a riffled deck; a text button opens all
-   N lines in place. */
-.tline.lock .lock-body { display: grid; gap: var(--s1); }
-.lock-head { margin: 0; font: 400 var(--t-s)/1.4 var(--sans); color: var(--ink); }
-.lock-label { margin: var(--s1) 0 0; font: 400 var(--t-xs)/1.4 var(--mono); color: var(--stone); }
-.lock-toggle { justify-self: start; font-size: var(--t-s); margin-top: var(--s2); }
-.tline.lock > .lock-toggle { grid-column: 2; }
-.tline.lock .deck { position: relative; --pic: calc(220px * var(--k, 1)); height: calc(var(--pic) + (var(--n) - 1) * 6px); }
-.tline.lock .deck img { position: absolute; left: calc(var(--i) * 6px); top: calc(var(--i) * 6px); width: calc(var(--pic) - (var(--n) - 1) * 6px); height: auto; box-shadow: 0 0 0 1px var(--paper); }
-.tline.lock > .lock-steps { grid-column: 1 / -1; margin-top: var(--s3); padding-left: var(--s3); border-left: 1px solid var(--hairline); }
+/* ---------- lock band and turn ----------
+   A lock is one line of the thread, set like a printed run: the range in mono, the first and
+   last words whole at reading size, the images as a deck the size of one step's image (cards
+   offset 4px, square, no shadows). A hairline bracket in the left margin spans the band; opened,
+   the N lines are indented under it at normal size. */
+.tline.lock { grid-template-areas: "meta summary deck" "meta toggle deck" "steps steps steps"; }
+.tline.lock > .meta { grid-area: meta; display: grid; gap: 4px; white-space: normal; }
+.tline.lock .range { color: var(--ink); }
+.tline.lock .lock-measure { color: var(--stone); font-size: 11px; }
+.tline.lock::after { content: ""; position: absolute; left: -16px; top: var(--s3); bottom: var(--s3); width: 5px;
+  border: 1px solid var(--ink); border-right: none; }
+.tline.lock:first-child::after { top: 0; }
+.lock-summary { grid-area: summary; display: grid; gap: var(--s1); }
+.lock-label { margin: 0; font: 400 var(--t-xs)/1.4 var(--mono); color: var(--stone); }
+.lock-summary .words { grid-column: auto; }
+.lock-gap { margin: 0; font: 400 20px/1 var(--serif); color: var(--stone); }
+.lock-toggle { grid-area: toggle; justify-self: start; font-size: var(--t-s); margin-top: var(--s2); }
+.tline.lock .deck { grid-area: deck; position: relative; padding: 0 calc((var(--n) - 1) * 4px) calc((var(--n) - 1) * 4px) 0; }
+.tline.lock .deck img { display: block; width: 100%; height: auto; aspect-ratio: auto 1344 / 768; outline: 1px solid var(--paper); }
+.tline.lock .deck img:not(:first-child) { position: absolute; left: calc(var(--i) * 4px); top: calc(var(--i) * 4px); width: calc(100% - (var(--n) - 1) * 4px); }
+.tline.lock > .lock-steps { grid-area: steps; margin-top: var(--s3); padding-left: var(--s3); }
+.tline.lock > .lock-steps > .tline { padding-left: 0; }
 .tline.lock.is-open .lock-summary, .tline.lock.is-open .deck { display: none; }
-.chain-head .to-end a { color: var(--stone); font-size: var(--t-xs); }
+.tline.lock.is-open { grid-template-areas: "meta toggle toggle" "steps steps steps"; }
+.tline.lock.is-open > .lock-toggle { margin-top: 0; }
 .tline .meta .addr { color: inherit; text-decoration: none; }
 .tline .meta .addr:hover { text-decoration: underline; }
-.tline.turn > .meta::before { content: ""; display: block; width: 1.2em; border-top: 2px solid var(--ink); margin-bottom: 4px; }
-@media (max-width: 720px) { .tline.lock > .lock-toggle { grid-column: 1; } .tline.lock > .lock-steps { padding-left: var(--s1); } .tline.lock .deck { --pic: min(72vw, 300px); } }
+@media (max-width: 720px) {
+  .tline.lock, .tline.lock.is-open { grid-template-areas: "meta" "summary" "deck" "toggle" "steps"; }
+  .tline.lock::after { left: -10px; }
+  .tline.lock > .lock-steps { padding-left: var(--s1); }
+  .tline.lock .deck { margin-top: var(--s1); }
+}
 
 /* ---------- admin ---------- */
 .admin-page { padding: 0 var(--s4) var(--s8); }

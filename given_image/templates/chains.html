@@ -4,15 +4,9 @@
 {% block body %}
 <main class="chains-page">
   <div class="chains-intro">
-    <p>Each chain starts from a seed image and is read from the top down. On every line stand the words one person wrote about the image above, then the image made from those words alone. Nobody who wrote saw more than one image. Where two people were given the same image, the chain splits, and the branch follows the main thread.</p>
-    <p class="intro-note">The small number on each line is the image-to-image similarity between that image and the one before it, read by SigLIP&nbsp;2.</p>
+    <p>Each chain starts from a seed image and is read from the top down: on every line, the words one person wrote about the image above, then the image made from those words alone. Nobody who wrote saw more than one image.</p>
     <div class="chains-tools">
       <ul class="chain-list" id="chain-list" aria-label="Chains"></ul>
-      <span class="view-links" role="group" aria-label="View">
-        <button type="button" class="link" data-size="read" aria-pressed="true">Words and images</button>
-        <span aria-hidden="true">/</span>
-        <button type="button" class="link" data-size="compact" aria-pressed="false">Images only</button>
-      </span>
     </div>
   </div>
   <div id="chains"></div>
