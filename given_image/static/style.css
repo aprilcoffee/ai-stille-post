@@ -88,7 +88,7 @@ button:disabled { opacity: 0.35; cursor: default; }
              "Try again" (text link) and "Pass it on" (the one solid object) on one line.
    done      let go: see the hand-over below.
    Areas: given, new | score | words | act | other. */
-.given-page { max-width: 1600px; margin: 0 auto; padding: var(--s2) var(--s4) var(--s8); --ground: #f0f0eb; }
+.given-page { max-width: 2400px; margin: 0 auto; padding: var(--s2) var(--s4) var(--s8); --ground: #f0f0eb; }
 .visually-hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
 .stage { display: grid; align-items: start; --given-r: 1; }
 .plate-given { grid-area: given; }
@@ -117,8 +117,7 @@ button:disabled { opacity: 0.35; cursor: default; }
 .writing { margin-top: var(--s4); }
 /* the words: the largest type on the page, from the first letter */
 .writing textarea {
-  width: 100%; resize: none; overflow: hidden; display: block;
-  font: 400 clamp(28px, 2vw, 38px)/1.35 var(--serif); color: var(--ink);
+  width: 100%; resize: none; overflow: hidden; display: block; color: var(--ink);
   background: transparent; border: none; border-bottom: 1px solid var(--hairline);
   padding: 0 0 var(--s1); min-height: 1.35em; border-radius: 0;
   scroll-margin-bottom: 96px;  /* the caret line keeps clear of the act and the keyboard edge */
@@ -130,37 +129,65 @@ button:disabled { opacity: 0.35; cursor: default; }
 /* the act: reserves its line while looking, so the words do not move when "Make an image" appears */
 .verdict { display: flex; align-items: center; gap: var(--s2) var(--s3); flex-wrap: wrap; margin-top: var(--s3); }
 .stage.looking .verdict { min-height: 44px; }
+/* "Make an image": a typographic act in the interface voice (underlined text), not a block.
+   "Pass it on" is the one solid object in the flow. On deciding it is "Try again", a quiet link. */
+#btn-generate {
+  background: none; border: none; color: var(--ink); padding: 12px 0; min-height: 44px;
+  font: 500 var(--t-m)/1 var(--sans); letter-spacing: 0;
+  text-decoration: underline; text-underline-offset: 6px; text-decoration-thickness: 1px;
+}
+#btn-generate:hover { text-decoration-thickness: 2px; }
+#btn-generate.link { color: var(--stone); font-weight: 400; font-size: var(--t-s); padding: 0; min-height: 0; text-underline-offset: 3px; }
+#btn-generate.link:hover { color: var(--ink); text-decoration-thickness: 1px; }
 .other { margin: var(--s2) 0 0; }
 #btn-skip { font-size: var(--t-xs); }
 .row { display: flex; align-items: center; gap: var(--s2); flex-wrap: wrap; margin-top: var(--s3); }
 .row .spacer { flex: 1; }
 .row.center { justify-content: center; }
 
-/* see: two equal boxes. --given-r is the given image's format (set by participate.js); the made
-   image takes the nearest supported format, and contain keeps any difference visible as ground. */
-.stage.making, .stage.deciding {
+/* ---------- the pair grid: reading, deciding and done ----------
+   One composition for three beats, so the hand-over moves nothing that stays.
+   Wide (800px and up): the left column is what stays (the given image, and directly under it the
+   words); the right column is what goes (the made image, the machine's reading under it, then the
+   act: "Try again" and "Pass it on"). The two images stand in equal boxes on one top line:
+   --given-r is the given image's format (participate.js sets it on #work and on #done), the made
+   image is contained in the same box on the ground colour.
+   A label row (--lab) is kept on every beat. It is empty while reading and deciding; on done it
+   holds "Stays here, in the archive" and "Goes on", so nothing moves when the labels appear.
+   Done (#done .handover) is the same grid without the reading and the act; once the made image
+   has left, the closing stands in its place, top-aligned to where the image was.
+   Narrow (under 800px): the words run under both images, as before. */
+.stage.making, .stage.deciding, .handover {
   --pair-cap: min(52vh, 560px);
-  --plate-w: calc(var(--pair-cap) * var(--given-r));
-  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); column-gap: var(--s6);
-  grid-template-areas: "given new" "score score" "words words" "act act";
-  width: min(100%, calc(2 * var(--plate-w) + var(--s6)), 1200px); margin: 0 auto;
+  --plate-w: calc(var(--pair-cap) * var(--given-r, 1));
+  --pair-gap: var(--s6);
+  --pair-max: 1200px;
+  --lab: 26px;
+  display: grid; align-items: start;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); column-gap: var(--pair-gap);
+  grid-template-rows: var(--lab) auto auto auto 1fr;
+  grid-template-areas: "lab-g lab-n" "given new" "words score" "words act" "words .";
+  /* the boxes are the image's height at --pair-cap; a portrait image keeps a readable column */
+  width: min(100%, max(calc(2 * var(--plate-w) + var(--pair-gap)), 880px), var(--pair-max));
+  margin: 0 auto;
 }
+/* large screens: the comparison grows to use the height (about min(52vh, 560px) per image) */
+@media (min-width: 1600px) { .stage.making, .stage.deciding, .handover { --pair-max: 100%; } }
 .stage.making .plate-given, .stage.deciding .plate-given, .stage.making .new-block, .stage.deciding .new-block { width: 100%; }
-.stage.making .plate img, .stage.deciding .plate img, .new-block .pending {
-  width: 100%; height: auto; aspect-ratio: var(--given-r); max-height: var(--pair-cap);
+.stage.making .plate img, .stage.deciding .plate img, .new-block .pending, .handover .was, .handover .yours {
+  display: block; width: 100%; max-width: 100%; height: auto; aspect-ratio: var(--given-r, 1); max-height: var(--pair-cap);
   object-fit: contain; object-position: center; background: var(--ground);
 }
-.new-block .pending {
-  display: none; align-items: center; justify-content: center; text-align: center; padding: var(--s3);
-  outline: 1px dashed var(--stone); outline-offset: -1px; color: var(--stone); font: 400 13px/1.4 var(--mono);
-}  /* a still, empty frame: the place the image will be put. No loop, nothing that reads as loading. */
-.stage.making .new-block .pending { display: flex; }
+/* reading: the place the image will be put is the ground colour and nothing else: no frame, no
+   text, no loop (the beat is said to screen readers by #announce) */
+.new-block .pending { display: none; }
+.stage.making .new-block .pending { display: block; }
 .stage.making #draft, .stage.making .rating, .stage.making #btn-submit, .stage.making #btn-tries, .stage.making .tries { display: none; }
 .stage.making #btn-generate { visibility: hidden; }
 .stage.making .other, .stage.deciding .other { display: none; }  /* once there is an image of your own, another given image only distracts */
 
-/* the machine's reading: one mono line under both images, a measurement, not a grade */
-.rating { margin: var(--s1) 0 0; font: 400 12px/1.5 var(--mono); color: var(--stone); white-space: nowrap; }
+/* the machine's reading: one mono line under the made image, a measurement, not a grade */
+.rating { margin: var(--s1) 0 0; font: 400 12px/18px var(--mono); color: var(--stone); white-space: nowrap; }
 .rating-value { color: var(--machine); font-variant-numeric: tabular-nums; margin-right: 0.6em; }
 .rating .rl-short { display: none; }
 
@@ -168,14 +195,53 @@ button:disabled { opacity: 0.35; cursor: default; }
 .stage.making .writing textarea, .stage.deciding .writing textarea { max-width: 34em; border-bottom-color: transparent; }
 .stage.deciding .writing textarea:hover { border-bottom-color: var(--hairline); }
 .stage.deciding .writing textarea:focus { border-bottom-color: var(--ink); }
-.stage.deciding #btn-generate.link { font-size: var(--t-s); }
-.tries { display: flex; gap: var(--s1); flex-basis: 100%; }
+.tries { display: flex; gap: var(--s1); flex-basis: 100%; flex-wrap: wrap; }
 .tries img { width: 40px; height: 40px; object-fit: cover; cursor: pointer; opacity: 0.4; }
 .tries img[aria-pressed="true"] { opacity: 1; outline: 1px solid var(--ink); outline-offset: 2px; }
 
+/* ---------- done: the hand-over (the pair grid above) ----------
+   Left, what stays: the image you were given and your words, at the pixel where they were on
+   deciding. Right, what goes: your image, where it was. It leaves; the closing is then set where it
+   stood, left-aligned, its first line at the image's top. The absence is said in words in the
+   image's place, never left as an empty box. No solid object here: the ways on are text links. */
+.done { margin: 0; }
+.handover .lab-kept { grid-area: lab-g; }
+.handover .lab-going { grid-area: lab-n; }
+.handover .was { grid-area: given; }
+.handover .yours { grid-area: new; position: relative; z-index: 1; }  /* over the closing until it has gone */
+.handover .closing { grid-area: new; }
+.handover .kept-words { grid-area: words; }
+.handover-label { margin: 0; font: 400 var(--t-xs)/18px var(--sans); color: var(--stone); letter-spacing: 0.02em; white-space: nowrap; }
+.kept-words { margin: var(--s3) 0 0; padding: 0 0 var(--s1); max-width: 34em; color: var(--ink); white-space: pre-wrap; overflow-wrap: break-word; }
+.closing { text-align: left; }
+.closing h1 { font: 400 clamp(30px, 3vw, 52px)/1.1 var(--serif); margin: -0.1em 0 var(--s2); letter-spacing: -0.01em; }
+.closing p { color: var(--stone); margin: 0 0 var(--s3); max-width: 26em; }
+.closing .ways { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--s1) var(--s4); margin: 0; font-size: var(--t-s); }
+.closing .ways a, .closing .ways .link { color: var(--ink); font-size: var(--t-s); }
+.closing .ways .link:hover, .closing .ways a:hover { color: var(--stone); }
+
+/* the words: one face and one size on telling, reading, deciding and done, chosen by their
+   length (participate.js sets data-words): short ones large, past ~40 words one step smaller.
+   Never clamped, never cut. */
+.writing textarea, .kept-words { font: 400 clamp(28px, 2vw, 38px)/1.35 var(--serif); }
+[data-words="long"] .writing textarea, [data-words="long"] .kept-words { font-size: clamp(22px, 1.4vw, 26px); }
+
 @media (max-width: 1024px) {
   .stage.looking .plate-given img { max-height: 60vh; }
-  .stage.making, .stage.deciding { column-gap: var(--s3); --pair-cap: 42vh; width: min(100%, calc(2 * var(--plate-w) + var(--s3))); }
+  .stage.making, .stage.deciding, .handover { --pair-gap: var(--s3); --pair-cap: 42vh; }
+}
+@media (max-width: 799px) {
+  /* the words under both images; the reading's line is kept on every beat (reading: under the
+     empty place; done: above the words), so the words stand at the same height throughout */
+  .stage.making, .stage.deciding, .handover {
+    grid-template-rows: var(--lab) auto auto auto 1fr;
+    grid-template-areas: "lab-g lab-n" "given new" "score score" "words words" "act act";
+  }
+  .stage.making[data-scored] .new-block { padding-bottom: calc(var(--s1) + 18px); }
+  .handover .kept-words { margin-top: var(--s3); }
+  #done[data-scored] .handover .kept-words { margin-top: calc(var(--s1) + 18px + var(--s3)); }
+  .handover .closing h1 { font-size: 26px; margin-bottom: var(--s1); }
+  .handover .closing p { font-size: var(--t-s); line-height: 1.45; margin-bottom: var(--s2); }
 }
 @media (max-width: 600px) {
   .given-page { padding: var(--s1) var(--s2) var(--s6); }
@@ -188,13 +254,18 @@ button:disabled { opacity: 0.35; cursor: default; }
      the middle of the space above the words instead of leaving a void under the words */
   .given-page:has(.stage.looking) { padding-bottom: var(--s2); }
   .stage.looking { min-height: calc(100svh - 61px - var(--s2)); grid-template-rows: 1fr auto auto auto; }
-  .stage.looking .plate-given { align-self: center; }
+  /* (round 4, interaction) the image, its caption, the line to write on and the act are one block
+     at the thumb: a wide image sits just above the words, the spare height is above it, not
+     between the caption and the words */
+  .stage.looking .plate-given { align-self: end; }
   .stage.looking .writing, .stage.looking .verdict, .stage.looking .other { width: auto; }
   .writing { margin-top: var(--s3); }
   .writing textarea { font-size: 24px; }
   /* see: side by side, each about 46vw, equal boxes */
-  .stage.making, .stage.deciding { column-gap: var(--s1); --pair-cap: 40svh; width: 100%; }
-  .stage.making .writing textarea, .stage.deciding .writing textarea { font-size: 22px; }
+  .stage.making, .stage.deciding, .handover { --pair-gap: var(--s1); --pair-cap: 40svh; --lab: 22px; width: 100%; }
+  .stage.making .writing textarea, .stage.deciding .writing textarea, .kept-words { font-size: 22px; }
+  .stage[data-words="long"] .writing textarea, [data-words="long"] .kept-words { font-size: 20px; }
+  .handover-label { font-size: 11px; letter-spacing: 0; }
   /* the act stays under the thumb, clear of the home indicator */
   .stage.deciding .verdict {
     position: sticky; bottom: 0; z-index: 2; background: var(--paper);
@@ -205,56 +276,25 @@ button:disabled { opacity: 0.35; cursor: default; }
   /* with short words the act still sits at the bottom of the screen, under the thumb; the
      space is between the words and the decision, not below it */
   .given-page:has(.stage.deciding) { padding-bottom: 0; }
-  .stage.deciding { min-height: calc(100svh - 61px); grid-template-rows: auto auto auto 1fr; }
+  .stage.deciding { min-height: calc(100svh - 61px); }
   .stage.deciding .verdict { align-self: end; }
   /* wide images side by side would be 100px tall: one above the other instead, still both in
-     view with the words, in the same equal boxes */
-  .stage.making[data-format="landscape"], .stage.deciding[data-format="landscape"] {
-    grid-template-columns: minmax(0, 1fr); grid-template-areas: "given" "new" "score" "words" "act"; row-gap: var(--s1); --pair-cap: 30svh;
+     view with the words, in the same equal boxes. Done: "Goes on" is said by the closing. */
+  /* (round 4, interaction) square images too: side by side they were 170 px with a third of the
+     screen empty under the words; one above the other they are about 270 px and the act still
+     sits under the thumb */
+  .stage.making:is([data-format="landscape"], [data-format="square"]), .stage.deciding:is([data-format="landscape"], [data-format="square"]), #done:is([data-format="landscape"], [data-format="square"]) .handover {
+    grid-template-columns: minmax(0, 1fr); row-gap: var(--s1); --pair-cap: 30svh;
+    grid-template-rows: var(--lab) auto auto auto auto 1fr;
+    grid-template-areas: "lab-g" "given" "new" "score" "words" "act";
   }
-  .stage.deciding[data-format="landscape"] { grid-template-rows: auto auto auto auto 1fr; }
+  #done:is([data-format="landscape"], [data-format="square"]) .lab-going { display: none; }
   #btn-tries { order: -2; flex-basis: 100%; text-align: left; }
   .tries { order: -1; }
 }
 @media (max-width: 359px) {
   .rating .rl-long { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
   .rating .rl-short { display: inline; }
-}
-
-/* ---------- done: the hand-over ----------
-   Left, what stays: the image you were given and your words, kept in the archive. Right, what
-   goes: your image. Both images in the same box (one height, one top line), so the given image
-   is never the thumbnail of the made one. The next person is absent and is not drawn: one line
-   under the going image says so. No solid object on this page: the ways on are text links. */
-.message { max-width: 760px; margin: 8vh auto 0; text-align: center; }
-.message h1 { font: 400 clamp(30px, 3vw, 52px)/1.15 var(--serif); margin: 0 0 var(--s2); letter-spacing: -0.01em; }
-.message p { color: var(--stone); margin: 0 0 var(--s4); }
-.message.done { max-width: 1200px; margin-top: 4vh; }
-.handover {
-  --done-h: min(46vh, 480px);
-  display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: var(--s8);
-  text-align: left; margin: 0 0 var(--s6); align-items: start;
-}
-@media (min-width: 1600px) { .message.done { max-width: 1520px; } }
-.message .handover-label { margin: 0 0 var(--s2); font-size: var(--t-xs); color: var(--stone); letter-spacing: 0.02em; }
-.kept { border-right: 1px solid var(--hairline); padding-right: var(--s8); }
-.handover .was, .handover .yours { display: block; width: auto; height: auto; max-width: 100%; max-height: var(--done-h); }
-.kept-words { margin: var(--s3) 0 0; font: 400 clamp(24px, 1.9vw, 32px)/1.4 var(--serif); color: var(--ink); overflow-wrap: anywhere; max-width: 30em; }
-.message .next { margin: var(--s2) 0 0; font: 400 13px/1.5 var(--sans); color: var(--stone); }
-.closing .row { justify-content: center; gap: var(--s4); margin: 0; font-size: var(--t-s); }
-.closing .row a, .closing .row .link { color: var(--ink); font-size: var(--t-s); }
-.closing .row .link:hover, .closing .row a:hover { color: var(--stone); }
-@media (max-width: 720px) {
-  .message.done { margin-top: var(--s2); }
-  /* stacked: what stays (the given image at half the width, the words under it), then what goes,
-     set to the right half, on its way out */
-  .handover { grid-template-columns: 1fr; gap: var(--s4); margin-bottom: var(--s6); --done-h: none; }
-  .kept { border-right: none; padding-right: 0; }
-  .handover .was { width: 50%; max-width: none; }
-  .going { padding-left: 50%; }
-  .handover .yours { width: 100%; max-width: none; }
-  .kept-words { font-size: 22px; }
-  .message .next { margin-top: var(--s1); }
 }
 
 /* ---------- participate: motion (the timings are in participate.js) ----------
@@ -264,13 +304,14 @@ button:disabled { opacity: 0.35; cursor: default; }
 .writing textarea { transition: opacity var(--m-settle) var(--e-cross); }
 .given-page[data-beat="reading"] .writing textarea { opacity: 0.55; }
 .given-page[data-beat="deciding"] .writing textarea { transition-delay: calc(var(--m-arrive) * 0.5); }
-/* while the words are read, the line the reading will take is kept, so the words do not
-   jump when the made image and its reading arrive (the rating: 8px margin + one 18px line) */
-.stage.making .new-block { padding-bottom: calc(var(--s1) + 18px); }
+/* (narrow screens keep the reading's line while the words are read: see the pair grid) */
+/* let go: "Pass it on" does not grey out when pressed; it fades with the rest of the act
+   (participate.js actAside), so the press reads as letting go, not as a control switching off */
+.given-page[data-beat="letting-go"] #btn-submit:disabled,
+.given-page[data-beat="reading"] .verdict button:disabled { opacity: 1; }
 .handover .yours.gone { visibility: hidden; }
-/* what stayed on the deciding page, held where it was while it cross-fades into "Stays here" */
-.ghost { position: fixed; inset: 0; z-index: 1; pointer-events: none; }
-.ghost > * { position: fixed; margin: 0; box-sizing: border-box; max-width: none; max-height: none; }
+/* the done section holds focus only while the image leaves (participate.js); it is not a control */
+#done:focus { outline: none; }
 @media (prefers-reduced-motion: reduce) {
   .writing textarea { transition-duration: 150ms; transition-delay: 0s !important; }
 }
@@ -542,19 +583,49 @@ dialog.detail::backdrop { background: var(--paper); }
 .panel form { display: flex; gap: var(--s2); flex-wrap: wrap; align-items: center; }
 .panel input[type=text] { font: inherit; padding: 10px 12px; border: 1px solid var(--hairline); background: #fff; min-width: 280px; }
 
-/* ---------- installation screen ---------- */
+/* ---------- installation screen ----------
+   Full-bleed black. One image at a time, as large as the screen allows (contain, never cropped).
+   The words are their own layer, centred, at a large serif size that scales with the width of the
+   screen, at a reading measure; they never stand beside the image in a column. One small mono line
+   in a corner says where we are. Before the first image there is only black: an image without a
+   source, or faded out, is not drawn at all (no outline, no frame). screen.js sequences the beats
+   (inline opacity and transition); while the image is shown the words give way to it. */
 html:has(body.screen), body.screen { background: #000; color: #f2f2ee; overflow: hidden; }
-.screen-stage { position: fixed; inset: 0; background: #000; display: grid; grid-template-columns: 1fr 1fr; gap: 5vw; padding: 6vh 5vw; align-items: center; }
-.screen-stage img { width: 100%; height: 90vh; object-fit: contain; transition: opacity var(--m-arrive) var(--e-cross); }
-.screen-text .step-no { color: #8a8a84; font-size: 14px; }
-.screen-text .prompt { font: 400 clamp(26px, 2.6vw, 56px)/1.3 var(--serif); margin-top: 16px; transition: opacity var(--m-settle) var(--e-cross); }
-.screen-text .step-no, .screen-text .where { font-family: var(--mono); }
-.screen-text .where { margin-top: 32px; color: #8a8a84; font-size: 14px; }
+.screen-stage { position: fixed; inset: 0; background: #000; }
+.screen-stage img {
+  position: absolute; inset: 4vh 3vw 7vh; width: calc(100% - 6vw); height: calc(100% - 11vh);
+  object-fit: contain; object-position: center; transition: opacity var(--m-arrive) var(--e-cross);
+}
+.screen-stage img:not([src]), .screen-stage img[src=""] { visibility: hidden; }
+.screen-words {
+  position: absolute; inset: 0; display: grid; place-items: center; padding: 8vh 8vw;
+  pointer-events: none;
+}
+.screen-words .prompt {
+  margin: 0; max-width: 32em; text-wrap: pretty; overflow-wrap: break-word;
+  font: 400 clamp(22px, 2.7vw, 120px)/1.3 var(--serif); letter-spacing: -0.005em; color: #f2f2ee;
+  transition: opacity var(--m-settle) var(--e-cross);
+}
+.screen-words .prompt.long { font-size: clamp(20px, 2.1vw, 96px); line-height: 1.35; }
+/* the words come first, alone; when the image made from them is put down, they give way to it
+   (screen.js drives the opacity of the image and the words; .fade is only the first state) */
+.screen-where {
+  position: absolute; left: 3vw; bottom: 2.4vh; margin: 0;
+  font: 400 clamp(11px, 0.7vw, 26px)/1.4 var(--mono); letter-spacing: 0.02em; color: #7d7d77;  /* 5:1 on black */
+}
+#s-label:not(:empty)::after { content: " \00b7  "; }
 .fade { opacity: 0; }
 /* fade-to-loss: going away is slower than arriving and holds before it lets go */
-.screen-stage img.fade, .screen-text .prompt.fade { transition-duration: var(--m-leave); transition-timing-function: var(--e-leave); }
-
-@media (prefers-reduced-motion: reduce) {
-  .screen-stage img, .screen-text .prompt { transition: none; }
+.screen-stage img.fade, .screen-words .prompt.fade { transition-duration: var(--m-leave); transition-timing-function: var(--e-leave); }
+/* portrait screens and phones: the words take the full width less the margins */
+@media (orientation: portrait) {
+  .screen-words { padding: 8vh 7vw; }
+  .screen-words .prompt { max-width: none; font-size: clamp(22px, 4.4vw, 120px); }
+  .screen-words .prompt.long { font-size: clamp(19px, 3.5vw, 96px); }
+  .screen-stage img { inset: 6vh 4vw 8vh; width: calc(100% - 8vw); height: calc(100% - 14vh); }
+  .screen-where { left: 4vw; bottom: 3vh; font-size: clamp(11px, 1.2vw, 26px); }
 }
 
+@media (prefers-reduced-motion: reduce) {
+  .screen-stage img, .screen-words .prompt { transition: none !important; }
+}

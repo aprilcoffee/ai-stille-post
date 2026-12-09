@@ -42,6 +42,15 @@ function keepWords() {
   if (v) sessionStorage.setItem(k, v); else sessionStorage.removeItem(k);
 }
 function forgetWords(key = promptKey()) { if (key) { sessionStorage.removeItem(key); sessionStorage.removeItem(`${key}:shown`); } }
+// A request to make an image that is out: kept so a refresh while the words are read comes
+// back to the reading beat and waits for the image (polled every READ_POLL_MS) instead of
+// dropping the visitor back to writing until the next 60 s refresh.
+const MAKING_KEY = "tgi_making";
+const MAKING_KEEP_MS = 3 * 60 * 1000;  // longer than any generation; after that, back to writing
+const READ_POLL_MS = 3000;
+function readMaking() {
+  try { return JSON.parse(sessionStorage.getItem(MAKING_KEY) || "null"); } catch { return null; }
+}
 // which try is shown, so a refresh on deciding shows the same image with the same words
 function keepShown() { const k = promptKey(); if (k && selected) sessionStorage.setItem(`${k}:shown`, selected); }
 
@@ -99,7 +108,8 @@ function receive() {
 }
 // try again: the image shown goes away where it is (no carousel), with its reading.
 function clearDraft() {
-  const els = [$("draft"), $("rating")].filter((e) => !e.classList.contains("hidden"));
+  // the act goes with it (it comes back once the new image is there), instead of greying out
+  const els = [$("draft"), $("rating"), $("verdict")].filter((e) => !e.classList.contains("hidden"));
   const opts = motion() ? { duration: 400, easing: css("leave"), fill: "forwards" } : { duration: FADE_RM, easing: "linear", fill: "forwards" };
   const anims = els.map((e) => e.animate({ opacity: [1, 0] }, opts));
   return Promise.all(anims.map((a) => a.finished)).catch(() => {}).then(() => anims);
@@ -115,7 +125,7 @@ const lineageText = () => $("lineage").textContent;
 const SAY = {
   looking: () => `You are given an image. ${lineageText()}`,
   telling: () => "Writing. Enter makes an image from your words; Shift and Enter starts a new line.",
-  reading: () => "Your words are being read. They are kept as you wrote them.",
+  // reading: said by the visible status line (role=status), not a second time here
   deciding: () => "The image made from your words is here, beside the image you were given.",
   "letting-go": () => "Passing your image on.",
   // done: focus moves to the "Passed on." heading, which says it; no second announcement
@@ -141,10 +151,16 @@ function wordsEdited() {
   const d = shownDraft();
   return !!d && $("prompt").value.trim() !== (d.prompt || "").trim();
 }
+// DRAFT copy (round 4, for round 7)
+const READING_LINE = "Your words are being read. An image is being made from them alone.";
 function syncBeat() {
   setBeat(currentBeat());
   const edited = beat === "deciding" && wordsEdited();
   page.toggleAttribute("data-edited", edited);
+  // reading: one line in the interface voice under the words, in place of a spinner or a frame;
+  // it goes when the image comes
+  if (beat === "reading") setStatus(READING_LINE);
+  else if ($("status").textContent === READING_LINE) setStatus("");
   if (beat === "deciding") {
     if (edited) setStatus("These words have not made an image yet. Try again, or pass on the image shown with the words that made it.");
     else if ($("status").textContent.startsWith("These words")) setStatus("");
@@ -177,8 +193,13 @@ function setStatus(msg, isError = false) {
   $("status").textContent = msg || "";
   $("status").classList.toggle("error", isError);
 }
+// The words are sized by their length, not by the beat (style.css): one step smaller past ~40 words.
+function markLength(host, text) {
+  host.dataset.words = (text || "").trim().split(/\s+/).filter(Boolean).length > 40 ? "long" : "short";
+}
 function growTextarea() {
   const t = $("prompt");
+  markLength($("work"), t.value);
   t.style.height = "auto";
   t.style.height = `${t.scrollHeight}px`;
 }
@@ -238,6 +259,28 @@ function render(data) {
   }
 
   const tries = data.drafts;  // newest first
+  // a refresh while the words were being read: still reading until the new image is there
+  const out = readMaking();
+  if (out) {
+    const live = out.given === data.given.url && Date.now() - out.at < MAKING_KEEP_MS;
+    if (live && tries.length <= out.n) {
+      if (fresh && !busy) {
+        making = true;
+        awaitMade();
+        // the place the image will be put takes the format asked for, as after the press
+        sized($("given")).then(() => {
+          const [aw, ah] = aspectForGiven().split(":").map(Number);
+          const block = document.querySelector(".new-block");
+          block.style.setProperty("--pending-ratio", `${aw} / ${ah}`);
+          block.style.setProperty("--pending-r", String(aw / ah));
+        });
+      }
+    } else {
+      sessionStorage.removeItem(MAKING_KEY);
+      if (live && !busy) { making = false; selected = tries[0].id; keepShown(); }  // the image made from those words
+      else if (!busy) making = false;
+    }
+  }
   if (!selected || !tries.find((d) => d.id === selected)) selected = tries.length ? tries[0].id : null;
   const d = shownDraft();
   // A state loaded cold (an image already made, or words already written) is simply there:
@@ -253,6 +296,7 @@ function render(data) {
   }
 
   if (!making) setStage(d ? "deciding" : "looking", { still });
+  else if (fresh) setStage("making", { still: true });
 
   if (d && d.aspect_ratio) {
     const [w, h] = d.aspect_ratio.split(":").map(Number);
@@ -265,16 +309,29 @@ function render(data) {
     if (d.id !== previous && !still) seen = bringImage($("draft"));
   }
   // the act (Try again, Pass it on) comes back once the new image is mostly there, not before it
-  if (seen) {
-    $("verdict").style.opacity = "0";
-    seen.then(() => appear($("verdict"), { delay: motion() ? MOTION.arrive * 0.6 : 0 }));
+  // (and is not usable before it is seen: inert until it has come to rest, so a click or Tab on
+  // an invisible "Pass it on" cannot pass an image nobody has looked at)
+  // Choosing an earlier try is not a new arrival: the act and the strip stay where they are.
+  if (seen && previous == null) {
+    const v = $("verdict"), at = motion() ? MOTION.arrive * 0.6 : 0;
+    v.style.opacity = "0";
+    v.inert = true;
+    seen.then(() => {
+      appear(v, { delay: at });
+      setTimeout(() => { v.inert = false; }, at * 1000 + (motion() ? MOTION.settle * 500 : 0));
+    });
   }
 
-  const sim = d && d.scores ? d.scores.similarity : null;
+  // The machine's number: at most one small line, and only when it was measured. In demo mode
+  // (the fake scorer, or a score the API marks as fake) it is not a measurement: not shown at all.
+  const measured = d && d.scores && !d.scores.fake && data.scorer !== "fake";
+  // the line is reserved (reading, done) only where a number can be shown, so the words never
+  // jump by a line that stays empty (style.css: [data-scored])
+  $("work").toggleAttribute("data-scored", data.scorer !== "fake");
+  const sim = measured ? d.scores.similarity : null;
   $("rating").classList.toggle("hidden", sim == null);
   if (sim != null) {
-    // the reading simply appears (opacity only, no counting up: it is a measurement, not a
-    // score), and only once the image it measures has come to rest
+    // the reading simply appears (opacity only, no counting up), once the image it measures has
     $("rating-value").textContent = sim.toFixed(2);
     if (seen) {
       $("rating").style.opacity = "0";
@@ -304,12 +361,31 @@ function render(data) {
   syncBeat();
 }
 
+// reading after a refresh: ask every READ_POLL_MS whether the image has been made
+let readPoll = 0;
+function awaitMade() {
+  clearTimeout(readPoll);
+  const tick = async () => {
+    if (!making || busy || beat === "done") return;
+    if (!readMaking()) { making = false; if (state) render(state); return; }
+    if (!document.hidden) {
+      const before = selected;
+      await load();
+      // the image arrived: take the reader to it, as after a press
+      if (!making && state && state.given && selected && selected !== before) $("new-plate").focus({ preventScroll: matchMedia("(min-width: 601px)").matches });
+      if (!making) return;
+    }
+    readPoll = setTimeout(tick, READ_POLL_MS);
+  };
+  readPoll = setTimeout(tick, READ_POLL_MS);
+}
+
 async function load(path = "/api/given", opts = {}) {
   try { render(await api(path, opts)); } catch (e) { setStatus(e.message, true); }
 }
 
 async function withBusy(fn) {
-  busy = true; render(state); setStatus("");
+  busy = true; setStatus(""); render(state);
   try { await fn(); } catch (e) { setStatus(e.message, true); }
   finally { busy = false; making = false; passing = false; if (state) render(state); }
 }
@@ -399,37 +475,51 @@ $("btn-generate").onclick = () => {
   // the empty frame where the image will be put holds focus while the words are read
   // (the button that was pressed is hidden in this beat)
   if (document.activeElement === $("btn-generate")) $("new-plate").focus({ preventScroll: true });
+  sessionStorage.setItem(MAKING_KEY, JSON.stringify({ given: state.given.url, n: state.drafts.length, at: Date.now() }));
   withBusy(async () => {
     selected = null;
     // however fast the machine answers, the made image is not put down before the hold
     const [data] = await Promise.all([api("/api/generate", { json: { prompt, aspect_ratio: aspect } }), hold, cleared]);
+    sessionStorage.removeItem(MAKING_KEY);
     busy = false; making = false;
     render(data);
     keepShown();
     // the new image is now beside the given one: take the reader there
     $("new-plate").focus({ preventScroll: matchMedia("(min-width: 601px)").matches });
-  }).catch(() => {});
+  }).catch(() => {}).finally(() => { if (!making) sessionStorage.removeItem(MAKING_KEY); });
 };
 
 // The hand-over: shows done with every element laid out and both images decoded, then fires
 // `beat:done-ready` in the same task (before paint), so the motion can start from the
 // rectangle the image left without a frame of the end state. `from` is null after a refresh.
 let doneReady = null;
-function handOver({ given, made, words, from = null }) {
+function handOver({ given, made, words, scored = false, from = null }) {
   $("done-words").textContent = words;
+  $("done").toggleAttribute("data-scored", !!scored);  // the machine's line was there: keep its place
   $("done-img").src = made;
   $("done-given").src = given;
+  markLength($("done"), words);
   doneReady = Promise.all([$("done-img").decode(), $("done-given").decode()]).catch(() => {}).then(() => {
+    // done is the deciding grid: the same boxes, from the given image's format (style.css)
+    const g = $("done-given");
+    if (g.naturalWidth) {
+      const r = g.naturalWidth / g.naturalHeight;
+      $("done").style.setProperty("--given-r", String(r));
+      $("done").dataset.format = r > 1.2 ? "landscape" : r < 0.83 ? "portrait" : "square";
+    }
     state = null; selected = null;
     show("done");
+    // the act faded aside (actAside) stays at rest for the next image, not held at 0
+    for (const e of [$("verdict"), $("rating"), document.querySelector("#work .other")]) e && e.getAnimations().forEach((a) => a.cancel());
     $("given").removeAttribute("src"); $("draft").removeAttribute("src");
     scrollTo(0, 0);
     void $("done").offsetHeight;  // layout settled
     setBeat("done");
     announce("");
-    // focus on the heading; :focus-visible keeps the ring off after a mouse click. Not after a
-    // refresh: there is no hand-over to follow then, and the page simply reads from the top.
-    if (from) $("done-title").focus({ preventScroll: true });
+    // focus: on the done section ("Passing it on") while the image leaves; the hand-over moves
+    // it to "Passed on." once that is visible. Not after a refresh: there is no hand-over to
+    // follow then, and the page simply reads from the top.
+    if (from) $("done").focus({ preventScroll: true });
     const detail = { from, made: $("done-img"), given: $("done-given"), words: $("done-words"), restored: !from };
     document.dispatchEvent(new CustomEvent("beat:done-ready", { detail }));
     return detail;
@@ -438,105 +528,110 @@ function handOver({ given, made, words, from = null }) {
   return doneReady;
 }
 // ------------------------------------------------------------------ let go: the hand-over
-// Only the made image travels. The given image and the words do not: what was on the deciding
-// page is held where it was (a still copy, `.ghost`) and cross-fades into "Stays here", so the
-// words visibly stay. The made image is carried into "Goes on" (flipFrom, MOTION.hand), rests
-// there, then leaves: a slow fade with a small drift outward (MOTION.leave, the leave curve),
-// to an empty place that is not drawn. "Passed on." settles in after it has gone.
-//   0                carried (hand 0.7 s); kept side cross-fades (0.7 s); labels settle at 0.6 s
+// Done is the deciding grid (style.css), so nothing that stays moves and nothing is copied: the
+// given image and the words are simply where they were. The labels settle in; the made image
+// holds where it stood, then leaves (a slow fade with a small drift outward, MOTION.leave on the
+// leave curve); the closing is set in its place once it has gone.
+//   0                done is shown, identical to deciding minus the reading and the act
+//   hand * 0.85      "Stays here, in the archive" / "Goes on" settle (0.4 s)
 //   hand + 0.8 s     the image leaves (leave 1.6 s, 24 px to the right)
-//   + leave          "Passed on.", the sentence and the ways on settle (0.4 s)
+//   + leave          "Passed on.", the sentence and the ways on settle (0.4 s); then focus
+// Focus: until the closing is visible, it sits on the done section itself (tabindex -1, named
+// "Passing it on"), and the closing is inert (no focus, no pointer). Once the closing has come
+// to rest (or after CLOSE_BY at the latest), it opens and focus moves to "Passed on.".
+// `beat:passed` fires on document at that moment. Reduced motion: the image goes in a 150 ms fade
+// and the closing is there at once, in the same order.
 // Restored after a refresh: the image has already gone; everything is simply there.
-const DRIFT = 24;  // px: the most a leaving image travels
-let ghost = null;
-let handing = 0;   // the current hand-over; a later one cancels the timers of an earlier one
-function keepInPlace(els) {
-  const layer = el("div", { class: "ghost", "aria-hidden": "true" });
-  for (const src of els) {
-    if (!src || src.classList.contains("hidden")) continue;
-    const r = src.getBoundingClientRect();
-    if (!r.width || !r.height) continue;
-    const cs = getComputedStyle(src);
-    const c = src.cloneNode(true);
-    c.removeAttribute("id");
-    c.querySelectorAll("[id]").forEach((n) => n.removeAttribute("id"));
-    if (src.tagName === "TEXTAREA") { c.value = src.value; c.readOnly = true; c.tabIndex = -1; }
-    Object.assign(c.style, {
-      left: `${r.left}px`, top: `${r.top}px`, width: `${r.width}px`, height: `${r.height}px`,
-      font: cs.font, letterSpacing: cs.letterSpacing, color: cs.color, padding: cs.padding,
-      border: "none", background: cs.backgroundColor, objectFit: cs.objectFit, opacity: cs.opacity,
-      whiteSpace: cs.whiteSpace, overflow: "hidden", resize: "none", transition: "none",
-    });
-    layer.append(c);
-  }
-  document.body.append(layer);
-  return layer;
-}
-// the rectangle of a contained image inside its box (the made image stood in a box of the given
-// image's format), so the carried image starts exactly where its pixels were
-function containRect(box, nw, nh) {
-  if (!nw || !nh) return box;
-  const k = Math.min(box.width / nw, box.height / nh), w = nw * k, h = nh * k;
-  return { left: box.left + (box.width - w) / 2, top: box.top + (box.height - h) / 2, width: w, height: h };
+const DRIFT = 24;        // px: the most a leaving image travels
+const CLOSE_BY = 3600;   // ms: the closing is open by then, whatever the animations did
+let handing = 0;         // the current hand-over; a later one cancels the timers of an earlier one
+function closingOpen(open) {
+  const closing = document.querySelector("#done .closing");
+  closing.inert = !open;
+  $("done").setAttribute("aria-label", open ? "Passed on" : "Passing it on");
 }
 document.addEventListener("beat:done-ready", ({ detail }) => {
   const id = ++handing;
-  const { made, given, words } = detail;
-  const layer = ghost; ghost = null;
+  const { made } = detail;
   made.classList.remove("gone");
   made.style.opacity = "";
-  const labels = [...document.querySelectorAll("#done .handover-label, #done .next")];
+  made.getAnimations().forEach((a) => a.cancel());
+  const labels = [...document.querySelectorAll("#done .handover-label")];
   const closing = [...document.querySelectorAll("#done .closing > *")];
-  if (!detail.from) { made.classList.add("gone"); if (layer) layer.remove(); return; }  // restored: simply there, already gone
+  closing.forEach((t) => { t.style.opacity = ""; t.getAnimations().forEach((a) => a.cancel()); });
+  if (!detail.from) { made.classList.add("gone"); closingOpen(true); return; }  // restored: simply there, already gone
 
   const m = motion();
-  const sec = (t) => (m ? t : 0);
-  // carried: the one thing that travels
-  made.style.position = "relative"; made.style.zIndex = "2";  // above the copy of what stays
-  flipFrom(made, containRect(detail.from, made.naturalWidth, made.naturalHeight));
-  // what stays: held where it was, cross-fading into where it is kept. Nothing here moves.
-  const cross = m ? { duration: MOTION.hand * 1000, easing: css("cross") } : { duration: FADE_RM, easing: "linear" };
-  if (layer) layer.animate({ opacity: [1, 0] }, { ...cross, fill: "forwards" }).finished.then(() => layer.remove(), () => layer.remove());
-  for (const t of [given, words]) t.animate({ opacity: [0, 1] }, { ...cross, fill: "backwards" });
-  appear(labels, { delay: sec(MOTION.hand * 0.85) });
-  // closing waits for the image to have gone
-  for (const t of closing) t.style.opacity = "0";
+  closingOpen(false);
+  appear(labels, { delay: m ? MOTION.hand * 0.85 : 0 });
+  for (const t of closing) t.style.opacity = "0";  // the closing waits for the image to have gone
 
-  const leaveAt = m ? (MOTION.hand + 0.8) * 1000 : 1200;
+  let opened = false;
+  const open = () => {
+    if (id !== handing || opened) return;
+    opened = true;
+    made.classList.add("gone");
+    closing.forEach((t) => { t.style.opacity = ""; });
+    closingOpen(true);
+    // only if the reader is still where the hand-over put them
+    if (document.activeElement === $("done") || document.activeElement === document.body) $("done-title").focus({ preventScroll: true });
+    document.dispatchEvent(new CustomEvent("beat:passed"));
+  };
+  setTimeout(open, m ? CLOSE_BY : CLOSE_BY / 4);  // fallback: never a hidden, unreachable closing
+
+  const leaveAt = m ? (MOTION.hand + 0.8) * 1000 : 0;
   const leaveFor = m ? MOTION.leave * 1000 : FADE_RM;
   setTimeout(() => {
     if (id !== handing) return;
-    made.style.position = ""; made.style.zIndex = "";
     const a = made.animate(
       m ? { opacity: [1, 0], transform: ["translateX(0px)", `translateX(${DRIFT}px)`] } : { opacity: [1, 0] },
       { duration: leaveFor, easing: m ? css("leave") : "linear", fill: "forwards" });
     const gone = () => {
       if (id !== handing) return;
       made.classList.add("gone"); a.cancel();
+      if (!m) { open(); appear(closing); return; }  // reduced motion: there at once (150 ms fade)
       appear(closing);
+      setTimeout(open, MOTION.settle * 1000);  // open once it has come to rest
     };
     a.finished.then(gone, gone);
   }, leaveAt);
 });
 
+// let go, first step: the act ("Try again", "Pass it on", the tries), the machine's line and
+// "Show me a different image" fade where they are (MOTION.settle, cross curve; reduced motion: the
+// plain 150 ms fade). They are held at 0 until done replaces them; undone if the server says no.
+function actAside() {
+  const els = [$("verdict"), $("rating"), document.querySelector("#work .other")]
+    .filter((e) => e && !e.classList.contains("hidden"));
+  const m = motion();
+  const anims = els.map((e) => e.animate({ opacity: [getComputedStyle(e).opacity, 0] },
+    m ? { duration: MOTION.settle * 1000, easing: css("cross"), fill: "forwards" }
+      : { duration: FADE_RM, easing: "linear", fill: "forwards" }));
+  const done = Promise.all(anims.map((a) => a.finished)).catch(() => {});
+  return { done, undo: () => anims.forEach((a) => a.cancel()) };
+}
 $("btn-submit").onclick = () => {
   if (busy || !selected) return;  // never twice: the button is disabled while a request is out
   passing = true;
   withBusy(async () => {
     const chosen = shownDraft();
     const handed = {
+      scored: !$("rating").classList.contains("hidden"),
       given: $("given").getAttribute("src"),
       made: $("draft").getAttribute("src"),
       words: (chosen && chosen.prompt) || $("prompt").value.trim(),
     };
     const key = promptKey();
-    await api("/api/submit", { json: { draft_id: selected } });
+    // the act and the reading step aside first (the score and the act fade, nothing else moves),
+    // so the switch to done (the same grid without them) changes no pixel that is still seen
+    const aside = actAside();
+    // the pressed button is fading and disabled: focus rests on the image being passed, not on the page
+    if (document.activeElement === $("btn-submit")) $("new-plate").focus({ preventScroll: true });
+    try { await Promise.all([api("/api/submit", { json: { draft_id: selected } }), aside.done]); }
+    catch (e) { aside.undo(); throw e; }
     forgetWords(key);
     sessionStorage.setItem(DONE_KEY, JSON.stringify({ ...handed, at: Date.now() }));
     const from = $("draft").getBoundingClientRect();
-    // what stays is held where it is, over the page, until it has cross-faded into the done page
-    if (ghost) ghost.remove();
-    ghost = keepInPlace([$("given"), $("rating"), $("prompt")]);
     await handOver({ ...handed, from });
   });
 };
@@ -558,6 +653,9 @@ $("btn-again").onclick = async () => {
   $("prompt").value = "";
   await load();
   const fig = document.querySelector(".plate-given");
+  // the page is held hidden until the new image has its size: focus can only go to it then
+  if (state && state.given) await sized($("given"));
+  $("work").style.visibility = "";
   if (state && state.given && fig) {
     fig.setAttribute("tabindex", "-1");
     fig.focus({ preventScroll: true });
