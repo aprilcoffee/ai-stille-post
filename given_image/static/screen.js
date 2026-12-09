@@ -6,6 +6,15 @@ const ONLY = params.get("chain");
 
 let queue = [];
 
+// How long the words stand alone before the image made from them arrives: reading time,
+// about 0.25 s a word, at least 3 s, at most 14 s, scaled by ?seconds (8 is the default).
+const WORD_SECONDS = 0.25, WORDS_MIN = 3, WORDS_MAX = 14;
+function wordsHoldMs(text) {
+  const n = (text || "").trim().split(/\s+/).filter(Boolean).length;
+  const s = Math.min(WORDS_MAX, Math.max(WORDS_MIN, n * WORD_SECONDS));
+  return s * (SECONDS / 8) * 1000;
+}
+
 function newestPath(chain) {
   // Follow the branch whose end is newest, so the screen shows what is happening now.
   const kids = childrenMap(chain.nodes);
@@ -47,7 +56,8 @@ async function step() {
   const img = document.getElementById("s-img");
   const prompt = document.getElementById("s-prompt");
   img.classList.add("fade"); prompt.classList.add("fade");
-  await new Promise((r) => setTimeout(r, 800));
+  // fade-to-loss: wait for the CSS fade (--m-leave on --e-leave) to finish; instant with reduced motion
+  await new Promise((r) => setTimeout(r, REDUCED_MOTION ? 0 : MOTION.leave * 1000));
   // The words come first, alone; the image made from them follows.
   document.getElementById("s-label").textContent =
     node.kind === "seed" ? "The seed image" : `Step ${node.depth}`;
@@ -56,7 +66,7 @@ async function step() {
   prompt.classList.remove("fade");
   img.src = withToken(node.url);
   await img.decode().catch(() => {});
-  if (node.kind !== "seed") await new Promise((r) => setTimeout(r, Math.min(3000, SECONDS * 300)));
+  if (node.kind !== "seed") await new Promise((r) => setTimeout(r, wordsHoldMs(node.prompt)));
   img.classList.remove("fade");
   setTimeout(step, SECONDS * 1000 * (node.kind === "seed" ? 0.6 : 1));
 }

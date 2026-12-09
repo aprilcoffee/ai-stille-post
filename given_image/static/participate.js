@@ -6,6 +6,15 @@ const $ = (id) => document.getElementById(id);
 let state = null;      // last /api/given payload
 let selected = null;   // the try currently shown
 let busy = false;
+let triesOpen = false;  // the strip of earlier tries is folded behind a text link
+
+// Stage changes are announced politely to screen readers; focus moves only on the two
+// moments that change what the page is about (the new image arrives; the image is passed on).
+function announce(msg) {
+  const a = $("announce");
+  a.textContent = "";
+  setTimeout(() => { a.textContent = msg; }, 50);
+}
 
 function show(section) {
   for (const id of ["work", "none", "done"]) $(id).classList.toggle("hidden", id !== section);
@@ -21,8 +30,9 @@ function setStage(stage) {
   // slide the given image and the words to their new place instead of jumping.
   if (work.classList.contains("looking") || stage === "looking") {
     flip([$("given")], apply);  // the image moves; text never scales
-    animateIn(document.querySelector(".writing"), { opacity: [0, 1] }, { duration: 0.35, delay: 0.2 });
-    animateIn(document.querySelector(".new-block"), { opacity: [0, 1] }, { duration: 0.4, delay: 0.18 });
+    const settle = { duration: MOTION.settle, delay: MOTION.quick, ease: ease("cross") };
+    animateIn(document.querySelector(".writing"), { opacity: [0, 1] }, settle);
+    animateIn(document.querySelector(".new-block"), { opacity: [0, 1] }, settle);
   } else {
     apply();
   }
@@ -56,7 +66,8 @@ function updateGenerateButton() {
   const deciding = $("work").classList.contains("deciding");
   $("btn-generate").classList.toggle("hidden", !hasText);
   $("btn-generate").textContent = deciding ? "Try again" : "Make an image";
-  $("btn-generate").classList.toggle("quiet", deciding);
+  // once there is an image, asking for another is a quiet text link; "Pass it on" is the one solid object
+  $("btn-generate").classList.toggle("link", deciding);
   $("btn-generate").disabled = busy || (state && state.drafts_left === 0);
 }
 
@@ -73,7 +84,7 @@ function render(data) {
       : n === 1 ? "One person looked at this before you." : `${n} people looked at this before you.`;
     $("prompt").value = localStorage.getItem(promptKey()) || "";
     selected = null;
-    animateIn($("given"), { opacity: [0, 1] }, { duration: 0.6, ease: "easeOut" });
+    arriveImage($("given"));  // put in front of you: ~1 s, a 3 px settle, never a flash
   }
 
   const tries = data.drafts;  // newest first
@@ -93,24 +104,31 @@ function render(data) {
   if (d && $("draft").getAttribute("src") !== d.url) {
     $("draft").src = d.url;
     if (d.id !== previous) {
-      animateIn($("draft"), { opacity: [0, 1], transform: ["translateY(12px)", "none"] },
-        { duration: 0.5, ease: "easeOut" });
+      arriveImage($("draft"));  // choreographed against the given image in R5
     }
   }
 
   const sim = d && d.scores ? d.scores.similarity : null;
   $("rating").classList.toggle("hidden", sim == null);
   if (sim != null) {
-    if (d.id !== previous) countTo($("rating-value"), sim);
-    else $("rating-value").textContent = sim.toFixed(2);
+    // the reading simply appears, after the image has nearly arrived: no counting up
+    // (it is a measurement, not a score), and never ahead of the image it measures
+    $("rating-value").textContent = sim.toFixed(2);
+    if (d.id !== previous) {
+      animateIn($("rating"), { opacity: [0, 1] }, { duration: MOTION.settle, delay: MOTION.arrive * 0.8, ease: ease("cross") });
+    }
   }
 
-  $("tries").classList.toggle("hidden", tries.length < 2);
+  if (tries.length < 2) triesOpen = false;
+  $("btn-tries").classList.toggle("hidden", tries.length < 2);
+  $("btn-tries").setAttribute("aria-expanded", String(triesOpen));
+  $("btn-tries").textContent = triesOpen ? "Fold your tries" : `Your earlier tries (${tries.length})`;
+  $("tries").classList.toggle("hidden", tries.length < 2 || !triesOpen);
   $("tries").replaceChildren(...tries.slice().reverse().map((t, i) => el("img", {
-    src: t.url, alt: `Try ${i + 1}: ${t.prompt}`, title: t.prompt, tabindex: 0,
+    src: t.url, alt: `Try ${i + 1}: ${t.prompt}`, title: t.prompt, tabindex: 0, role: "button",
     "aria-pressed": String(t.id === selected),
     onclick: () => { selected = t.id; render(state); },
-    onkeydown: (e) => { if (e.key === "Enter") { selected = t.id; render(state); } },
+    onkeydown: (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); selected = t.id; render(state); } },
   })));
 
   $("btn-submit").disabled = busy;
@@ -152,18 +170,25 @@ $("btn-generate").onclick = () => {
   block.style.setProperty("--pending-ratio", `${aw} / ${ah}`);
   block.style.setProperty("--pending-r", String(aw / ah));
   setStage("making");
+  announce("Making an image from your words.");
   withBusy(async () => {
     selected = null;
     const data = await api("/api/generate", { json: { prompt, aspect_ratio: aspect } });
     busy = false;
     render(data);
+    // the new image is now beside the given one: take the reader there
+    $("new-plate").focus({ preventScroll: matchMedia("(min-width: 601px)").matches });
+    announce("The image made from your words is here, beside the image you were given.");
   }).catch(() => {});
 };
 
 $("btn-submit").onclick = () => withBusy(async () => {
   const url = $("draft").getAttribute("src");
   const key = promptKey();
+  const chosen = state && state.drafts.find((x) => x.id === selected);
+  const wrote = (chosen && chosen.prompt) || $("prompt").value.trim();
   await api("/api/submit", { json: { draft_id: selected } });
+  $("done-words").textContent = wrote;
   if (key) localStorage.removeItem(key);
   // The chosen image travels into the confirmation: you see it go into the chain.
   const from = $("draft").getBoundingClientRect();
@@ -173,20 +198,23 @@ $("btn-submit").onclick = () => withBusy(async () => {
   state = null; selected = null;
   show("done");
   $("given").removeAttribute("src"); $("draft").removeAttribute("src");
-  flipFrom($("done-img"), from, { duration: 0.7, ease: [0.22, 1, 0.36, 1] });
+  flipFrom($("done-img"), from);  // MOTION.hand on the arrive curve
   // The chain piece is there first, so the image has a slot to land in; the words follow.
   for (const t of document.querySelectorAll("#done .was, #done .line, #done .next")) {
-    animateIn(t, { opacity: [0, 1] }, { duration: 0.15 });
+    animateIn(t, { opacity: [0, 1] }, { duration: MOTION.quick, ease: ease("cross") });
   }
   for (const t of document.querySelectorAll("#done h1, #done p, #done .row")) {
-    animateIn(t, { opacity: [0, 1] }, { duration: 0.4, delay: 0.6 });
+    animateIn(t, { opacity: [0, 1] }, { duration: MOTION.settle, delay: MOTION.hand * 0.85, ease: ease("cross") });
   }
+  $("announce").textContent = "";
+  $("done-title").focus({ preventScroll: true });
 });
 
 $("btn-skip").onclick = () => withBusy(async () => {
   render(await api("/api/skip", { method: "POST" }));
 });
-$("btn-again").onclick = () => load();
+$("btn-tries").onclick = () => { triesOpen = !triesOpen; if (state) render(state); };
+$("btn-again").onclick = () => { announce("A new image is given to you."); load(); };
 $("btn-retry").onclick = () => load();
 
 load();

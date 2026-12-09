@@ -12,7 +12,7 @@
   --machine: #2b3fe0;
   --error: #b3261e;
 
-  --serif: "Newsreader", "Iowan Old Style", Georgia, serif;
+  --serif: "Newsreader", "Iowan Old Style", Georgia, "Noto Serif TC", "Noto Serif CJK TC", "Songti TC", serif;  /* CJK fallback planned, not loaded yet */
   --sans: "IBM Plex Sans", "Helvetica Neue", Arial, sans-serif;
   --mono: "IBM Plex Mono", ui-monospace, Menlo, monospace;
 
@@ -22,6 +22,17 @@
   --s1: 8px; --s2: 16px; --s3: 24px; --s4: 32px; --s6: 48px; --s8: 64px;
 
   --node: 132px;  /* chain thumbnail size, changed by the size toggle */
+
+  /* motion, named by meaning; the same values are MOTION in common.js (change both).
+     No springs, no overshoot, no bounce: every curve stays inside 0..1. */
+  --m-arrive: 1000ms;  /* a thing is put in front of you */
+  --m-hand: 700ms;     /* a thing is carried from one place to another */
+  --m-settle: 400ms;   /* words or a reading appear and come to rest */
+  --m-quick: 200ms;    /* the interface answering a touch */
+  --m-leave: 1600ms;   /* a thing goes away for good */
+  --e-arrive: cubic-bezier(0.16, 1, 0.3, 1);   /* expo-out-like: long soft rest */
+  --e-cross: cubic-bezier(0.45, 0, 0.55, 1);   /* gentle in-out, opacity cross-fades */
+  --e-leave: cubic-bezier(0.55, 0, 0.75, 0.4); /* holds, then lets go */
 }
 
 * { box-sizing: border-box; }
@@ -65,33 +76,51 @@ button:disabled { opacity: 0.35; cursor: default; }
 
 /* ---------- front page: the given image ----------
    Stages (class on .stage):
-   looking   one column: the given image, large, and the line to write on, as wide as the image
-   making    two columns open: the given image steps back to a reference, the new frame is the focus
-   deciding  left: given image + words + "Try again"; right: new image with its rating and "Pass it on" */
+   looking   one column: the given image, large, its caption and the rules, and the line to write on
+   making    the given image and the waiting frame side by side, the words large beneath
+   deciding  the given image and the new image side by side at comparable sizes, so the gap
+             between them is seen; the writer's words are the large thing beneath them; the
+             similarity is a mono metadata line under the new image; "Pass it on" is the one
+             solid object, "Try again" a text link. */
 .given-page { max-width: 1600px; margin: 0 auto; padding: var(--s2) var(--s4) var(--s8); }
 .visually-hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
 .stage { display: grid; align-items: start; }
-.stage.looking { grid-template-columns: auto; justify-content: center; }
-.stage.making, .stage.deciding { grid-template-columns: minmax(0, 4fr) minmax(0, 8fr); gap: var(--s8); max-width: 1200px; margin: 0 auto; }
-.stage.looking .col-new { display: none; }
+.stage.looking {
+  grid-template-columns: auto; justify-content: center;
+  grid-template-areas: "given" "words";
+}
+.stage.looking .new-block, .stage.looking .verdict { display: none; }
+.stage.making, .stage.deciding {
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); column-gap: var(--s6);
+  grid-template-areas: "given new" "words words" "act act";
+  max-width: 1200px; margin: 0 auto; width: 100%;
+}
+.plate-given { grid-area: given; }
+.new-block { grid-area: new; }
+.writing { grid-area: words; }
+.verdict { grid-area: act; }
 
 .plate { margin: 0; }
 .plate img { display: block; width: auto; height: auto; max-width: 100%; }
-.stage.looking .col-given { width: fit-content; max-width: 100%; }
-.stage.looking .col-given .plate img { max-height: min(62vh, 900px); }
-.stage.making .col-given .plate img, .stage.deciding .col-given .plate img { max-height: min(36vh, 420px); max-width: min(100%, 400px); }
+.stage.looking .plate-given, .stage.looking .writing { width: fit-content; max-width: 100%; }
+.stage.looking .writing { width: auto; justify-self: stretch; }
+.stage.looking .plate-given img { max-height: min(62vh, 900px); }
+/* side by side: both images share one height cap so neither reads as the thumbnail of the other */
+.stage.making .plate-given img, .stage.deciding .plate-given img { width: 100%; max-height: var(--pair-cap); object-fit: contain; object-position: left top; }
+.stage.making, .stage.deciding { --pair-cap: min(52vh, 560px); }
 
-/* who looked before you: the only fact shown while looking, set like a plate caption */
-.lineage { margin-top: var(--s1); font-size: var(--t-xs); color: var(--stone); letter-spacing: 0.02em; }
-.stage:not(.looking) .lineage { display: none; }
+/* who looked before you, and the rules: set like a plate caption, shown only while looking */
+.plate-given figcaption { margin-top: var(--s1); display: grid; gap: 2px; font-size: var(--t-xs); color: var(--stone); letter-spacing: 0.02em; }
+.stage:not(.looking) .plate-given figcaption { display: none; }
+.rules { color: var(--ink); opacity: 0.7; }
 .writing { margin-top: var(--s4); min-width: min(100%, 460px); }
 .writing textarea {
   width: 100%; resize: none; overflow: hidden; display: block;
-  font: 400 var(--t-xl)/1.35 var(--serif); color: var(--ink);
+  font: 400 clamp(28px, 2.1vw, 40px)/1.35 var(--serif); color: var(--ink);
   background: transparent; border: none; border-bottom: 1px solid var(--hairline);
   padding: 0 0 var(--s2); min-height: 1.35em;
 }
-.stage.looking .writing textarea { font-size: clamp(28px, 2.1vw, 40px); }
+.stage.making .writing textarea, .stage.deciding .writing textarea { font-size: clamp(28px, 2.3vw, 38px); max-width: 34em; }
 .writing textarea::placeholder { color: #a9a9a2; font-style: italic; }
 .writing textarea:focus { outline: none; border-bottom-color: var(--ink); }
 .row { display: flex; align-items: center; gap: var(--s2); flex-wrap: wrap; margin-top: var(--s3); }
@@ -99,30 +128,31 @@ button:disabled { opacity: 0.35; cursor: default; }
 .row.center { justify-content: center; }
 .status { min-height: 1.5em; margin: var(--s2) 0 0; font-size: var(--t-s); color: var(--stone); }
 #btn-skip { font-size: var(--t-xs); }
+.stage.deciding .writing .row { margin-top: var(--s2); }
+.stage.deciding .writing .status:empty { min-height: 0; margin: 0; }
+.stage.deciding .verdict { margin-top: var(--s2); }
+.stage.deciding #btn-generate.link { font-size: var(--t-s); }
 
-/* the new image: image, rating and decision form one block exactly as wide as the image */
-.new-block { max-width: 100%; }
-/* the waiting frame and the new image share one box, so nothing jumps when the image arrives */
-/* the block is exactly the image's box (from the given image's format), so the waiting frame,
-   the new image and the rating row all share one width and nothing jumps */
-.new-block { --cap: min(70vh, 820px); width: min(100%, calc(var(--cap) * var(--pending-r, 1))); }
-.col-new .plate img { width: 100%; max-height: var(--cap); object-fit: contain; }
-.col-new .pending {
+/* the new image: the waiting frame and the new image share one box, so nothing jumps
+   when the image arrives; the box takes the given image's format */
+.new-block { --cap: var(--pair-cap, 70vh); width: min(100%, calc(var(--cap) * var(--pending-r, 1))); }
+.col-new .plate img, .new-block .plate img { width: 100%; max-height: var(--cap); object-fit: contain; object-position: left top; }
+.new-block .pending {
   display: none; width: 100%; aspect-ratio: var(--pending-ratio, 1);
   align-items: center; justify-content: center; text-align: center; padding: var(--s3);
   border: 1px dashed var(--stone); color: var(--stone); font: 400 13px/1.4 var(--mono);
-  animation: breathe 1.6s ease-in-out infinite alternate;
-}
-.stage.making .col-new .pending { display: flex; }
-.stage.making #draft, .stage.making .verdict { display: none; }
+}  /* a still, empty frame: the place the image will be put. No loop, nothing that reads as loading. */
+.stage.making .new-block .pending { display: flex; }
+.stage.making #draft, .stage.making .rating, .stage.making .verdict { display: none; }
 .stage.making #btn-generate { visibility: hidden; }
-@keyframes breathe { from { border-color: var(--stone); } to { border-color: var(--hairline); } }
 
-.verdict { display: flex; align-items: flex-end; justify-content: space-between; gap: var(--s2) var(--s3); flex-wrap: wrap; margin-top: var(--s3); }
-.rating { margin: 0; display: grid; gap: 6px; }
-.rating-value { font: 400 clamp(40px, 3.3vw, 64px)/0.9 var(--mono); color: var(--machine); font-variant-numeric: tabular-nums; letter-spacing: -0.04em; }
-.rating-label { font: 400 12px/1.4 var(--mono); color: var(--stone); }
-.tries { flex-basis: 100%; display: flex; gap: var(--s1); }
+/* the machine's reading: a metadata line, not a grade. Ultramarine only on the number. */
+.rating { margin: var(--s1) 0 0; display: block; font: 400 13px/1.5 var(--mono); color: var(--stone); }
+.rating-value { color: var(--machine); font-variant-numeric: tabular-nums; margin-right: 0.6em; }
+.rating-label { font: inherit; }
+
+.verdict { display: flex; align-items: center; gap: var(--s2) var(--s3); flex-wrap: wrap; margin-top: var(--s3); }
+.tries { display: flex; gap: var(--s1); }
 .tries img { width: 40px; height: 40px; object-fit: cover; cursor: pointer; opacity: 0.4; }
 .tries img[aria-pressed="true"] { opacity: 1; outline: 1px solid var(--ink); outline-offset: 2px; }
 
@@ -130,86 +160,161 @@ button:disabled { opacity: 0.35; cursor: default; }
 .stage.making #btn-skip, .stage.deciding #btn-skip { display: none; }
 
 @media (max-width: 1024px) {
-  .stage.looking .col-given .plate img { max-height: 56vh; }
-  /* the given image becomes a small reference with the words beside it, above the new image */
-  .stage.making, .stage.deciding { grid-template-columns: 1fr; gap: var(--s4); }
-  .stage.making .col-given, .stage.deciding .col-given {
-    display: grid; grid-template-columns: min(34%, 180px) 1fr; gap: var(--s2); align-items: start;
-  }
-  .stage.making .col-given .plate img, .stage.deciding .col-given .plate img { max-height: 30vh; max-width: 100%; }
-  .stage.making .writing, .stage.deciding .writing { margin-top: 0; min-width: 0; }
-  .stage.making .writing textarea, .stage.deciding .writing textarea { font-size: var(--t-m); }
-  .stage.making .writing .row, .stage.deciding .writing .row { margin-top: var(--s2); }
-  .new-block { --cap: 62vh; margin: 0 auto; }
-  .col-new .plate img, .col-new .pending { margin: 0 auto; }
+  .stage.looking .plate-given img { max-height: 56vh; }
+  .stage.making, .stage.deciding { column-gap: var(--s3); --pair-cap: 42vh; }
 }
 @media (max-width: 600px) {
   .given-page { padding: var(--s1) var(--s2) var(--s6); }
-  /* keep the rating and "Pass it on" on screen with the image */
-  .new-block { --cap: max(220px, calc(100svh - 440px)); }
-  .stage.making .col-given, .stage.deciding .col-given { grid-template-columns: min(28%, 104px) 1fr; }
+  /* phone: the two images stay side by side, each half the width, so the comparison survives;
+     the words follow at reading size, and "Pass it on" stays at the bottom of the screen */
+  .stage.making, .stage.deciding { column-gap: var(--s1); --pair-cap: 34svh; }
+  .stage.making .writing textarea, .stage.deciding .writing textarea { font-size: 20px; }
+  .writing { margin-top: var(--s3); }
+  .rating { font-size: 11px; }
+  .stage.deciding .verdict {
+    position: sticky; bottom: 0; z-index: 2; background: var(--paper);
+    margin: var(--s2) calc(-1 * var(--s2)) 0; padding: var(--s2);
+    border-top: 1px solid var(--hairline);
+  }
+  .stage.deciding #btn-submit { flex: 1; }
+  .tries { flex-basis: 100%; order: -1; }
 }
-@media (prefers-reduced-motion: reduce) { .col-new .pending { animation: none; } }
 
-/* ---------- done: a small piece of the chain, your image in the middle ---------- */
+/* ---------- done: the hand-over ----------
+   Left, what stays: the image you were given and the words you wrote, kept in the archive.
+   Right, what goes: your image, on its way to the next person. */
 .message { max-width: 760px; margin: 8vh auto 0; text-align: center; }
 .message h1 { font: 400 clamp(30px, 3vw, 52px)/1.15 var(--serif); margin: 0 0 var(--s2); letter-spacing: -0.01em; }
 .message p { color: var(--stone); margin: 0 0 var(--s4); }
-.piece { display: flex; align-items: center; justify-content: center; gap: 0; margin: 0 auto var(--s6); }
+.message.done { max-width: 1100px; margin-top: 5vh; }
+.handover {
+  display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: var(--s8);
+  text-align: left; margin: 0 0 var(--s6); align-items: start;
+}
+.handover-label { margin: 0 0 var(--s2) !important; font-size: var(--t-xs); color: var(--stone); letter-spacing: 0.02em; }
+.kept { border-right: 1px solid var(--hairline); padding-right: var(--s6); }
+.kept .was { width: auto; max-width: 100%; max-height: clamp(120px, 22vh, 240px); }
+.kept-words { margin: var(--s3) 0 0; font: 400 clamp(22px, 1.8vw, 30px)/1.4 var(--serif); color: var(--ink); overflow-wrap: anywhere; }
+.piece { display: flex; align-items: center; gap: 0; }
 .piece img { display: block; width: auto; }
-.piece .was { height: clamp(70px, 9vh, 120px); opacity: 0.85; }
-.piece .yours { height: clamp(160px, 26vh, 300px); }
+.piece .yours { height: clamp(160px, 30vh, 320px); max-width: calc(100% - 120px); object-fit: contain; }
 .piece .next {
-  height: clamp(70px, 9vh, 120px); aspect-ratio: 1; border: 1px dashed var(--stone);
+  flex: none; height: clamp(70px, 9vh, 110px); aspect-ratio: 1; border: 1px dashed var(--stone);
   display: flex; align-items: center; justify-content: center; font-size: var(--t-xs); color: var(--stone); padding: var(--s1);
 }
-.piece .line { width: clamp(16px, 3vw, 40px); border-top: 1px solid var(--stone); }
-@media (max-width: 600px) {
-  .piece .was, .piece .next { height: 56px; }
-  .piece .was { width: 56px; object-fit: cover; }
-  .piece .yours { height: auto; width: auto; max-width: calc(100vw - 32px - 56px - 56px - 24px); max-height: 32vh; }
+.piece .line { flex: none; width: clamp(16px, 3vw, 40px); border-top: 1px solid var(--stone); }
+@media (max-width: 720px) {
+  .message.done { margin-top: var(--s2); }
+  .handover { grid-template-columns: 1fr; gap: var(--s3); margin-bottom: var(--s4); }
+  .kept { border-right: none; padding-right: 0; border-bottom: 1px solid var(--hairline); padding-bottom: var(--s3); display: grid; grid-template-columns: 40% 1fr; gap: var(--s2); align-items: start; }
+  .kept .handover-label { grid-column: 1 / -1; }
+  .kept .was { width: 100%; max-height: none; }
+  .kept-words { margin: 0; font-size: 18px; }
+  .piece .yours { height: auto; width: calc(100% - 96px); max-height: 30vh; max-width: none; }
   .piece .line { width: 12px; }
-  .piece .next { font-size: 10px; }
+  .piece .next { height: 72px; font-size: 10px; }
 }
 
-/* ---------- chains view ---------- */
+/* ---------- chains view ----------
+   Read view: each chain is a thread read top to bottom. The margin (chain-head) holds the
+   title, the seed pinned small and a line drawing of the chain's shape; it stays in view
+   while the thread scrolls past, so every image is seen against where the chain began.
+   Each line of the thread: [step · similarity] [the words, whole] [the image they made].
+   Human words are never clamped or masked here. */
 .chains-page { padding: 0 var(--s4) var(--s8); }
 .chains-intro {
-  display: flex; justify-content: space-between; align-items: end; gap: var(--s4); flex-wrap: wrap;
   padding: var(--s3) 0 var(--s4); border-bottom: 1px solid var(--hairline);
+  display: grid; gap: var(--s2);
 }
-.chains-intro p { font-size: 15px; line-height: 1.5; color: var(--stone); max-width: 52ch; margin: 0; }
-.chains-tools { display: flex; gap: var(--s2); align-items: center; flex-wrap: wrap; font-size: var(--t-s); color: var(--stone); }
-.chains-tools #count { white-space: nowrap; }
-.toggle { display: inline-flex; }
-.toggle button { padding: 6px 12px; font-size: var(--t-xs); }
-.toggle button + button { border-left: none; }
-.toggle button[aria-pressed="false"] { background: transparent; color: var(--stone); border-color: var(--hairline); }
+.chains-intro p { font-size: 15px; line-height: 1.55; color: var(--stone); max-width: 62ch; margin: 0; }
+.chains-intro .intro-note { font-size: var(--t-xs); }
+.chains-tools { display: flex; justify-content: space-between; align-items: baseline; gap: var(--s2) var(--s4); flex-wrap: wrap; font-size: var(--t-s); color: var(--stone); margin-top: var(--s1); }
+.chain-list { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: var(--s1) var(--s3); }
+.chain-list a { color: var(--stone); text-decoration: none; }
+.chain-list a:hover { color: var(--ink); text-decoration: underline; }
+/* the view switch is two words, not a control panel */
+.view-links { display: inline-flex; gap: var(--s1); align-items: baseline; font-size: var(--t-s); white-space: nowrap; }
+.view-links .link { font-size: var(--t-s); text-decoration: none; }
+.view-links .link[aria-pressed="true"] { color: var(--ink); text-decoration: underline; cursor: default; }
+.page-foot { margin: var(--s6) 0 0; font-size: var(--t-xs); color: var(--stone); }
 
 .chain {
-  display: grid; grid-template-columns: 200px 1fr; gap: var(--s3);
-  padding: var(--s3) 0; border-bottom: 1px solid var(--hairline);
+  display: grid; grid-template-columns: 200px minmax(0, 1fr); gap: var(--s3) var(--s6);
+  padding: var(--s4) 0 var(--s6); border-bottom: 1px solid var(--hairline);
 }
-@media (max-width: 720px) { .chain { grid-template-columns: 1fr; } }
-.chain-head h2 { font: 400 var(--t-xl)/1.2 var(--serif); margin: 0 0 var(--s1); }
+.chain-head .head-inner { position: sticky; top: var(--s3); display: grid; gap: var(--s2); justify-items: start; }
+.chain-head h2 { font: 400 var(--t-xl)/1.2 var(--serif); margin: 0 0 4px; }
 .chain-head p { margin: 0; font-size: var(--t-xs); color: var(--stone); }
-.chain-head .admin { margin-top: var(--s2); display: grid; gap: var(--s1); justify-items: start; }
+.chain-head .seed-pin { width: 120px; height: 120px; object-fit: cover; background: var(--hairline); }
+.chain-head .admin { display: grid; gap: var(--s1); justify-items: start; }
 .chain.closed .chain-head h2 { color: var(--stone); }
-/* rows open scrolled to the newest end; older steps fade out at the left edge once scrolled */
-.tree { overflow-x: auto; padding-bottom: var(--s1); padding-right: var(--s3); scrollbar-width: thin; }
-.tree.scrolled { -webkit-mask-image: linear-gradient(to right, transparent 0, #000 64px); mask-image: linear-gradient(to right, transparent 0, #000 64px); }
+.tree-index { display: block; overflow: visible; }
+.tree-index path { fill: none; stroke: var(--stone); stroke-width: 1; vector-effect: non-scaling-stroke; }
+
+/* the thread */
+.thread { list-style: none; margin: 0; padding: 0; }
+.tline {
+  display: grid; grid-template-columns: 6.5em minmax(0, 34em) auto; gap: 0 var(--s4);
+  align-items: start; padding: var(--s3) 0; border-top: 1px solid var(--hairline);
+}
+.tline:first-child { border-top: none; padding-top: 0; }
+.tline .meta { margin: 4px 0 0; font: 400 var(--t-xs)/1.4 var(--mono); color: var(--stone); font-variant-numeric: tabular-nums; }
+.tline .meta .num { color: var(--machine); }
+.tline .words { margin: 0; font: 400 20px/1.5 var(--serif); color: var(--ink); overflow-wrap: anywhere; }
+.tline .seed-words, .tline .next-words { font: 400 var(--t-s)/1.5 var(--sans); color: var(--stone); }
+.tline .pic { --pic: calc(220px * var(--k, 1)); width: var(--pic); }
+.tline.end .pic { --pic: calc(300px * var(--k, 1)); }
+.tline .pic button.thumb { all: unset; cursor: zoom-in; display: block; }
+.tline .pic button.thumb:focus-visible { outline: 2px solid var(--ink); outline-offset: 3px; }
+.tline .pic img { width: 100%; height: auto; max-height: var(--pic); object-fit: contain; object-position: left top; background: var(--hairline); }
+.tline .admin { grid-column: 2; margin-top: var(--s1); }
+.tline.is-hidden .pic img { opacity: 0.15; }
+.tline .waiting { width: calc(var(--pic) * 0.6); height: calc(var(--pic) * 0.6); }
+.thread-branch { margin-top: var(--s4); padding-top: var(--s3); border-top: 1px solid var(--stone); }
+.branch-head { display: flex; gap: var(--s2); align-items: center; margin: 0 0 var(--s3); font-size: var(--t-s); color: var(--stone); }
+.branch-head img { width: 48px; height: 48px; object-fit: cover; }
+
+@media (min-width: 1600px) {
+  .tline { grid-template-columns: 7em minmax(0, 36em) auto; gap: 0 var(--s6); }
+  .tline .words { font-size: 22px; }
+}
+@media (max-width: 1100px) {
+  .tline { grid-template-columns: 5.5em minmax(0, 1fr) auto; gap: 0 var(--s3); }
+  .tline .pic { --pic: 200px; } .tline.end .pic { --pic: 240px; }
+}
+@media (max-width: 720px) {
+  .chains-page { padding: 0 var(--s2) var(--s6); }
+  .chain { grid-template-columns: 1fr; gap: var(--s2); padding-top: var(--s3); }
+  /* on a phone the margin becomes a thin band that stays at the top: the seed, small, and the title */
+  .chain-head { position: sticky; top: 0; z-index: 2; background: var(--paper); padding: var(--s1) 0; border-bottom: 1px solid var(--hairline); }
+  .chain-head .head-inner { position: static; grid-template-columns: auto 1fr; align-items: center; gap: var(--s2); }
+  .chain-head .seed-pin { width: 48px; height: 48px; }
+  .chain-head h2 { font-size: var(--t-l); }
+  .tree-index { display: none; }
+  .chain-head .admin { grid-column: 1 / -1; }
+  .tline { grid-template-columns: 1fr; gap: var(--s1); }
+  .tline .words { font-size: 18px; }
+  .tline .pic, .tline.end .pic { --pic: min(72vw, 300px); margin-top: var(--s1); }
+  .tline .admin { grid-column: 1; }
+}
+
+/* Images only: the old horizontal tree, small, opening at the seed */
+.tree { display: none; overflow-x: auto; padding-bottom: var(--s1); padding-right: var(--s3); scrollbar-width: thin; }
+.compact .thread-view { display: none; }
+.compact .tree { display: block; }
+.compact .chain-head .seed-pin, .compact .tree-index { display: none; }
+.compact .chain { padding: var(--s3) 0; }
+@media (max-width: 720px) { .compact .chain-head { position: static; border: none; } }
 
 /* a run of steps goes left to right; a split stacks its branches */
 .branch { display: flex; align-items: flex-start; }
 .fork { display: flex; flex-direction: column; gap: var(--s2); border-left: 1px solid var(--stone); padding-left: var(--s2); }
-/* size encodes where a step is: the seed is small, the newest end (what someone is given next) is largest */
 .step { --w: calc(var(--node) * var(--k, 1)); flex: 0 0 var(--w); width: var(--w); }
 .step.seed { --w: calc(var(--node) * var(--k, 1) * 0.7); }
 .step.end { --w: calc(var(--node) * var(--k, 1) * 1.6); }
 @media (min-width: 1600px) {
   :root { --k: 1.4; }
   #btn-submit { font-size: 18px; padding: 18px 30px; }
-  .rating-label { font-size: 14px; }
 }
 .step + .branch, .step + .fork, .step + .waiting { margin-left: var(--s3); position: relative; }
 .step + .branch::before, .step + .fork::before, .step + .waiting::before {
@@ -218,54 +323,71 @@ button:disabled { opacity: 0.35; cursor: default; }
 }
 .step button.thumb { all: unset; cursor: zoom-in; display: block; }
 .step img { width: var(--w); height: var(--w); object-fit: cover; background: var(--hairline); }
-
-/* Words and images (the default reading): the words are a step of their own between two
-   images, hanging from the line that joins them, set as large as the images allow. */
-body:not(.compact) .step:not(.seed) { display: flex; align-items: flex-start; flex: none; width: auto; }
-body:not(.compact) .step:not(.seed) .words {
-  flex: none; width: var(--ww, 15em); margin: 0; padding: 12px var(--s3) 0;
-  border-top: 1px solid var(--stone);
-  font: 400 17px/1.45 var(--serif); color: var(--ink);
-  -webkit-line-clamp: 9;
-}
-body:not(.compact) .step.end .words { font-size: 20px; --ww: 16em; -webkit-line-clamp: 14; }
-body:not(.compact) .step + .branch, body:not(.compact) .step + .fork { margin-left: 0; }
-body:not(.compact) .step + .branch::before, body:not(.compact) .step + .fork::before { display: none; }
-body:not(.compact) .fork { padding-left: 0; }
-body:not(.compact) .step + .waiting::before { top: 0; }
-@media (max-width: 600px) {
-  body:not(.compact) .step:not(.seed) .words { --ww: 9.5em; font-size: 15px; padding-right: 12px; padding-left: 12px; }
-  body:not(.compact) .step.end .words { --ww: 9.5em; font-size: 16px; }
-}
 .step.is-hidden img { opacity: 0.15; }
-.step .words {
-  margin: var(--s1) 0 0; font: 400 13px/1.4 var(--serif);
-  display: -webkit-box; -webkit-line-clamp: 5; -webkit-box-orient: vertical; overflow: hidden;
-}
-.step.seed .words { color: var(--stone); font: 400 12px/1.4 var(--sans); }
-.step .admin { margin-top: var(--s1); }
-.compact .step .words { display: none; }
+.step .words { display: none; }
 .waiting {
   flex: 0 0 auto; height: calc(var(--node) * var(--k, 1) * 0.7); width: calc(var(--node) * var(--k, 1) * 0.7);
   border: 1px dashed var(--hairline); display: flex; align-items: center; justify-content: center;
   text-align: center; font-size: 11px; line-height: 1.3; color: var(--stone); padding: 4px;
 }
 
+/* ---------- one step (detail) ----------
+   An address, not a lightbox: a bar with where you are and the walk along the chain, then the
+   image the writer was given and the image their words made at the same size, then the words,
+   whole, then the measurement as a metadata line. (Round 1 interaction: structure; restyle freely.) */
 dialog.detail { border: none; padding: 0; width: 100vw; height: 100vh; max-width: none; max-height: none; margin: 0; background: var(--paper); color: var(--ink); overflow: auto; }
 dialog.detail::backdrop { background: var(--paper); }
-.detail-close { position: fixed; top: var(--s2); right: var(--s3); font-size: 28px; line-height: 1; padding: 4px 10px; background: none; border: none; color: var(--ink); }
-.detail-body { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: var(--s6); padding: var(--s8) var(--s6) var(--s6); max-width: 1500px; margin: 0 auto; align-items: start; }
-@media (max-width: 820px) { .detail-body { grid-template-columns: 1fr; gap: var(--s3); padding: var(--s6) var(--s2) var(--s4); } }
-.detail-body > img { width: 100%; max-height: 80vh; object-fit: contain; object-position: left top; }
-.detail-body .before { display: flex; gap: var(--s2); align-items: center; margin-bottom: var(--s3); }
-.detail-body .before figure { margin: 0; text-align: center; }
-.detail-body .before img { width: 64px; height: 64px; object-fit: cover; }
-.detail-body .before figcaption { font-size: 11px; color: var(--stone); margin-top: 4px; }
-@media (orientation: portrait) { .detail-body > img { max-height: 55vh; } }
-.detail-body .where { font-size: var(--t-s); color: var(--stone); margin: 0 0 var(--s2); }
-.detail-body blockquote { font: 400 clamp(26px, 2.4vw, 44px)/1.3 var(--serif); margin: 0 0 var(--s4); letter-spacing: -0.005em; }
+.detail-bar {
+  position: sticky; top: 0; z-index: 1; background: var(--paper);
+  display: flex; justify-content: space-between; align-items: baseline; flex-wrap: wrap; gap: var(--s1) var(--s3);
+  padding: var(--s2) var(--s4); border-bottom: 1px solid var(--hairline); font-size: var(--t-s);
+}
+.detail-bar .where { margin: 0; color: var(--stone); }
+.detail-bar .d-step { color: var(--ink); }
+.detail-bar .d-addr { margin-left: var(--s2); font: 400 var(--t-xs)/1 var(--mono); color: var(--stone); text-decoration: none; }
+.d-nav { display: flex; gap: var(--s3); align-items: baseline; }
+.d-nav .link { font-size: var(--t-s); padding: 6px 0; }
+.d-nav .link[disabled] { opacity: 1; text-decoration: none; color: var(--stone); }
+.d-nav .detail-close { color: var(--ink); }
+.detail-body { max-width: 1400px; margin: 0 auto; padding: var(--s4) var(--s4) var(--s6); }
+.d-pair { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--s4); align-items: start; }
+.detail-body.is-seed .d-pair { grid-template-columns: minmax(0, 1fr); max-width: 700px; }
+.d-fig { margin: 0; }
+.d-fig img { width: 100%; height: auto; max-height: min(62vh, 640px); object-fit: contain; object-position: left top; }
+.d-fig figcaption { margin-top: var(--s1); font: 400 var(--t-xs)/1.4 var(--mono); color: var(--stone); }
+.detail-body blockquote { font: 400 clamp(24px, 2.2vw, 40px)/1.35 var(--serif); margin: var(--s4) 0 var(--s2); max-width: 34em; letter-spacing: -0.005em; overflow-wrap: anywhere; }
 .detail-body .seed-note { font: 400 var(--t-m)/1.5 var(--sans); color: var(--stone); }
-.detail-body .rating { margin-bottom: var(--s3); }
+.d-meta { font: 400 var(--t-xs)/1.5 var(--mono); color: var(--stone); margin: 0; }
+.d-meta .rating-value { margin-right: 0.6em; }
+.d-branches { font-size: var(--t-s); color: var(--stone); margin: var(--s2) 0 0; }
+@media (max-width: 720px) {
+  .detail-bar { padding: var(--s1) var(--s2); }
+  .detail-bar .d-addr { display: none; }
+  .d-nav { width: 100%; justify-content: space-between; }
+  .detail-body { padding: var(--s2) var(--s2) var(--s6); }
+  .d-pair { gap: var(--s1); }
+  .d-fig img { max-height: 40svh; }
+  .detail-body blockquote { font-size: 20px; }
+}
+
+/* ---------- lock band and turn (round 1 interaction: structure; restyle freely) ----------
+   A lock is one line of the thread: N steps in which the image barely changed. Its first and
+   last words stay whole; the images are stacked like a riffled deck; a text button opens all
+   N lines in place. */
+.tline.lock .lock-body { display: grid; gap: var(--s1); }
+.lock-head { margin: 0; font: 400 var(--t-s)/1.4 var(--sans); color: var(--ink); }
+.lock-label { margin: var(--s1) 0 0; font: 400 var(--t-xs)/1.4 var(--mono); color: var(--stone); }
+.lock-toggle { justify-self: start; font-size: var(--t-s); margin-top: var(--s2); }
+.tline.lock > .lock-toggle { grid-column: 2; }
+.tline.lock .deck { position: relative; --pic: calc(220px * var(--k, 1)); height: calc(var(--pic) + (var(--n) - 1) * 6px); }
+.tline.lock .deck img { position: absolute; left: calc(var(--i) * 6px); top: calc(var(--i) * 6px); width: calc(var(--pic) - (var(--n) - 1) * 6px); height: auto; box-shadow: 0 0 0 1px var(--paper); }
+.tline.lock > .lock-steps { grid-column: 1 / -1; margin-top: var(--s3); padding-left: var(--s3); border-left: 1px solid var(--hairline); }
+.tline.lock.is-open .lock-summary, .tline.lock.is-open .deck { display: none; }
+.chain-head .to-end a { color: var(--stone); font-size: var(--t-xs); }
+.tline .meta .addr { color: inherit; text-decoration: none; }
+.tline .meta .addr:hover { text-decoration: underline; }
+.tline.turn > .meta::before { content: ""; display: block; width: 1.2em; border-top: 2px solid var(--ink); margin-bottom: 4px; }
+@media (max-width: 720px) { .tline.lock > .lock-toggle { grid-column: 1; } .tline.lock > .lock-steps { padding-left: var(--s1); } .tline.lock .deck { --pic: min(72vw, 300px); } }
 
 /* ---------- admin ---------- */
 .admin-page { padding: 0 var(--s4) var(--s8); }
@@ -277,12 +399,14 @@ dialog.detail::backdrop { background: var(--paper); }
 /* ---------- installation screen ---------- */
 html:has(body.screen), body.screen { background: #000; color: #f2f2ee; overflow: hidden; }
 .screen-stage { position: fixed; inset: 0; background: #000; display: grid; grid-template-columns: 1fr 1fr; gap: 5vw; padding: 6vh 5vw; align-items: center; }
-.screen-stage img { width: 100%; height: 90vh; object-fit: contain; transition: opacity 0.8s; }
+.screen-stage img { width: 100%; height: 90vh; object-fit: contain; transition: opacity var(--m-arrive) var(--e-cross); }
 .screen-text .step-no { color: #8a8a84; font-size: 14px; }
-.screen-text .prompt { font: 400 clamp(26px, 2.6vw, 56px)/1.3 var(--serif); margin-top: 16px; transition: opacity 0.8s; }
+.screen-text .prompt { font: 400 clamp(26px, 2.6vw, 56px)/1.3 var(--serif); margin-top: 16px; transition: opacity var(--m-settle) var(--e-cross); }
 .screen-text .step-no, .screen-text .where { font-family: var(--mono); }
 .screen-text .where { margin-top: 32px; color: #8a8a84; font-size: 14px; }
 .fade { opacity: 0; }
+/* fade-to-loss: going away is slower than arriving and holds before it lets go */
+.screen-stage img.fade, .screen-text .prompt.fade { transition-duration: var(--m-leave); transition-timing-function: var(--e-leave); }
 
 @media (prefers-reduced-motion: reduce) {
   .screen-stage img, .screen-text .prompt { transition: none; }
