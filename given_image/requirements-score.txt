@@ -1,0 +1,6 @@
+-r requirements.txt
+# Optional: SigLIP 2 score for each generation (GPU/Apple silicon if available, CPU works)
+torch>=2.0.0
+transformers>=4.49.0
+sentencepiece
+protobuf

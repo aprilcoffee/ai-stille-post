@@ -1,0 +1,384 @@
+"""The Given Image: a public, asynchronous image-telephone web app.
+
+Pages
+-----
+/          participate: you are given one image, describe it, generate, submit
+/chains    every chain as a (possibly branching) sequence, with prompts
+/screen    full-screen slideshow of the chains, for an installation
+/admin     add seed images, close/reopen chains, hide nodes, export
+
+Run:  python server.py            (port 5070, or $PORT)
+Seed: python server.py add-seed path/to/image.jpg [more images...]
+"""
+from __future__ import annotations
+
+import io
+import os
+import secrets
+import sys
+import zipfile
+from functools import wraps
+from pathlib import Path
+
+from dotenv import load_dotenv
+from flask import (Flask, abort, jsonify, redirect, render_template, request,
+                   send_file, session)
+from PIL import Image
+
+ROOT = Path(__file__).resolve().parent
+for env_path in (ROOT / ".env", ROOT.parent / ".env"):
+    if env_path.exists():
+        load_dotenv(env_path)
+        break
+
+import embed_score  # noqa: E402  (reads env vars at import time)
+import generator  # noqa: E402
+from store import Store, now  # noqa: E402
+
+DATA_DIR = Path(os.environ.get("DATA_DIR", ROOT / "data"))
+ADMIN_TOKEN = os.environ.get("ADMIN_TOKEN", "")
+ARCHIVE_PUBLIC = os.environ.get("ARCHIVE_PUBLIC", "1") not in ("0", "false", "off")
+MAX_PROMPT_CHARS = 1000
+
+store = Store(
+    DATA_DIR,
+    lease_minutes=float(os.environ.get("LEASE_MINUTES", 30)),
+    max_drafts=int(os.environ.get("MAX_DRAFTS", 8)),
+    branch_on_conflict=os.environ.get("BRANCH_ON_CONFLICT", "1") not in ("0", "false", "off"),
+)
+
+app = Flask(__name__, static_folder="static", template_folder="templates")
+app.config["MAX_CONTENT_LENGTH"] = 25 * 1024 * 1024
+
+
+def _secret_key() -> str:
+    key = os.environ.get("SECRET_KEY")
+    if key:
+        return key
+    path = DATA_DIR / ".secret_key"  # stable across restarts, so sessions survive
+    if not path.exists():
+        path.write_text(secrets.token_hex(32))
+    return path.read_text().strip()
+
+
+app.secret_key = _secret_key()
+app.config.update(SESSION_COOKIE_SAMESITE="Lax",
+                  PERMANENT_SESSION_LIFETIME=60 * 60 * 24 * 365)
+
+
+# --------------------------------------------------------------------- helpers
+def participant() -> str:
+    """Anonymous participant id, kept in a signed cookie."""
+    if "pid" not in session:
+        session["pid"] = secrets.token_hex(8)
+        session.permanent = True
+    return session["pid"]
+
+
+def is_admin() -> bool:
+    token = request.headers.get("X-Admin-Token") or request.args.get("token", "")
+    if ADMIN_TOKEN:
+        return secrets.compare_digest(token, ADMIN_TOKEN)
+    # No token configured: allow admin only from this machine.
+    return request.remote_addr in ("127.0.0.1", "::1")
+
+
+def admin_only(f):
+    @wraps(f)
+    def wrapper(*a, **kw):
+        if not is_admin():
+            abort(403, "Admin access only. Set ADMIN_TOKEN and open /admin?token=...")
+        return f(*a, **kw)
+    return wrapper
+
+
+def to_png(data: bytes, max_side: int = 1536) -> bytes:
+    img = Image.open(io.BytesIO(data))
+    img = img.convert("RGB")
+    img.thumbnail((max_side, max_side))
+    buf = io.BytesIO()
+    img.save(buf, "PNG")
+    return buf.getvalue()
+
+
+def node_url(cid: str, nid: str) -> str:
+    return f"/img/{cid}/{nid}.png"
+
+
+def public_node(chain: dict, n: dict, admin: bool) -> dict:
+    out = {k: n.get(k) for k in ("id", "parent", "depth", "kind", "prompt",
+                                  "scores", "created_at", "hidden", "note")}
+    out["url"] = node_url(chain["id"], n["id"])
+    if admin:
+        out.update({k: n.get(k) for k in ("drafts_made", "seconds_spent", "author")})
+    return out
+
+
+def given_payload(pid: str, x: dict | None) -> dict:
+    if not x:
+        return {"given": None}
+    drafts = store.drafts_for(pid, x)
+    chain = store.load_chain(x["chain"]) or {}
+    depth = (chain.get("nodes", {}).get(x["node"]) or {}).get("depth", 0)
+    return {
+        "given": {"url": node_url(x["chain"], x["node"]),
+                  "depth": depth,
+                  "expires_in": round(x["expires"] - now())},
+        "drafts": [{"id": d["id"], "prompt": d["prompt"],
+                    "aspect_ratio": d.get("aspect_ratio"),
+                    "scores": d.get("scores"),
+                    "url": f"/draft/{d['id']}.png"} for d in drafts],
+        "drafts_left": max(0, store.max_drafts - x["drafts"]),
+        "scorer": embed_score.name(),
+        "aspect_ratios": generator.ASPECT_RATIOS,
+    }
+
+
+# ------------------------------------------------------------------------ pages
+@app.route("/")
+def page_participate():
+    participant()
+    return render_template("participate.html")
+
+
+@app.route("/chains")
+def page_chains():
+    if not (ARCHIVE_PUBLIC or is_admin()):
+        abort(404)
+    return render_template("chains.html")
+
+
+@app.route("/archive")
+def page_archive_old():
+    return redirect("/chains")
+
+
+@app.route("/screen")
+def page_screen():
+    if not (ARCHIVE_PUBLIC or is_admin()):
+        abort(404)
+    return render_template("screen.html")
+
+
+@app.route("/admin")
+def page_admin():
+    if not is_admin():
+        abort(403, "Admin access only. Set ADMIN_TOKEN and open /admin?token=...")
+    return render_template("admin.html")
+
+
+@app.context_processor
+def inject_flags():
+    return {"archive_public": ARCHIVE_PUBLIC}
+
+
+# ---------------------------------------------------------------- images
+@app.get("/img/<cid>/<nid>.png")
+def img_node(cid, nid):
+    chain = store.load_chain(cid)
+    if not chain or nid not in chain["nodes"]:
+        abort(404)
+    pid = session.get("pid")
+    mine = store.assignments().get(pid) if pid else None
+    given = mine and mine["chain"] == cid and mine["node"] == nid
+    if not (given or ARCHIVE_PUBLIC or is_admin()):
+        abort(404)
+    if nid not in store.visible_nodes(chain) and not is_admin():
+        abort(404)
+    return send_file(store.node_image(cid, nid), mimetype="image/png")
+
+
+@app.get("/draft/<did>.png")
+def img_draft(did):
+    img, _ = store.draft_paths(participant(), did)
+    if not img.exists() or not did.isalnum():
+        abort(404)
+    return send_file(img, mimetype="image/png")
+
+
+# ------------------------------------------------------------ participant API
+@app.get("/api/given")
+def api_given():
+    pid = participant()
+    store.given_for(pid)
+    return jsonify(given_payload(pid, store.touch(pid)))
+
+
+@app.post("/api/skip")
+def api_skip():
+    pid = participant()
+    return jsonify(given_payload(pid, store.given_for(pid, skip=True)))
+
+
+@app.post("/api/generate")
+def api_generate():
+    pid = participant()
+    data = request.get_json(force=True) or {}
+    prompt = (data.get("prompt") or "").strip()[:MAX_PROMPT_CHARS]
+    aspect = data.get("aspect_ratio") or "1:1"
+    if not prompt:
+        abort(400, "Write a description first.")
+    x = store.given_for(pid)
+    if not x:
+        abort(409, "There is no image to describe right now.")
+    if x["drafts"] >= store.max_drafts:
+        abort(429, f"You have used all {store.max_drafts} generations for this image. "
+                   "Submit one of your drafts.")
+    store.touch(pid, count_draft=True)
+    try:
+        png = generator.generate(prompt, aspect)
+    except Exception as e:
+        print(f"[generate] failed: {e}")
+        abort(502, str(e))
+    try:
+        given_png = store.node_image(x["chain"], x["node"]).read_bytes()
+        scores = embed_score.score(prompt, png, given_png)
+    except Exception as e:
+        print(f"[score] failed: {e}")
+        scores = None
+    store.save_draft(pid, x, png, {"prompt": prompt, "aspect_ratio": aspect,
+                                   "scores": scores})
+    return jsonify(given_payload(pid, store.assignments().get(pid)))
+
+
+@app.post("/api/submit")
+def api_submit():
+    pid = participant()
+    did = (request.get_json(force=True) or {}).get("draft_id", "")
+    try:
+        chain, node = store.submit(pid, did)
+    except ValueError as e:
+        abort(409, str(e))
+    print(f"[submit] chain={chain['id']} depth={node['depth']} prompt={node['prompt'][:60]!r}")
+    return jsonify({"ok": True, "depth": node["depth"], "chain": chain["title"]})
+
+
+# ------------------------------------------------------------- archive API
+@app.get("/api/archive")
+def api_archive():
+    admin = is_admin()
+    if not (ARCHIVE_PUBLIC or admin):
+        abort(404)
+    out = []
+    for c in store.all_chains():
+        nodes = c["nodes"] if admin else store.visible_nodes(c)
+        out.append({
+            "id": c["id"], "title": c["title"], "status": c["status"],
+            "created_at": c["created_at"], "updated_at": c.get("updated_at"),
+            "seed": c["seed"],
+            "nodes": [public_node(c, n, admin) for n in nodes.values()],
+            "leaves": len(store.leaves(c)),
+        })
+    return jsonify({"chains": out})
+
+
+# --------------------------------------------------------------- admin API
+@app.get("/api/admin/status")
+@admin_only
+def api_admin_status():
+    a = store.assignments()
+    return jsonify({
+        "assignments": [{"chain": x["chain"], "node": x["node"], "drafts": x["drafts"],
+                         "expires_in": round(x["expires"] - now())} for x in a.values()],
+        "settings": {"lease_minutes": store.lease_seconds / 60,
+                     "max_drafts": store.max_drafts,
+                     "branch_on_conflict": store.branch_on_conflict,
+                     "archive_public": ARCHIVE_PUBLIC,
+                     "scorer": embed_score.name(),
+                     "generator": os.environ.get("GENERATOR", "stability")},
+    })
+
+
+@app.post("/api/admin/chains")
+@admin_only
+def api_admin_new_chains():
+    files = request.files.getlist("seed")
+    if not files:
+        abort(400, "Choose at least one seed image.")
+    title = request.form.get("title", "").strip()
+    made = []
+    for i, f in enumerate(files):
+        t = title if len(files) == 1 else (f"{title} {i + 1}".strip() if title else "")
+        t = t or Path(f.filename or "").stem or ""
+        try:
+            png = to_png(f.read())
+        except Exception:
+            abort(400, f"Not an image: {f.filename}")
+        made.append(store.create_chain(t, png)["id"])
+    return jsonify({"created": made})
+
+
+@app.post("/api/admin/chains/<cid>")
+@admin_only
+def api_admin_update_chain(cid):
+    data = request.get_json(force=True) or {}
+    with store.lock:
+        chain = store.load_chain(cid) or abort(404)
+        if data.get("status") in ("open", "closed"):
+            chain["status"] = data["status"]
+        if data.get("title"):
+            chain["title"] = data["title"].strip()[:200]
+        store.save_chain(chain)
+    return jsonify({"ok": True})
+
+
+@app.post("/api/admin/nodes/<cid>/<nid>")
+@admin_only
+def api_admin_update_node(cid, nid):
+    data = request.get_json(force=True) or {}
+    with store.lock:
+        chain = store.load_chain(cid) or abort(404)
+        node = chain["nodes"].get(nid) or abort(404)
+        if node["kind"] == "seed":
+            abort(400, "Close the chain instead of hiding its seed.")
+        node["hidden"] = bool(data.get("hidden"))
+        store.save_chain(chain)
+    return jsonify({"ok": True})
+
+
+@app.post("/api/admin/assignments/clear")
+@admin_only
+def api_admin_clear_assignments():
+    store.clear_assignments()
+    return jsonify({"ok": True})
+
+
+@app.get("/api/admin/export.zip")
+@admin_only
+def api_admin_export():
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w", zipfile.ZIP_STORED) as z:
+        for p in store.chains_dir.rglob("*"):
+            if p.is_file():
+                z.write(p, Path("chains") / p.relative_to(store.chains_dir))
+    buf.seek(0)
+    return send_file(buf, mimetype="application/zip", as_attachment=True,
+                     download_name="the-given-image-archive.zip")
+
+
+@app.errorhandler(400)
+@app.errorhandler(403)
+@app.errorhandler(404)
+@app.errorhandler(409)
+@app.errorhandler(429)
+@app.errorhandler(502)
+def api_error(e):
+    if request.path.startswith("/api/"):
+        return jsonify({"error": e.description}), e.code
+    return e
+
+
+# ------------------------------------------------------------------------- CLI
+def cli_add_seed(paths: list[str]) -> None:
+    for p in paths:
+        chain = store.create_chain(Path(p).stem, to_png(Path(p).read_bytes()))
+        print(f"created chain {chain['id']} ({chain['title']}) from {p}")
+
+
+if __name__ == "__main__":
+    if len(sys.argv) > 1 and sys.argv[1] == "add-seed":
+        cli_add_seed(sys.argv[2:])
+        sys.exit(0)
+    embed_score.preload_in_background()
+    app.run(host="0.0.0.0", port=int(os.environ.get("PORT", 5070)),
+            debug=False, threaded=True)

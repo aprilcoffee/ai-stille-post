@@ -1,20 +1,26 @@
 # ai-stille-post
 
-## Archive
+## [`given_image/`](given_image/) — The Given Image
 
-[`archive/stille_post/`](archive/stille_post/) — a multiplayer image
-"telephone game" (Flask + Stability AI API). Each round, every group gets the
-previous group's image, writes a new prompt, and generates a new image; concepts
-mutate as they travel around the room. No longer actively developed — see its
-README for setup and usage.
+A public, asynchronous, continuously running image-telephone web app. A
+participant is given the current end of a chain, describes it, a model turns the
+description into a new image, and that image is given to the next person.
+Many chains run in parallel and can branch. See its README to run it.
 
 ```bash
-cd archive/stille_post
+cd given_image
 pip install -r requirements.txt
 python server.py
 ```
 
-Requires `STABILITY_API_KEY=sk-...` in a `.env` file at the repo root.
+Requires `STABILITY_API_KEY=sk-...` in a `.env` file at the repo root
+(or `GENERATOR=fake` to try it without one).
+
+## Archive
+
+[`archive/stille_post/`](archive/stille_post/) — the synchronous workshop
+prototype (fixed groups, admin-advanced rounds) that The Given Image grows out of.
+No longer actively developed.
 
 The earlier `legacy/` (local Stable Diffusion) scripts and the `clean_generator/`
 Gradio app were removed; they remain in git history.

@@ -1,0 +1,290 @@
+/* The Given Image
+   Three voices, three faces: what people write is set in a serif (Newsreader),
+   what the machine reads or does in a monospace (IBM Plex Mono), and the
+   interface, kept small and plain, in IBM Plex Sans. Ultramarine is reserved
+   for the machine: it only ever marks a SigLIP score.
+   Corners are square and buttons are plain blocks: this is a record, not a product. */
+:root {
+  --paper: #fafaf8;
+  --ink: #1c1c1a;
+  --stone: #8a8a84;
+  --hairline: #e3e3de;
+  --machine: #2b3fe0;
+  --error: #b3261e;
+
+  --serif: "Newsreader", "Iowan Old Style", Georgia, serif;
+  --sans: "IBM Plex Sans", "Helvetica Neue", Arial, sans-serif;
+  --mono: "IBM Plex Mono", ui-monospace, Menlo, monospace;
+
+  /* type scale, 1.25 */
+  --t-xs: 12px; --t-s: 14px; --t-m: 16px; --t-l: 20px; --t-xl: 25px; --t-2xl: 31px;
+  /* spacing, 8px base */
+  --s1: 8px; --s2: 16px; --s3: 24px; --s4: 32px; --s6: 48px; --s8: 64px;
+
+  --node: 132px;  /* chain thumbnail size, changed by the size toggle */
+}
+
+* { box-sizing: border-box; }
+html, body { margin: 0; background: var(--paper); color: var(--ink); }
+body { font: 400 var(--t-m)/1.5 var(--sans); -webkit-font-smoothing: antialiased; }
+a { color: inherit; text-underline-offset: 3px; text-decoration-thickness: 1px; }
+img { display: block; }
+.hidden { display: none !important; }
+:focus-visible { outline: 2px solid var(--ink); outline-offset: 3px; }
+
+/* ---------- chrome ---------- */
+.bar {
+  display: flex; justify-content: space-between; align-items: baseline;
+  padding: var(--s3) var(--s4);
+}
+.bar .name { font: 400 var(--t-l)/1 var(--serif); text-decoration: none; }
+.bar nav { display: flex; gap: var(--s3); font-size: var(--t-s); }
+.bar { gap: var(--s2); }
+@media (max-width: 520px) { .bar { padding: var(--s2); } .bar nav { gap: var(--s2); } .bar nav a[aria-current] { display: none; } }
+.bar nav a { color: var(--stone); text-decoration: none; }
+.bar nav a:hover, .bar nav a[aria-current] { color: var(--ink); }
+
+button {
+  font: 500 var(--t-s)/1 var(--sans); cursor: pointer;
+  background: var(--ink); color: var(--paper);
+  border: 1px solid var(--ink); border-radius: 0;
+  padding: 13px 20px; letter-spacing: 0.01em;
+}
+button.quiet { background: transparent; color: var(--ink); border-color: var(--hairline); }
+button.quiet:hover { border-color: var(--ink); }
+button.small { padding: 6px 12px; font-size: var(--t-xs); }
+button:disabled { opacity: 0.35; cursor: default; }
+.link {
+  background: none; border: none; padding: 0; border-radius: 0;
+  color: var(--stone); font-weight: 400; text-decoration: underline;
+  text-underline-offset: 3px; text-decoration-thickness: 1px;
+}
+.link:hover { color: var(--ink); }
+.note { color: var(--stone); font-size: var(--t-s); }
+.error { color: var(--error); }
+
+/* ---------- front page: the given image ----------
+   Stages (class on .stage):
+   looking   one column: the given image, large, and the line to write on, as wide as the image
+   making    two columns open: the given image steps back to a reference, the new frame is the focus
+   deciding  left: given image + words + "Try again"; right: new image with its rating and "Pass it on" */
+.given-page { max-width: 1600px; margin: 0 auto; padding: var(--s2) var(--s4) var(--s8); }
+.visually-hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
+.stage { display: grid; align-items: start; }
+.stage.looking { grid-template-columns: auto; justify-content: center; }
+.stage.making, .stage.deciding { grid-template-columns: minmax(0, 4fr) minmax(0, 8fr); gap: var(--s8); max-width: 1200px; margin: 0 auto; }
+.stage.looking .col-new { display: none; }
+
+.plate { margin: 0; }
+.plate img { display: block; width: auto; height: auto; max-width: 100%; }
+.stage.looking .col-given { width: fit-content; max-width: 100%; }
+.stage.looking .col-given .plate img { max-height: min(62vh, 900px); }
+.stage.making .col-given .plate img, .stage.deciding .col-given .plate img { max-height: min(36vh, 420px); max-width: min(100%, 400px); }
+
+/* who looked before you: the only fact shown while looking, set like a plate caption */
+.lineage { margin-top: var(--s1); font-size: var(--t-xs); color: var(--stone); letter-spacing: 0.02em; }
+.stage:not(.looking) .lineage { display: none; }
+.writing { margin-top: var(--s4); min-width: min(100%, 460px); }
+.writing textarea {
+  width: 100%; resize: none; overflow: hidden; display: block;
+  font: 400 var(--t-xl)/1.35 var(--serif); color: var(--ink);
+  background: transparent; border: none; border-bottom: 1px solid var(--hairline);
+  padding: 0 0 var(--s2); min-height: 1.35em;
+}
+.stage.looking .writing textarea { font-size: clamp(28px, 2.1vw, 40px); }
+.writing textarea::placeholder { color: #a9a9a2; font-style: italic; }
+.writing textarea:focus { outline: none; border-bottom-color: var(--ink); }
+.row { display: flex; align-items: center; gap: var(--s2); flex-wrap: wrap; margin-top: var(--s3); }
+.row .spacer { flex: 1; }
+.row.center { justify-content: center; }
+.status { min-height: 1.5em; margin: var(--s2) 0 0; font-size: var(--t-s); color: var(--stone); }
+#btn-skip { font-size: var(--t-xs); }
+
+/* the new image: image, rating and decision form one block exactly as wide as the image */
+.new-block { max-width: 100%; }
+/* the waiting frame and the new image share one box, so nothing jumps when the image arrives */
+/* the block is exactly the image's box (from the given image's format), so the waiting frame,
+   the new image and the rating row all share one width and nothing jumps */
+.new-block { --cap: min(70vh, 820px); width: min(100%, calc(var(--cap) * var(--pending-r, 1))); }
+.col-new .plate img { width: 100%; max-height: var(--cap); object-fit: contain; }
+.col-new .pending {
+  display: none; width: 100%; aspect-ratio: var(--pending-ratio, 1);
+  align-items: center; justify-content: center; text-align: center; padding: var(--s3);
+  border: 1px dashed var(--stone); color: var(--stone); font: 400 13px/1.4 var(--mono);
+  animation: breathe 1.6s ease-in-out infinite alternate;
+}
+.stage.making .col-new .pending { display: flex; }
+.stage.making #draft, .stage.making .verdict { display: none; }
+.stage.making #btn-generate { visibility: hidden; }
+@keyframes breathe { from { border-color: var(--stone); } to { border-color: var(--hairline); } }
+
+.verdict { display: flex; align-items: flex-end; justify-content: space-between; gap: var(--s2) var(--s3); flex-wrap: wrap; margin-top: var(--s3); }
+.rating { margin: 0; display: grid; gap: 6px; }
+.rating-value { font: 400 clamp(40px, 3.3vw, 64px)/0.9 var(--mono); color: var(--machine); font-variant-numeric: tabular-nums; letter-spacing: -0.04em; }
+.rating-label { font: 400 12px/1.4 var(--mono); color: var(--stone); }
+.tries { flex-basis: 100%; display: flex; gap: var(--s1); }
+.tries img { width: 40px; height: 40px; object-fit: cover; cursor: pointer; opacity: 0.4; }
+.tries img[aria-pressed="true"] { opacity: 1; outline: 1px solid var(--ink); outline-offset: 2px; }
+
+/* once a person has an image of their own, asking for another given image only distracts */
+.stage.making #btn-skip, .stage.deciding #btn-skip { display: none; }
+
+@media (max-width: 1024px) {
+  .stage.looking .col-given .plate img { max-height: 56vh; }
+  /* the given image becomes a small reference with the words beside it, above the new image */
+  .stage.making, .stage.deciding { grid-template-columns: 1fr; gap: var(--s4); }
+  .stage.making .col-given, .stage.deciding .col-given {
+    display: grid; grid-template-columns: min(34%, 180px) 1fr; gap: var(--s2); align-items: start;
+  }
+  .stage.making .col-given .plate img, .stage.deciding .col-given .plate img { max-height: 30vh; max-width: 100%; }
+  .stage.making .writing, .stage.deciding .writing { margin-top: 0; min-width: 0; }
+  .stage.making .writing textarea, .stage.deciding .writing textarea { font-size: var(--t-m); }
+  .stage.making .writing .row, .stage.deciding .writing .row { margin-top: var(--s2); }
+  .new-block { --cap: 62vh; margin: 0 auto; }
+  .col-new .plate img, .col-new .pending { margin: 0 auto; }
+}
+@media (max-width: 600px) {
+  .given-page { padding: var(--s1) var(--s2) var(--s6); }
+  /* keep the rating and "Pass it on" on screen with the image */
+  .new-block { --cap: max(220px, calc(100svh - 440px)); }
+  .stage.making .col-given, .stage.deciding .col-given { grid-template-columns: min(28%, 104px) 1fr; }
+}
+@media (prefers-reduced-motion: reduce) { .col-new .pending { animation: none; } }
+
+/* ---------- done: a small piece of the chain, your image in the middle ---------- */
+.message { max-width: 760px; margin: 8vh auto 0; text-align: center; }
+.message h1 { font: 400 clamp(30px, 3vw, 52px)/1.15 var(--serif); margin: 0 0 var(--s2); letter-spacing: -0.01em; }
+.message p { color: var(--stone); margin: 0 0 var(--s4); }
+.piece { display: flex; align-items: center; justify-content: center; gap: 0; margin: 0 auto var(--s6); }
+.piece img { display: block; width: auto; }
+.piece .was { height: clamp(70px, 9vh, 120px); opacity: 0.85; }
+.piece .yours { height: clamp(160px, 26vh, 300px); }
+.piece .next {
+  height: clamp(70px, 9vh, 120px); aspect-ratio: 1; border: 1px dashed var(--stone);
+  display: flex; align-items: center; justify-content: center; font-size: var(--t-xs); color: var(--stone); padding: var(--s1);
+}
+.piece .line { width: clamp(16px, 3vw, 40px); border-top: 1px solid var(--stone); }
+@media (max-width: 600px) {
+  .piece .was, .piece .next { height: 56px; }
+  .piece .was { width: 56px; object-fit: cover; }
+  .piece .yours { height: auto; width: auto; max-width: calc(100vw - 32px - 56px - 56px - 24px); max-height: 32vh; }
+  .piece .line { width: 12px; }
+  .piece .next { font-size: 10px; }
+}
+
+/* ---------- chains view ---------- */
+.chains-page { padding: 0 var(--s4) var(--s8); }
+.chains-intro {
+  display: flex; justify-content: space-between; align-items: end; gap: var(--s4); flex-wrap: wrap;
+  padding: var(--s3) 0 var(--s4); border-bottom: 1px solid var(--hairline);
+}
+.chains-intro p { font-size: 15px; line-height: 1.5; color: var(--stone); max-width: 52ch; margin: 0; }
+.chains-tools { display: flex; gap: var(--s2); align-items: center; flex-wrap: wrap; font-size: var(--t-s); color: var(--stone); }
+.chains-tools #count { white-space: nowrap; }
+.toggle { display: inline-flex; }
+.toggle button { padding: 6px 12px; font-size: var(--t-xs); }
+.toggle button + button { border-left: none; }
+.toggle button[aria-pressed="false"] { background: transparent; color: var(--stone); border-color: var(--hairline); }
+
+.chain {
+  display: grid; grid-template-columns: 200px 1fr; gap: var(--s3);
+  padding: var(--s3) 0; border-bottom: 1px solid var(--hairline);
+}
+@media (max-width: 720px) { .chain { grid-template-columns: 1fr; } }
+.chain-head h2 { font: 400 var(--t-xl)/1.2 var(--serif); margin: 0 0 var(--s1); }
+.chain-head p { margin: 0; font-size: var(--t-xs); color: var(--stone); }
+.chain-head .admin { margin-top: var(--s2); display: grid; gap: var(--s1); justify-items: start; }
+.chain.closed .chain-head h2 { color: var(--stone); }
+/* rows open scrolled to the newest end; older steps fade out at the left edge once scrolled */
+.tree { overflow-x: auto; padding-bottom: var(--s1); padding-right: var(--s3); scrollbar-width: thin; }
+.tree.scrolled { -webkit-mask-image: linear-gradient(to right, transparent 0, #000 64px); mask-image: linear-gradient(to right, transparent 0, #000 64px); }
+
+/* a run of steps goes left to right; a split stacks its branches */
+.branch { display: flex; align-items: flex-start; }
+.fork { display: flex; flex-direction: column; gap: var(--s2); border-left: 1px solid var(--stone); padding-left: var(--s2); }
+/* size encodes where a step is: the seed is small, the newest end (what someone is given next) is largest */
+.step { --w: calc(var(--node) * var(--k, 1)); flex: 0 0 var(--w); width: var(--w); }
+.step.seed { --w: calc(var(--node) * var(--k, 1) * 0.7); }
+.step.end { --w: calc(var(--node) * var(--k, 1) * 1.6); }
+@media (min-width: 1600px) {
+  :root { --k: 1.4; }
+  #btn-submit { font-size: 18px; padding: 18px 30px; }
+  .rating-label { font-size: 14px; }
+}
+.step + .branch, .step + .fork, .step + .waiting { margin-left: var(--s3); position: relative; }
+.step + .branch::before, .step + .fork::before, .step + .waiting::before {
+  content: ""; position: absolute; top: calc(var(--node) * var(--k, 1) * 0.35); left: calc(-1 * var(--s3)); width: var(--s3);
+  border-top: 1px solid var(--stone);
+}
+.step button.thumb { all: unset; cursor: zoom-in; display: block; }
+.step img { width: var(--w); height: var(--w); object-fit: cover; background: var(--hairline); }
+
+/* Words and images (the default reading): the words are a step of their own between two
+   images, hanging from the line that joins them, set as large as the images allow. */
+body:not(.compact) .step:not(.seed) { display: flex; align-items: flex-start; flex: none; width: auto; }
+body:not(.compact) .step:not(.seed) .words {
+  flex: none; width: var(--ww, 15em); margin: 0; padding: 12px var(--s3) 0;
+  border-top: 1px solid var(--stone);
+  font: 400 17px/1.45 var(--serif); color: var(--ink);
+  -webkit-line-clamp: 9;
+}
+body:not(.compact) .step.end .words { font-size: 20px; --ww: 16em; -webkit-line-clamp: 14; }
+body:not(.compact) .step + .branch, body:not(.compact) .step + .fork { margin-left: 0; }
+body:not(.compact) .step + .branch::before, body:not(.compact) .step + .fork::before { display: none; }
+body:not(.compact) .fork { padding-left: 0; }
+body:not(.compact) .step + .waiting::before { top: 0; }
+@media (max-width: 600px) {
+  body:not(.compact) .step:not(.seed) .words { --ww: 9.5em; font-size: 15px; padding-right: 12px; padding-left: 12px; }
+  body:not(.compact) .step.end .words { --ww: 9.5em; font-size: 16px; }
+}
+.step.is-hidden img { opacity: 0.15; }
+.step .words {
+  margin: var(--s1) 0 0; font: 400 13px/1.4 var(--serif);
+  display: -webkit-box; -webkit-line-clamp: 5; -webkit-box-orient: vertical; overflow: hidden;
+}
+.step.seed .words { color: var(--stone); font: 400 12px/1.4 var(--sans); }
+.step .admin { margin-top: var(--s1); }
+.compact .step .words { display: none; }
+.waiting {
+  flex: 0 0 auto; height: calc(var(--node) * var(--k, 1) * 0.7); width: calc(var(--node) * var(--k, 1) * 0.7);
+  border: 1px dashed var(--hairline); display: flex; align-items: center; justify-content: center;
+  text-align: center; font-size: 11px; line-height: 1.3; color: var(--stone); padding: 4px;
+}
+
+dialog.detail { border: none; padding: 0; width: 100vw; height: 100vh; max-width: none; max-height: none; margin: 0; background: var(--paper); color: var(--ink); overflow: auto; }
+dialog.detail::backdrop { background: var(--paper); }
+.detail-close { position: fixed; top: var(--s2); right: var(--s3); font-size: 28px; line-height: 1; padding: 4px 10px; background: none; border: none; color: var(--ink); }
+.detail-body { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: var(--s6); padding: var(--s8) var(--s6) var(--s6); max-width: 1500px; margin: 0 auto; align-items: start; }
+@media (max-width: 820px) { .detail-body { grid-template-columns: 1fr; gap: var(--s3); padding: var(--s6) var(--s2) var(--s4); } }
+.detail-body > img { width: 100%; max-height: 80vh; object-fit: contain; object-position: left top; }
+.detail-body .before { display: flex; gap: var(--s2); align-items: center; margin-bottom: var(--s3); }
+.detail-body .before figure { margin: 0; text-align: center; }
+.detail-body .before img { width: 64px; height: 64px; object-fit: cover; }
+.detail-body .before figcaption { font-size: 11px; color: var(--stone); margin-top: 4px; }
+@media (orientation: portrait) { .detail-body > img { max-height: 55vh; } }
+.detail-body .where { font-size: var(--t-s); color: var(--stone); margin: 0 0 var(--s2); }
+.detail-body blockquote { font: 400 clamp(26px, 2.4vw, 44px)/1.3 var(--serif); margin: 0 0 var(--s4); letter-spacing: -0.005em; }
+.detail-body .seed-note { font: 400 var(--t-m)/1.5 var(--sans); color: var(--stone); }
+.detail-body .rating { margin-bottom: var(--s3); }
+
+/* ---------- admin ---------- */
+.admin-page { padding: 0 var(--s4) var(--s8); }
+.panel { border-top: 1px solid var(--hairline); padding: var(--s3) 0; display: grid; grid-template-columns: 200px 1fr; gap: var(--s3); }
+.panel h2 { font: 400 var(--t-l)/1.25 var(--serif); margin: 0; }
+.panel form { display: flex; gap: var(--s2); flex-wrap: wrap; align-items: center; }
+.panel input[type=text] { font: inherit; padding: 10px 12px; border: 1px solid var(--hairline); background: #fff; min-width: 280px; }
+
+/* ---------- installation screen ---------- */
+html:has(body.screen), body.screen { background: #000; color: #f2f2ee; overflow: hidden; }
+.screen-stage { position: fixed; inset: 0; background: #000; display: grid; grid-template-columns: 1fr 1fr; gap: 5vw; padding: 6vh 5vw; align-items: center; }
+.screen-stage img { width: 100%; height: 90vh; object-fit: contain; transition: opacity 0.8s; }
+.screen-text .step-no { color: #8a8a84; font-size: 14px; }
+.screen-text .prompt { font: 400 clamp(26px, 2.6vw, 56px)/1.3 var(--serif); margin-top: 16px; transition: opacity 0.8s; }
+.screen-text .step-no, .screen-text .where { font-family: var(--mono); }
+.screen-text .where { margin-top: 32px; color: #8a8a84; font-size: 14px; }
+.fade { opacity: 0; }
+
+@media (prefers-reduced-motion: reduce) {
+  .screen-stage img, .screen-text .prompt { transition: none; }
+}
+

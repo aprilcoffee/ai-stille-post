@@ -1,0 +1,22 @@
+{% extends "base.html" %}
+{% block title %}All chains · The Given Image{% endblock %}
+{% block nav %}<a href="/">Describe an image</a><a href="/chains" aria-current="page">All chains</a>{% endblock %}
+{% block body %}
+<main class="chains-page">
+  <div class="chains-intro">
+    <p>Each row starts from a seed image. Between two images stand the words one person wrote about the first; the second was made from those words alone. Where two people were given the same image, the row splits.</p>
+    <div class="chains-tools">
+      <span id="count"></span>
+      <span class="toggle" role="group" aria-label="View">
+        <button type="button" data-size="read" aria-pressed="true">Words and images</button>
+        <button type="button" data-size="compact" aria-pressed="false">Images only</button>
+      </span>
+    </div>
+  </div>
+  <div id="chains"></div>
+  <p class="note" id="empty"></p>
+</main>
+<dialog class="detail" id="detail"></dialog>
+{% endblock %}
+{% block scripts %}<script src="/static/chains.js"></script>
+<script>initChains();</script>{% endblock %}

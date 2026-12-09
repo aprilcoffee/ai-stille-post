@@ -1,0 +1,40 @@
+{% extends "base.html" %}
+{% block title %}Admin · The Given Image{% endblock %}
+{% block nav %}<a href="/">Describe an image</a><a href="/chains">All chains</a>{% endblock %}
+{% block body %}
+<main class="admin-page">
+  <section class="panel">
+    <h2>Start chains</h2>
+    <div>
+      <p class="note" style="margin-top:0">Each image you upload becomes the seed of its own chain and is given out straight away.</p>
+      <form id="seed-form">
+        <input type="file" name="seed" accept="image/*" multiple required>
+        <input type="text" name="title" placeholder="Title (optional, defaults to the file name)">
+        <button>Start chains</button>
+      </form>
+      <div class="status" id="seed-status" role="status"></div>
+    </div>
+  </section>
+
+  <section class="panel">
+    <h2>Right now</h2>
+    <div>
+      <div id="status-summary"></div>
+      <div class="row">
+        <button class="quiet small" type="button" id="btn-clear">Release all held images</button>
+        <a class="note" id="export" href="#">Download the archive (.zip)</a>
+        <a class="note" id="screen-link" href="/screen" target="_blank">Open the installation screen</a>
+      </div>
+    </div>
+  </section>
+
+  <div id="chains"></div>
+  <p class="note" id="empty"></p>
+</main>
+<dialog class="detail" id="detail"></dialog>
+{% endblock %}
+{% block scripts %}
+<script>document.body.dataset.admin = "1";</script>
+<script src="/static/chains.js"></script>
+<script src="/static/admin.js"></script>
+{% endblock %}
