@@ -79,7 +79,10 @@ cache, or downloaded on first use). The terminal prints `[score] loaded ...`, or
 | `LEASE_MINUTES` | `30` | How long a given image is held for one participant. |
 | `MAX_DRAFTS` | `8` | Generations per participant per given image. |
 | `BRANCH_ON_CONFLICT` | `1` | `0` = never split chains. |
-| `GENERATOR` | `stability` | `fake` for placeholder images. |
+| `GENERATOR` | `stability` | `comfy` to generate on Comfy Cloud with SD3.5 open weights, `fake` for placeholder images. |
+| `COMFY_API_KEY` | — | Required with `GENERATOR=comfy` (from platform.comfy.org; needs a Comfy Cloud subscription). |
+| `COMFY_CKPT` | `sd3.5_medium_incl_clips_t5xxlfp8scaled.safetensors` | Checkpoint on Comfy Cloud. |
+| `COMFY_STEPS` | `28` | Sampling steps (more is slower and finer). |
 | `STABILITY_MODEL` | `sd3.5-flash` | |
 | `SCORER` | `siglip2` | `off` to skip scoring, `fake` for made-up scores while testing. |
 | `EMBED_MODEL` | `google/siglip2-base-patch16-224` | Any SigLIP / SigLIP 2 checkpoint name or local folder, e.g. `google/siglip2-so400m-patch14-384` for a larger model. |
