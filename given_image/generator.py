@@ -1,13 +1,16 @@
 """Text-to-image generation.
 
-Uses the Stability AI API (SD3.5) by default. Set GENERATOR=fake to get
-placeholder images without an API key (for local testing and rehearsals).
+GENERATOR=stability (default)  Stability AI API, SD3.5 (STABILITY_API_KEY)
+GENERATOR=comfy                Comfy Cloud running SD3.5 open weights (COMFY_API_KEY)
+GENERATOR=fake                 placeholder images, no key (local testing, rehearsals)
 """
 from __future__ import annotations
 
 import io
 import os
+import random
 import textwrap
+import time
 import zlib
 
 import requests
@@ -21,8 +24,11 @@ ASPECT_RATIOS = ["1:1", "3:2", "2:3", "16:9", "9:16"]
 def generate(prompt: str, aspect_ratio: str = "1:1") -> bytes:
     if aspect_ratio not in ASPECT_RATIOS:
         aspect_ratio = "1:1"
-    if os.environ.get("GENERATOR", "stability").lower() == "fake":
+    mode = os.environ.get("GENERATOR", "stability").lower()
+    if mode == "fake":
         return _fake(prompt, aspect_ratio)
+    if mode == "comfy":
+        return _comfy(prompt, aspect_ratio)
     return _stability(prompt, aspect_ratio)
 
 
@@ -41,6 +47,64 @@ def _stability(prompt: str, aspect_ratio: str) -> bytes:
     if r.status_code != 200:
         raise RuntimeError(f"Image generation failed ({r.status_code}): {r.text[:300]}")
     return r.content
+
+
+# ---------------------------------------------------------------- Comfy Cloud
+COMFY_URL = os.environ.get("COMFY_URL", "https://cloud.comfy.org")
+COMFY_CKPT = os.environ.get("COMFY_CKPT", "sd3.5_medium_incl_clips_t5xxlfp8scaled.safetensors")
+COMFY_STEPS = int(os.environ.get("COMFY_STEPS", 28))
+# about one megapixel, sides divisible by 64, as SD3.5 expects
+COMFY_SIZES = {"1:1": (1024, 1024), "3:2": (1216, 832), "2:3": (832, 1216),
+               "16:9": (1344, 768), "9:16": (768, 1344)}
+
+
+def _comfy_workflow(prompt: str, aspect_ratio: str, seed: int) -> dict:
+    w, h = COMFY_SIZES[aspect_ratio]
+    return {
+        "1": {"class_type": "CheckpointLoaderSimple", "inputs": {"ckpt_name": COMFY_CKPT}},
+        "2": {"class_type": "CLIPTextEncode", "inputs": {"clip": ["1", 1], "text": prompt}},
+        "3": {"class_type": "CLIPTextEncode", "inputs": {"clip": ["1", 1], "text": ""}},
+        "4": {"class_type": "EmptySD3LatentImage", "inputs": {"width": w, "height": h, "batch_size": 1}},
+        "5": {"class_type": "KSampler", "inputs": {
+            "model": ["1", 0], "positive": ["2", 0], "negative": ["3", 0], "latent_image": ["4", 0],
+            "seed": seed, "steps": COMFY_STEPS, "cfg": 4.5, "sampler_name": "euler",
+            "scheduler": "sgm_uniform", "denoise": 1}},
+        "6": {"class_type": "VAEDecode", "inputs": {"samples": ["5", 0], "vae": ["1", 2]}},
+        "7": {"class_type": "SaveImage", "inputs": {"images": ["6", 0], "filename_prefix": "given"}},
+    }
+
+
+def _comfy(prompt: str, aspect_ratio: str, timeout: float = 300) -> bytes:
+    key = os.environ.get("COMFY_API_KEY")
+    if not key:
+        raise RuntimeError("COMFY_API_KEY is not set (check your .env file)")
+    headers = {"X-API-Key": key}
+    wf = _comfy_workflow(prompt, aspect_ratio, random.randrange(2**31))
+    r = requests.post(f"{COMFY_URL}/api/prompt", headers=headers, json={"prompt": wf}, timeout=30)
+    if r.status_code != 200 or not r.json().get("prompt_id"):
+        raise RuntimeError(f"Image generation failed ({r.status_code}): {r.text[:300]}")
+    pid = r.json()["prompt_id"]
+    deadline = time.time() + timeout
+    while True:
+        job = requests.get(f"{COMFY_URL}/api/jobs/{pid}", headers=headers, timeout=30).json()
+        status = job.get("status")
+        if status == "completed":
+            break
+        if status in ("failed", "error", "cancelled"):
+            raise RuntimeError(f"Image generation failed on Comfy Cloud ({status})")
+        if time.time() > deadline:
+            raise RuntimeError("Image generation timed out on Comfy Cloud")
+        time.sleep(2)
+    images = [img for out in (job.get("outputs") or {}).values() for img in out.get("images", [])]
+    if not images:
+        raise RuntimeError("Comfy Cloud returned no image")
+    img = images[0]
+    # /api/view redirects to a signed storage URL; requests follows it
+    v = requests.get(f"{COMFY_URL}/api/view", headers=headers, timeout=60, params={
+        "filename": img["filename"], "subfolder": img.get("subfolder", ""), "type": img.get("type", "output")})
+    if v.status_code != 200 or not v.content:
+        raise RuntimeError(f"Could not download the image from Comfy Cloud ({v.status_code})")
+    return v.content
 
 
 def _fake(prompt: str, aspect_ratio: str) -> bytes:
