@@ -1,19 +1,55 @@
 {% extends "base.html" %}
-{% block title %}All chains · Ekphrasis Slide{% endblock %}
-{% block nav %}<a href="/">Describe an image</a><a href="/chains" aria-current="page">All chains</a>{% endblock %}
+{% block title %}Ekphrasis Slide{% endblock %}
+{% block body_class %}journey-page{% endblock %}
+{% block nav %}<a href="/">Describe an image</a>{% endblock %}
 {% block body %}
-<main class="chains-page">
-  <div class="chains-intro">
-    <p>Each chain starts from a seed image and is read from the top down: on every line, the words one person wrote about the image above, then the image made from those words alone. Nobody who wrote saw more than one image.</p>
-    <div class="chains-tools">
-      <ul class="chain-list" id="chain-list" aria-label="Chains"></ul>
-    </div>
+{#- The archive is one endless horizontal journey (ui/ARCHIVE.md, ui/ARCHIVE_PLAN.md).
+    DOM contract between this shell, style.css ("archive: the journey") and chains.js:
+
+    #view    the full-viewport region that takes wheel / touch / keys; never scrolls itself.
+    #track   the one layer that moves (transform: translate3d(x, 0, 0), integer px at rest).
+             Its children are positioned along x by chains.js (style.left, px) and fill the
+             track's height; each centres its content on the line (the viewport's middle).
+      .j-img   one image: <button class="j-img" style="--ar: w/h"><img alt="..."></button>.
+               Height --img-h, width from its own aspect; on a phone capped at 100vw - 48px.
+               No frame, no caption. A click / Enter jumps (chains.js).
+      .j-words the words that made the next image: <div class="j-words"><p class="j-text">...</p></div>.
+               .j-text is multi-column with a fixed column height and column-fill: auto, so a long
+               description grows a second column to the right; it is never clamped. Overflow columns
+               are not counted in its box: the slot's true width is
+                 padding-left + .j-text.scrollWidth + padding-right
+               (measure once on mount, set the slot's style.width; its padding holds the gaps:
+               --gap-in before the words, --gap-out after, so the words sit with the image they made).
+      .j-seam  a page-colour gap between chains: <div class="j-seam"><div class="j-seam-in">
+                 <p class="j-seam-title">title</p>
+                 <p class="j-seam-word">stairs</p>            (the bridge word, Newsreader italic), or
+                 <p class="j-seam-fork">the line splits here</p>  (a fork)
+               </div></div>
+      .j-end   the end of a chain, in the words slot, interface voice:
+               <div class="j-end"><div class="j-end-in"><p>This is where <span class="j-title">1999 · III</span> is now.</p>
+                 <p>Someone may be describing this image now.</p> (only while being_described)
+                 <p>This chain was closed here.</p> (closed chains)</div></div>
+    Resting places (for arrival, keys and permalinks; the plan's "image at 1/3" adjusted so the
+    words that come next are always partly in view):
+      an image rests at x = max(16px on a phone / 32px, min(vw / 3, 0.8 vw - imageWidth - gap-in)),
+      a words panel rests with its text at the same left (phone 16px).
+    #where   the quiet orientation line, bottom-left: <span>title</span><span>step 12 of 40</span><span>date</span>
+             (a seed: "seed"; a fork: "one of 3 paths"). No counts of chains, no machine number.
+    #copy    "Copy link" (bottom-right); says "Link copied" for 2 s.
+    #hint    the one arrival instruction (the touch wording shows on coarse pointers, CSS);
+             chains.js adds class "gone" after the first ~200 px of travel.
+    #announce aria-live: where you are after a jump or at a seam. -#}
+<main class="journey" id="journey">
+  <p class="visually-hidden" id="announce" aria-live="polite"></p>
+  <div class="j-view" id="view" role="region" aria-label="The archive, one line through the chains" aria-roledescription="journey">
+    <div class="j-track" id="track"></div>
   </div>
-  <div id="chains"></div>
-  <p class="note" id="empty"></p>
-  <p class="page-foot" id="count"></p>
+  <p class="j-hint" id="hint"><span class="fine">Scroll to travel. Click an image to go elsewhere.</span><span class="touch">Swipe to travel. Tap an image to go elsewhere.</span></p>
+  <footer class="j-foot">
+    <p class="j-where" id="where"></p>
+    <button class="link j-copy" id="copy" type="button">Copy link</button>
+  </footer>
 </main>
-<dialog class="detail" id="detail"></dialog>
 {% endblock %}
 {% block scripts %}<script src="/static/chains.js"></script>
-<script>initChains();</script>{% endblock %}
+<script>if (window.initJourney) initJourney();</script>{% endblock %}

@@ -1,912 +1,834 @@
-// All chains as trees. Used by /chains and, with admin controls, by /admin.
-const ADMIN = document.body.dataset.admin === "1";
-// A lock: a run of steps in which the picture stayed nearly the same. SigLIP 2 alone cannot
-// tell (it reads meaning: "a boy on a slide" stays "a boy on a slide" while the slide turns from
-// beige to yellow and the boy turns to the camera), so two measurements must agree:
-//  - SigLIP 2: each step at least LOCK_SIM to the image before (one dip allowed, not the last);
-//  - the pictures themselves: every image of the run drawn at 24x18 in CIE Lab, and every pair
-//    of them within a mean colour difference (ΔE76) of LOCK_DE: colour and layout.
-// At least LOCK_MIN_STEPS steps. Calibrated on the demo (ui/LOG.md, round 2): it finds 1999 · I
-// 23-40 and nothing else. The margin is narrow (I's own run needs ΔE 47; the next false run
-// appears at 49), so treat it as a draft. When in doubt there is no band: a false band hides
-// people's words behind a click.
-const LOCK_SIM = 0.91;
-const LOCK_DIPS = 1;
-const LOCK_DE = 48;
-const LOCK_MIN_STEPS = 10;
-// The turn: the step whose image moved furthest away from the seed in one step (the largest
-// single drop in similarity to the seed, scores.to_seed). Step 1 is left out: the seed is a
-// photograph and every first step drops (the particular becomes generic), so it would win in
-// every chain and say nothing about it. Without to_seed there is no turn.
-const TURN_MIN_SCORED = 3;   // need at least this many measured steps to call one the turn
-// The ruler: each step's distance from the seed, 1 - to_seed, on one scale for every chain,
-// so a chain that travels far is seen to travel far. 0.55 is beyond anything measured so far.
-const RULER_MAX = 0.55;
-const RULER_W = 132;         // px, the width of the margin ruler (all branch columns together)
+// The archive: one endless horizontal journey (ui/ARCHIVE.md, ui/ARCHIVE_PLAN.md).
+// image -> the words someone wrote about it -> the image made from those words -> ...
+// You arrive at a random place (or a permalink); the wheel, trackpad, keys and swipes carry you
+// along the line; a click on an image takes you elsewhere (the other path at a fork, else a chain
+// that shares the rarest word you just read, else a chain you have not visited), across a seam
+// that stays in the line. At a chain's end the line carries on into another chain's seed.
+// Nothing here measures: no number but "step n of m", no count, no map. The DOM contract
+// (.j-img, .j-words > .j-text, .j-seam, .j-end, #where, #copy, #hint, #announce) is the comment at
+// the top of templates/chains.html.
+//
+// The track is a transform-translated layer. Every item has a known x and width (images from w/h
+// sent by the server, words measured once when they are laid out), so nothing reflows under the
+// reader. Only items within [-2vw, +3vw] of the view are in the DOM; the rest keep their positions.
+(() => {
+  "use strict";
+  const PAGE = 24;              // nodes per journey call
+  const AHEAD = 3;              // fetch more when less than this many viewport widths remain ahead
+  const BEHIND_MOUNT = 2, AHEAD_MOUNT = 3;  // mounted window, in viewport widths around the view's left
+  const KEEP_BEHIND = 160;      // items kept far behind before the oldest are let go (re-fetched on return)
+  const TAU = 55;               // ms: the camera's smoothing (settles in ~150 ms), no snap
+  const URL_EVERY = 1000;       // ms: replaceState at most this often while travelling
+  const RM = typeof REDUCED_MOTION !== "undefined" && REDUCED_MOTION;
 
-let lastSig = "";
-let seenIds = null;  // node ids already shown, to spot new arrivals
-const chainSigs = new Map();     // chain id -> JSON of its data, to re-render only what changed
-const chainEls = new Map();      // chain id -> rendered <section>
-let chainOrder = null;           // order of chains, fixed at first load so nothing moves under the reader
-const expandedLocks = new Set(); // first node id of each lock band the reader opened
-const index = new Map();         // chain id -> { chain, kids, runs, nextOf, addrOf }
-const byAddr = new Map();        // step address -> { chainId, nodeId }
-
-function words(n) {
-  return n.kind === "seed" ? (n.note || "Seed image") : n.prompt;
-}
-
-// ---------- read view: a chain read forwards ----------
-// The chain is laid out as a thread: one line per step, read top to bottom like lines of
-// a text. Each line is the words one person wrote about the image above, then the image made
-// from those words. The longest line of descent is the main thread; where the chain split,
-// the other branches follow it, each starting from the step where two people were given the
-// same image. The seed stays pinned in the chain's margin, so every image is seen against
-// where the chain began.
-function depthOf(kids, n) {
-  const c = kids[n.id] || [];
-  return c.length ? 1 + Math.max(...c.map((x) => depthOf(kids, x))) : 0;
-}
-function threadRuns(kids, seed) {
-  const runs = [];
-  const queue = [{ start: seed, from: null }];
-  while (queue.length) {
-    const r = queue.shift();
-    const nodes = [];
-    let n = r.start;
-    for (;;) {
-      nodes.push(n);
-      const c = (kids[n.id] || []).slice().sort((a, b) => depthOf(kids, b) - depthOf(kids, a) || a.created_at - b.created_at);
-      if (!c.length) break;
-      for (const other of c.slice(1)) queue.push({ start: other, from: n });
-      n = c[0];
-    }
-    runs.push({ from: r.from, nodes });
-  }
-  return runs;
-}
-
-function stepLabel(n) { return n.kind === "seed" ? "seed" : `step ${n.depth}`; }
-const simOf = (n) => (n && n.scores && !n.scores.fake && n.scores.similarity != null ? n.scores.similarity : null);  // fake scorer: not a measurement
-
-// ---------- the lock: measured from the images ----------
-// Each image is measured once (drawn small on a canvas, same origin) and the measurement is kept
-// in memory and in localStorage, so the 15 s refresh and the next visit do not measure again.
-const LAB_W = 24, LAB_H = 18, LAB_KEY = "tgi_lab_v2";
-const labCache = new Map();    // node id -> Uint8Array(LAB_W*LAB_H*3): L*2.55, a+128, b+128
-const labPending = new Map();  // node id -> Promise
-try {
-  localStorage.removeItem("tgi_lab_v1");  // measured from the full images; v2 measures the 96px copy
-  const stored = JSON.parse(localStorage.getItem(LAB_KEY) || "{}");
-  for (const [id, b64] of Object.entries(stored)) labCache.set(id, Uint8Array.from(atob(b64), (c) => c.charCodeAt(0)));
-} catch (e) { /* no stored measurements */ }
-let labSaveTimer = 0;
-function saveLabs() {
-  clearTimeout(labSaveTimer);
-  labSaveTimer = setTimeout(() => {
-    const o = {};
-    for (const [id, a] of labCache) o[id] = btoa(String.fromCharCode(...a));
-    try { localStorage.setItem(LAB_KEY, JSON.stringify(o)); } catch (e) { /* full: keep it in memory */ }
-  }, 500);
-}
-function toLab(rgba) {
-  const out = new Uint8Array(LAB_W * LAB_H * 3);
-  const lin = (c) => { c /= 255; return c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4; };
-  const f = (t) => (t > 0.008856 ? Math.cbrt(t) : 7.787 * t + 16 / 116);
-  for (let i = 0, j = 0; i < rgba.length; i += 4, j += 3) {
-    const r = lin(rgba[i]), g = lin(rgba[i + 1]), b = lin(rgba[i + 2]);
-    const x = f((0.4124 * r + 0.3576 * g + 0.1805 * b) / 0.95047);
-    const y = f(0.2126 * r + 0.7152 * g + 0.0722 * b);
-    const z = f((0.0193 * r + 0.1192 * g + 0.9505 * b) / 1.08883);
-    out[j] = Math.round((116 * y - 16) * 2.55);
-    out[j + 1] = Math.max(0, Math.min(255, Math.round(500 * (x - y) + 128)));
-    out[j + 2] = Math.max(0, Math.min(255, Math.round(200 * (y - z) + 128)));
-  }
-  return out;
-}
-function measureImage(n) {
-  if (labCache.has(n.id)) return Promise.resolve(labCache.get(n.id));
-  if (labPending.has(n.id)) return labPending.get(n.id);
-  const p = (async () => {
-    const img = new Image();
-    img.src = withToken(`${n.url}?w=96`);  // a 96px copy from the server, not the full image
-    await img.decode();
-    // two steps down (to 96x72, then 24x18), so every pixel of the image counts
-    const mid = document.createElement("canvas"); mid.width = LAB_W * 4; mid.height = LAB_H * 4;
-    const mc = mid.getContext("2d"); mc.imageSmoothingQuality = "high"; mc.drawImage(img, 0, 0, mid.width, mid.height);
-    const small = document.createElement("canvas"); small.width = LAB_W; small.height = LAB_H;
-    const sc = small.getContext("2d", { willReadFrequently: true }); sc.imageSmoothingQuality = "high";
-    sc.drawImage(mid, 0, 0, LAB_W, LAB_H);
-    const lab = toLab(sc.getImageData(0, 0, LAB_W, LAB_H).data);
-    labCache.set(n.id, lab);
-    saveLabs();
-    return lab;
-  })().catch(() => null).finally(() => labPending.delete(n.id));
-  labPending.set(n.id, p);
-  return p;
-}
-// mean ΔE76 between two measured images
-function labDist(a, b) {
-  let sum = 0;
-  for (let i = 0; i < a.length; i += 3) {
-    const dl = (a[i] - b[i]) / 2.55, da = a[i + 1] - b[i + 1], db = a[i + 2] - b[i + 2];
-    sum += Math.sqrt(dl * dl + da * da + db * db);
-  }
-  return sum / (a.length / 3);
-}
-
-// Runs where SigLIP 2 holds (each step >= LOCK_SIM to the one before, LOCK_DIPS dips allowed,
-// never at the end) and that are long enough: [a, b] index pairs. Only these images get measured.
-function simRuns(nodes) {
-  const ok = (i) => nodes[i].kind !== "seed" && simOf(nodes[i]) != null && simOf(nodes[i]) >= LOCK_SIM;
-  const out = [];
-  for (let a = 0; a < nodes.length; a++) {
-    if (nodes[a].kind === "seed") continue;
-    let dips = 0, b = a;
-    for (let i = a + 1; i < nodes.length; i++) {
-      if (simOf(nodes[i]) == null) break;
-      if (!ok(i) && ++dips > LOCK_DIPS) break;
-      if (ok(i)) b = i;
-    }
-    if (b - a + 1 >= LOCK_MIN_STEPS) out.push([a, b]);
-  }
-  return out;
-}
-function lockCandidates(nodes) {
-  const want = new Set();
-  for (const [a, b] of simRuns(nodes)) for (let i = a; i <= b; i++) want.add(nodes[i]);
-  return [...want];
-}
-
-// Lock runs inside one line of descent: [startIndex, endIndex] pairs, inclusive. The longest
-// run that passes both tests is taken first, then the parts before and after it are searched.
-// Images not measured yet cannot be part of a band (no band until the measurement says so).
-function findLocks(nodes) {
-  const n = nodes.length;
-  const labs = nodes.map((x) => labCache.get(x.id) || null);
-  const ok = (i) => simOf(nodes[i]) != null && simOf(nodes[i]) >= LOCK_SIM;
-  const dist = new Map();
-  const d = (i, j) => { const k = i * n + j; if (!dist.has(k)) dist.set(k, labDist(labs[i], labs[j])); return dist.get(k); };
-  const search = (lo, hi) => {
-    let best = null;
-    for (let a = Math.max(lo, 0); a <= hi; a++) {
-      if (nodes[a].kind === "seed" || !labs[a]) continue;
-      let dips = 0, end = -1;
-      for (let b = a + 1; b <= hi; b++) {
-        if (!labs[b] || simOf(nodes[b]) == null) break;
-        let close = true;
-        for (let j = a; j < b && close; j++) close = d(j, b) <= LOCK_DE;
-        if (!close) break;
-        if (!ok(b) && ++dips > LOCK_DIPS) break;
-        if (ok(b)) end = b;  // a run never ends on a dip
-      }
-      if (end >= 0 && end - a + 1 >= LOCK_MIN_STEPS && (!best || end - a > best[1] - best[0])) best = [a, end];
-    }
-    if (!best) return [];
-    return [...search(lo, best[0] - 1), best, ...search(best[1] + 1, hi)];
+  // ---------------------------------------------------------------- state
+  const S = {
+    items: [],          // { kind: img|words|seam|end, seg, node, x, w, el, ...} in line order
+    segs: [],           // one per chain visit: { cid, chain, first, last, backMore, ended, cont, alive, ... }
+    x: 0, tx: 0,        // camera: the track coordinate at the view's left edge (current, target)
+    glide: null,        // a timed move (keys, jump): { from, to, t0, dur, ease }
+    dir: 1, moving: false, last: 0,
+    jumps: [], hist: 0, // jumps made (history entries 1..n), the entry we are on
+    forks: new Set(),   // fork nodes whose other path was already taken this visit
+    g: null,            // geometry read from CSS
+    arrivedX: 0, hinted: false, where: "", whereSeg: null, place: "", urlAt: 0, urlTimer: 0,
   };
-  return search(0, n - 1);
-}
+  let view, track, whereEl, copyBtn, hintEl, announceEl, journeyEl;
+  const elItem = new WeakMap();  // element -> item
 
-// Measure what a chain's locks need, then redraw that chain if its bands changed.
-async function measureLocks(chainId) {
-  const ix = index.get(chainId);
-  if (!ix) return;
-  const todo = ix.runs.flatMap((r) => lockCandidates(r.nodes)).filter((x) => !labCache.has(x.id));
-  if (!todo.length) return;
-  for (let i = 0; i < todo.length; i += 3) await Promise.all(todo.slice(i, i + 3).map(measureImage));
-  const now = index.get(chainId);
-  if (!now) return;
-  const fresh = now.runs.map((r) => findLocks(r.nodes));
-  if (JSON.stringify(fresh) !== JSON.stringify(now.locks)) rerenderChain(chainId);
-}
+  // ---------------------------------------------------------------- small helpers
+  const seen = {
+    list() { try { return JSON.parse(sessionStorage.getItem("j_seen") || "[]"); } catch { return []; } },
+    add(cid) { const l = this.list().filter((c) => c !== cid); l.push(cid); sessionStorage.setItem("j_seen", JSON.stringify(l.slice(-500))); },
+  };
+  const fmtDate = (ts) => new Date(ts * 1000).toLocaleDateString("en-GB", { day: "numeric", month: "long", year: "numeric" });
+  const thumbW = () => (innerWidth >= 1920 ? 1440 : 960);
+  const placePath = (cid, nid) => `/chains/${cid}/${nid}`;
 
-// The step where the chain turned: the largest single drop in similarity to the seed.
-// Numbers from the fake scorer (scores.fake, demo/dev only) are not measurements: they never make
-// a turn or a point on the ruler.
-const seedSimOf = (n) => (n && n.scores && !n.scores.fake && n.scores.to_seed != null ? n.scores.to_seed : null);
-function findTurn(chain) {
-  const byId = new Map(chain.nodes.map((n) => [n.id, n]));
-  const drops = chain.nodes.filter((n) => n.kind !== "seed" && n.depth > 1 && seedSimOf(n) != null && seedSimOf(byId.get(n.parent)) != null)
-    .map((n) => ({ id: n.id, drop: seedSimOf(byId.get(n.parent)) - seedSimOf(n) }));
-  if (drops.length < TURN_MIN_SCORED) return null;
-  const best = drops.reduce((a, b) => (b.drop > a.drop ? b : a));
-  return best.drop > 0 ? best.id : null;
-}
+  // cubic-bezier easing (the motion tokens in common.js), solved by Newton steps
+  function bezier([x1, y1, x2, y2]) {
+    const cx = 3 * x1, bx = 3 * (x2 - x1) - cx, ax = 1 - cx - bx;
+    const cy = 3 * y1, by = 3 * (y2 - y1) - cy, ay = 1 - cy - by;
+    const X = (t) => ((ax * t + bx) * t + cx) * t, Y = (t) => ((ay * t + by) * t + cy) * t;
+    const dX = (t) => (3 * ax * t + 2 * bx) * t + cx;
+    return (p) => {
+      if (p <= 0) return 0; if (p >= 1) return 1;
+      let t = p;
+      for (let i = 0; i < 8; i++) { const d = dX(t); if (Math.abs(d) < 1e-6) break; t -= (X(t) - p) / d; }
+      return Y(Math.min(1, Math.max(0, t)));
+    };
+  }
+  const EASE = {
+    arrive: bezier((typeof MOTION !== "undefined" && MOTION.ease.arrive) || [0.16, 1, 0.3, 1]),
+    cross: bezier((typeof MOTION !== "undefined" && MOTION.ease.cross) || [0.45, 0, 0.55, 1]),
+  };
 
-// Every step has an address: /chains#<chain>-<depth> on the main thread, and
-// /chains#<chain>-<depth>-<node> on a branch (depth alone is not unique there).
-function buildIndex(chain, kids, runs) {
-  const nextOf = new Map(), addrOf = new Map(), runOf = new Map();
-  runs.forEach((r, ri) => r.nodes.forEach((n, i) => {
-    runOf.set(n.id, ri);
-    if (i + 1 < r.nodes.length) nextOf.set(n.id, r.nodes[i + 1]);
-    const addr = ri === 0 ? `${chain.id}-${n.depth}` : `${chain.id}-${n.depth}-${n.id}`;
-    addrOf.set(n.id, addr);
-    byAddr.set(addr, { chainId: chain.id, nodeId: n.id });
-    byAddr.set(n.id, { chainId: chain.id, nodeId: n.id });
-  }));
-  // what the thread folds and marks, decided once, so the thread and the ruler agree
-  const locks = runs.map((r) => findLocks(r.nodes));
-  const turnId = findTurn(chain);
-  index.set(chain.id, { chain, kids, runs, nextOf, addrOf, runOf, locks, turnId });
-}
+  // ---------------------------------------------------------------- geometry (from style.css)
+  function readGeometry() {
+    const probe = el("div", { style: "position:absolute;left:-99999px;top:0;visibility:hidden;pointer-events:none" },
+      el("div", { style: "height:var(--img-h);width:var(--img-wmax)" }),
+      el("div", { style: "width:var(--gap-in)" }), el("div", { style: "width:var(--gap-out)" }),
+      el("div", { style: "width:var(--seam-w)" }));
+    journeyEl.append(probe);
+    const [a, gi, go, sw] = probe.children;
+    const r = a.getBoundingClientRect();
+    const vw = view.clientWidth || innerWidth;
+    const g = { vw, imgH: r.height, imgWmax: r.width, gapIn: gi.getBoundingClientRect().width,
+      gapOut: go.getBoundingClientRect().width, seamW: Math.round(sw.getBoundingClientRect().width),
+      m: vw <= 600 ? 16 : 32 };
+    probe.remove();
+    return g;
+  }
+  const imgWidth = (n) => Math.round(Math.min(S.g.imgH * (n.w / n.h || 1.75), S.g.imgWmax));
 
-function threadLine(chain, n, isEnd, turnId) {
-  const sim = simOf(n);
-  const addr = index.get(chain.id).addrOf.get(n.id);
-  const seed = n.kind === "seed";
-  const img = el("button", { class: "thumb", type: "button", "aria-label": `Open ${seed ? "the seed image" : "step " + n.depth}`,
-                 onclick: (e) => openDetail(chain, n, e.currentTarget.querySelector("img")) },
-    el("img", { src: withToken(n.url), loading: "lazy", alt: words(n) }));
-  const turn = n.id === turnId;
-  return el("li", { class: `tline ${n.kind}${isEnd ? " end" : ""}${n.hidden ? " is-hidden" : ""}${turn ? " turn" : ""}`,
-                    id: `step-${n.id}`, "data-depth": n.depth, "data-sim": sim != null ? sim : null, "data-addr": addr },
-    el("p", { class: "meta" }, el("a", { class: "addr", href: `#${addr}`,
-        onclick: (e) => { e.preventDefault(); openDetail(chain, n, img.querySelector("img")); } }, stepLabel(n)),
-      sim != null ? el("span", {}, " · ", el("span", { class: "num" }, sim.toFixed(2))) : null,
-      turn ? el("span", { class: "visually-hidden" }, ", the step that moved furthest from the seed") : null),
-    // the seed has no words: only the image, with a one-line label (the chain's note, if any)
-    seed ? null : el("p", { class: "words" }, n.prompt),
-    el("div", { class: "pic" }, img,
-      seed ? el("p", { class: "seed-label" }, n.note || "the seed image, which nobody described") : null),
-    ADMIN && !seed ? el("div", { class: "admin" },
-      el("button", { class: "small quiet", type: "button", onclick: () => setHidden(chain, n, !n.hidden) },
-        n.hidden ? "Show again" : "Hide")) : null);
-}
+  // ---------------------------------------------------------------- elements
+  function build(it) {
+    let e;
+    if (it.kind === "img") {
+      const n = it.node;
+      const alt = n.prompt || `The first image of ${it.seg.chain.title}, before anyone described it.`;
+      e = el("button", { class: "j-img", type: "button", style: `--ar:${(n.w / n.h).toFixed(5)}` },
+        el("img", { alt, decoding: "async", draggable: "false", src: withToken(`${n.url}?w=${thumbW()}`) }));
+    } else if (it.kind === "words") {
+      e = el("div", { class: "j-words" }, el("p", { class: "j-text" }, it.node.prompt));
+      if (it.cols) e.style.setProperty("--cols", it.cols);
+    } else if (it.kind === "seam") {
+      e = el("div", { class: "j-seam" }, el("div", { class: "j-seam-in" },
+        el("p", { class: "j-seam-title" }, it.seg.chain.title),
+        it.word ? el("p", { class: "j-seam-word" }, it.word) : null,
+        it.fork ? el("p", { class: "j-seam-fork" }, "the line splits here") : null));
+    } else {
+      const c = it.seg.chain, n = it.node;
+      e = el("div", { class: "j-end" }, el("div", { class: "j-end-in" },
+        el("p", {}, "This is where ", el("span", { class: "j-title" }, c.title), " is now."),
+        n.being_described ? el("p", {}, "Someone may be describing this image now.") : null,
+        c.status === "closed" ? el("p", {}, "This chain was closed here.") : null));
+    }
+    e.style.left = `${it.x}px`;
+    if (it.kind === "words" || it.kind === "end") e.style.width = `${it.w}px`;
+    elItem.set(e, it);
+    return e;
+  }
 
-// A lock band: N steps in which the image barely changed, set like a printed run. The range in
-// mono, the first and the last words whole at reading size, the images as a deck at the size of
-// one step's image; a hairline bracket at the left spans the band, and stays when it is opened,
-// with the N lines indented under it.
-function lockBand(chain, nodes, isEnd, turnId) {
-  const first = nodes[0], last = nodes[nodes.length - 1];
-  const key = first.id;
-  const listId = `lock-${first.id}`;
-  const open = expandedLocks.has(key);
-  // what was measured, stated as measured: the lowest SigLIP 2 value inside the band (the
-  // first step's value is to an image outside it), any dip, and the widest colour difference
-  const inside = nodes.slice(1).map(simOf).filter((x) => x != null);
-  const held = inside.filter((x) => x >= LOCK_SIM), dips = inside.filter((x) => x < LOCK_SIM);
-  const lo = held.length ? Math.min(...held) : LOCK_SIM;
-  let widest = 0;
-  nodes.forEach((a, i) => nodes.slice(0, i).forEach((b) => {
-    const la = labCache.get(a.id), lb = labCache.get(b.id);
-    if (la && lb) widest = Math.max(widest, labDist(la, lb));
-  }));
-  const inner = el("ol", { class: "thread lock-steps", id: listId, hidden: open ? null : "" },
-    nodes.map((n) => threadLine(chain, n, isEnd && n === last, turnId)));
-  const deckImgs = nodes.length > 7 ? nodes.filter((_, i) => i % Math.ceil(nodes.length / 7) === 0 || i === nodes.length - 1) : nodes;
-  const label = (now) => (now ? `Fold the ${nodes.length} steps` : `Read all ${nodes.length} steps`);
-  const toggle = el("button", { class: "link lock-toggle", type: "button", "aria-expanded": String(open), "aria-controls": listId,
-    // Only the reader's own click (or key) moves the deck; a band opened for them (an address,
-    // a tick on the ruler) opens at once, because the movement they asked for is the scroll.
-    onclick: (e) => setBandOpen(band, toggle.getAttribute("aria-expanded") !== "true", e.isTrusted) }, label(open));
-  const band = el("li", { class: `tline lock${open ? " is-open" : ""}${isEnd ? " end" : ""}`, id: `lock-band-${first.id}`,
-                          "data-from": first.depth, "data-to": last.depth, "data-steps": nodes.length },
-    el("p", { class: "meta" }, el("span", { class: "range" }, `steps ${first.depth}–${last.depth}`),
-      el("span", { class: "lock-measure" }, `${nodes.length} steps, nearly the same picture (colour and layout within ΔE ${Math.ceil(widest)}; `
-        + `SigLIP 2 ≥${lo.toFixed(2)} to the image before${dips.length ? `, once ${dips[0].toFixed(2)}` : ""})`)),
-    el("div", { class: "lock-summary" },
-      el("p", { class: "lock-label" }, stepLabel(first)),
-      el("p", { class: "words" }, first.prompt),
-      el("p", { class: "lock-gap", "aria-hidden": "true" }, "⋮"),
-      el("p", { class: "lock-label" }, stepLabel(last)),
-      el("p", { class: "words" }, last.prompt)),
-    el("div", { class: "pic deck", "aria-hidden": "true", style: `--n:${deckImgs.length}` },
-      deckImgs.map((n, i) => el("img", { src: withToken(n.url), alt: "", style: `--i:${i}`, "data-node": n.id }))),
-    toggle,
-    inner);
-  band.lockKey = key;
-  band.lockLabel = label;
-  return band;
-}
-
-// Open or fold a lock band. The band's head never moves on screen: whatever the change does to
-// the page below it, the scroll is corrected by the same amount in the same frame.
-// Opening deals the deck: each card is carried to a line (MOTION.hand on the arrive curve,
-// a stagger of 40 ms), then the steps' words come to rest (MOTION.settle) once the cards have
-// mostly landed. Folding is the reverse and shorter (MOTION.settle): the lines' images on screen
-// are carried back into the deck, as a deck is put down, not rewound. Text never scales.
-const DECK_STAGGER = 0.04, DECK_MOVED = 8;
-function setBandOpen(band, now, animate = false) {
-  const toggle = band.querySelector(":scope > .lock-toggle"), inner = band.querySelector(":scope > .lock-steps");
-  if (!toggle || !inner) return;
-  const m = animate ? motion() : null;
-  // card i of the deck is dealt to line i of the band (a lock's pictures are nearly the same, so
-  // the deck reads as the first lines' images stacked)
-  const cards = [...band.querySelectorAll(":scope > .deck img")].slice(0, DECK_MOVED);
-  const lines = [...inner.children];
-  const lineImg = (card) => lines[cards.indexOf(card)]?.querySelector(":scope > .pic img");
-  const onScreen = (r) => r && r.width && r.bottom > 0 && r.top < innerHeight;
-  // where each card is now: in the deck (opening) or as its line's image (folding)
-  const before = m ? cards.map((c) => { const r = (now ? c : lineImg(c))?.getBoundingClientRect(); return onScreen(r) ? r : null; }) : [];
-  const headTop = band.getBoundingClientRect().top;
-  // The browser's own scroll anchoring would pick a line inside the band (it vanishes on open)
-  // and move the page a frame later; the correction below is the only one, so it is held off.
-  const root = document.scrollingElement;
-  root.style.overflowAnchor = "none";
-  requestAnimationFrame(() => requestAnimationFrame(() => { root.style.overflowAnchor = ""; }));
-  toggle.setAttribute("aria-expanded", String(now));
-  inner.hidden = !now;
-  band.classList.toggle("is-open", now);
-  toggle.textContent = band.lockLabel(now);
-  if (now) expandedLocks.add(band.lockKey); else expandedLocks.delete(band.lockKey);
-  const dy = band.getBoundingClientRect().top - headTop;
-  if (Math.abs(dy) >= 0.5) window.scrollBy(0, dy);
-  if (!m) return;
-  if (now) {
-    const moved = new Set();
-    cards.forEach((c, i) => {
-      const img = lineImg(c);
-      if (!img || !before[i]) return;
-      const after = img.getBoundingClientRect();
-      if (after.top > innerHeight) return;  // its line is below the screen: it is simply there
-      img.loading = "eager";
-      flipFrom(img, before[i], { duration: MOTION.hand, delay: i * DECK_STAGGER, ease: ease("arrive") });
-      moved.add(img.closest(".pic"));
+  // Measure words and end panels once, in one batch (two layout reads for the lot).
+  function measure(list) {
+    const todo = list.filter((it) => it.kind === "words" || it.kind === "end");
+    if (!todo.length) return;
+    const els = todo.map((it) => { it.cols = 0; const e = build(it); e.style.left = "-99999px"; e.style.width = ""; e.style.visibility = "hidden"; return e; });
+    track.append(...els);
+    const first = els.map((e) => { const t = e.firstChild; return [t.scrollWidth, t.offsetWidth, parseFloat(getComputedStyle(t).columnGap) || 0]; });
+    todo.forEach((it, i) => {
+      if (it.kind !== "words") return;
+      const [sw, ow, gap] = first[i];
+      it.cols = Math.max(1, Math.round((sw + gap) / (ow + gap)));
+      it.colW = ow; it.gap = gap;
+      els[i].style.setProperty("--cols", it.cols);
     });
-    // everything else in the lines (the words, the numbers, the images not carried) comes to rest
-    const rest = [...inner.querySelectorAll(":scope > .tline > *")].filter((x) => !moved.has(x));
-    settleIn(rest, { delay: 0.6 * MOTION.hand });
-  } else {
-    cards.forEach((c, i) => {
-      if (before[i]) flipFrom(c, before[i], { duration: MOTION.settle, ease: ease("arrive") });
+    todo.forEach((it, i) => {
+      const t = els[i].firstChild;
+      it.textW = Math.ceil(Math.max(t.scrollWidth, t.getBoundingClientRect().width));
+      it.w = Math.round(S.g.gapIn + it.textW + S.g.gapOut);
     });
-    settleIn([band.querySelector(":scope > .lock-summary")]);
+    els.forEach((e) => e.remove());
   }
-}
 
-function threadItems(chain, run, locks, turnId) {
-  const nodes = run.nodes, last = nodes[nodes.length - 1];
-  const items = [];
-  let i = 0;
-  for (const [a, b] of locks) {
-    for (; i < a; i++) items.push(threadLine(chain, nodes[i], nodes[i] === last, turnId));
-    items.push(lockBand(chain, nodes.slice(a, b + 1), nodes[b] === last, turnId));
-    i = b + 1;
-  }
-  for (; i < nodes.length; i++) items.push(threadLine(chain, nodes[i], nodes[i] === last, turnId));
-  return items;
-}
-
-function renderThread(chain, kids, seed) {
-  const { runs, locks, turnId } = index.get(chain.id);
-  const open = chain.status === "open";
-  return el("div", { class: "thread-view" }, runs.map((run, i) => {
-    const last = run.nodes[run.nodes.length - 1];
-    const list = el("ol", { class: "thread" },
-      threadItems(chain, run, locks[i], turnId),
-      open && !last.hidden ? el("li", { class: "tline waiting-line" },
-        el("p", { class: "meta" }, `step ${last.depth + 1}`),
-        // the next person is absent: said in words, never drawn as an empty slot (DIRECTION §11)
-        el("p", { class: "words next-words" }, "Given to whoever comes next.")) : null);
-    if (i === 0) return list;
-    return el("section", { class: "thread-branch", "aria-label": `Branch from ${stepLabel(run.from)}`, "data-run": i },
-      el("p", { class: "branch-head" },
-        el("img", { src: withToken(run.from.url), loading: "lazy", alt: "" }),
-        el("span", {}, `Branch from ${stepLabel(run.from)}: a second person was given the same image.`)),
-      list);
-  }));
-}
-
-// ---------- the ruler ----------
-// The chain's drift as one quiet instrument in the margin: a line drawn down the steps, top to
-// bottom (y = depth), its distance from the baseline the distance of that step's image from the
-// seed (1 - to_seed, SigLIP 2) on one scale for all chains. A bracket marks a folded run (lock), a notch the turn,
-// a short ink rule the step being read. Branches get their own column of ticks. On a phone the
-// same ruler lies down: a strip of upright ticks under the chain's title (main line only).
-const SVGNS = "http://www.w3.org/2000/svg";
-function svgEl(tag, attrs) {
-  const e = document.createElementNS(SVGNS, tag);
-  for (const [k, v] of Object.entries(attrs)) e.setAttribute(k, v);
-  return e;
-}
-const distOf = (n) => (n.kind === "seed" ? 0 : seedSimOf(n) != null ? Math.max(0, 1 - seedSimOf(n)) : null);
-
-function ruler(chain) {
-  const { runs, locks, turnId } = index.get(chain.id);
-  const maxDepth = Math.max(1, ...runs.flatMap((r) => r.nodes.map((n) => n.depth)));
-  const cols = runs.length, gap = cols > 1 ? 8 : 0;
-  const colW = (RULER_W - gap * (cols - 1)) / cols;
-  const x0 = (ri) => ri * (colW + gap);
-  const len = (d) => Math.max(1.5, Math.min(1, d / RULER_MAX) * colW);
-  const turn = chain.nodes.find((n) => n.id === turnId);
-
-  // upright: x in px, y in steps (the svg is stretched to the height CSS gives it).
-  // Drawn, not ticked: one hairline joins the ends of where the ticks would be (the coastline of
-  // drift); short ticks only where something is to be found: the seed and the turn (the stretch
-  // into the turn is drawn in ink). The bracket marks a folded run, the r-now rule the reader.
-  const v = svgEl("svg", { class: "ruler-v", viewBox: `-14 -0.5 ${RULER_W + 14} ${maxDepth + 1}`, preserveAspectRatio: "none", "aria-hidden": "true" });
-  const pt = (n, x) => { const d = distOf(n); return d == null ? null : [x + len(d), n.depth]; };
-  v.append(svgEl("line", { class: "r-tick r-seed", x1: x0(0), x2: x0(0) + 6, y1: 0, y2: 0 }));
-  runs.forEach((r, ri) => {
-    const x = x0(ri);
-    const top = r.from ? r.from.depth : 0, bottom = r.nodes[r.nodes.length - 1].depth;
-    v.append(svgEl("line", { class: "r-base", x1: x, x2: x, y1: top, y2: bottom }));
-    if (r.from) v.append(svgEl("line", { class: "r-base", x1: x0(runs.findIndex((q) => q.nodes.includes(r.from))), x2: x, y1: top, y2: top }));
-    const seq = (r.from ? [r.from] : []).concat(r.nodes);
-    let seg = [];
-    const flush = () => { if (seg.length > 1) v.append(svgEl("polyline", { class: "r-drift", points: seg.map((q) => q.join(",")).join(" ") })); seg = []; };
-    seq.forEach((n, i) => {
-      const q = n.kind === "seed" ? [x, n.depth] : pt(n, x);
-      if (!q) { flush(); return; }
-      seg.push(q);
-      if (n.id === turnId && i > 0) {
-        const prev = seq[i - 1].kind === "seed" ? [x, seq[i - 1].depth] : pt(seq[i - 1], x);
-        if (prev) v.append(svgEl("polyline", { class: "r-drift is-turn", points: `${prev.join(",")} ${q.join(",")}` }));
-        v.append(svgEl("line", { class: "r-tick is-turn", x1: x, x2: x + 6, y1: n.depth, y2: n.depth }));
-      }
+  // Item records for a run of nodes of one segment, in line order (not yet positioned).
+  // A node is "words that made it, then the image"; the segment's first node shows only its image,
+  // unless the segment leads with words (the other path at a fork).
+  function itemsFor(seg, nodes, leadWords) {
+    const out = [];
+    nodes.forEach((n, i) => {
+      if ((i > 0 || leadWords) && n.prompt) out.push({ kind: "words", seg, node: n });
+      out.push({ kind: "img", seg, node: n, w: imgWidth(n) });
     });
-    flush();
-    for (const [a, b] of locks[ri]) {
-      const y1 = r.nodes[a].depth - 0.35, y2 = r.nodes[b].depth + 0.35, bx = x - (ri ? 4 : 9);
-      v.append(svgEl("path", { class: "r-lock", d: `M${bx + 4} ${y1} H${bx} V${y2} H${bx + 4}` }));
-    }
-  });
-  const box = el("div", { class: "ruler", style: `--steps:${maxDepth}` }, v);
-  const yPct = (depth) => `${((depth + 0.5) / (maxDepth + 1)) * 100}%`;
-  if (turn) box.append(el("span", { class: "r-notch", style: `top:${yPct(turn.depth)};left:${14 + x0(runs.findIndex((q) => q.nodes.includes(turn)))}px` }));
-  box.append(el("span", { class: "r-now", hidden: "" }));
-  // The ruler is also the chain's table of contents: every tick is a link to its step.
-  const rowPct = 100 / (maxDepth + 1);
-  box.append(el("ol", { class: "r-links", "aria-label": `Steps of ${chain.title}` },
-    runs.flatMap((r, ri) => r.nodes.map((n) => el("li", {}, rulerLink(chain, n, locks[ri], r.nodes,
-      `top:${n.depth * rowPct}%;height:${rowPct}%;left:${14 + x0(ri)}px;width:${colW}px`))))));
-
-  // lying down, for the phone band: main line only, x in steps, y in px (0 = baseline at the bottom)
-  const H = 12, main = runs[0];
-  const h = svgEl("svg", { class: "ruler-h", viewBox: `-0.5 ${-H} ${maxDepth + 1} ${H + 1}`, preserveAspectRatio: "none", "aria-hidden": "true" });
-  h.append(svgEl("line", { class: "r-base", x1: 0, x2: main.nodes[main.nodes.length - 1].depth, y1: 0, y2: 0 }));
-  const hy = (n) => { const d = distOf(n); return d == null ? null : -Math.max(1, Math.min(1, d / RULER_MAX) * H); };
-  let hseg = [];
-  const hflush = () => { if (hseg.length > 1) h.append(svgEl("polyline", { class: "r-drift", points: hseg.join(" ") })); hseg = []; };
-  main.nodes.forEach((n, i) => {
-    const y = n.kind === "seed" ? 0 : hy(n);
-    if (y == null) { hflush(); return; }
-    hseg.push(`${n.depth},${y}`);
-    if (n.id === turnId && i > 0) {
-      const p0 = main.nodes[i - 1], y0 = p0.kind === "seed" ? 0 : hy(p0);
-      if (y0 != null) h.append(svgEl("polyline", { class: "r-drift is-turn", points: `${p0.depth},${y0} ${n.depth},${y}` }));
-      h.append(svgEl("line", { class: "r-tick is-turn", x1: n.depth, x2: n.depth, y1: 0, y2: -3 }));
-    }
-  });
-  hflush();
-  for (const [a, b] of locks[0]) h.append(svgEl("line", { class: "r-lock", x1: main.nodes[a].depth - 0.3, x2: main.nodes[b].depth + 0.3, y1: 0.8, y2: 0.8 }));
-  const strip = el("div", { class: "ruler-strip", style: `--steps:${maxDepth}` }, h, el("span", { class: "r-now", hidden: "" }),
-    el("ol", { class: "r-links", "aria-label": `Steps of ${chain.title}` },
-      main.nodes.map((n) => el("li", {}, rulerLink(chain, n, locks[0], main.nodes, `left:${n.depth * rowPct}%;width:${rowPct}%`)))));
-
-  const measured = chain.nodes.some((n) => n.kind !== "seed" && seedSimOf(n) != null);
-  return el("figure", { class: "ruler-fig" + (cols > 1 ? " branched" : "") + (measured ? "" : " unmeasured") },
-    box, strip,
-    el("figcaption", { class: "ruler-legend" },
-      measured ? "distance from the seed, SigLIP 2" : "not measured yet",
-      el("span", { class: "legend-2" }, "the number on a line: similarity to the image before")));
-}
-
-// One tick as a link: its href is the step's address (open it in a new tab and the step opens),
-// a click lands on the step in the thread, opening the band it is folded into.
-function rulerLink(chain, n, locks, nodes, style) {
-  const ix = index.get(chain.id);
-  const addr = ix.addrOf.get(n.id);
-  const ts = seedSimOf(n);
-  const i = nodes.indexOf(n);
-  const band = locks.find(([a, b]) => i >= a && i <= b);
-  const label = n.kind === "seed" ? "the seed"
-    : `${stepLabel(n)}${ts != null ? `, ${ts.toFixed(2)} similarity to the seed` : ""}`
-      + `${n.id === ix.turnId ? ", the turn" : ""}${band ? `, in steps ${nodes[band[0]].depth}–${nodes[band[1]].depth}` : ""}`;
-  return el("a", { class: "r-link", href: `#${addr}`, style, "aria-label": label, title: label, "data-node": n.id,
-    onclick: (e) => {
-      if (e.metaKey || e.ctrlKey || e.shiftKey || e.button) return;  // new tab: the address
-      e.preventDefault();
-      revealStep(n.id, true);
-    } });
-}
-
-// Mark the step being read on the chain's ruler: a short ink rule just beyond the end of that
-// step's tick (on the phone strip, just above it). Called with the node id of the line in view;
-// the interaction layer decides which line that is (null hides the mark).
-function markRuler(chainId, nodeId) {
-  const sec = document.getElementById(`chain-${chainId}`);
-  const ix = index.get(chainId);
-  if (!sec || !ix) return;
-  const ri = nodeId ? ix.runOf.get(nodeId) : null;
-  const n = ri != null ? ix.chain.nodes.find((x) => x.id === nodeId) : null;
-  const maxDepth = Math.max(1, ...ix.runs.flatMap((r) => r.nodes.map((x) => x.depth)));
-  const cols = ix.runs.length, gap = cols > 1 ? 8 : 0, colW = (RULER_W - gap * (cols - 1)) / cols;
-  const d = n ? distOf(n) : null;
-  const frac = d == null ? 0 : Math.min(1, d / RULER_MAX);
-  for (const m of sec.querySelectorAll(".r-now")) {
-    m.hidden = !n;
-    if (!n) continue;
-    const pos = `${((n.depth + 0.5) / (maxDepth + 1)) * 100}%`;
-    if (m.parentElement.classList.contains("ruler-strip")) { m.style.left = pos; m.style.bottom = `${Math.max(1, frac * 12) + 2}px`; }
-    else { m.style.top = pos; m.style.left = `${14 + ri * (colW + gap) + Math.max(1.5, frac * colW) + 3}px`; }
+    return out;
   }
-}
 
-// The reading position: the line that crosses a thin band at 40% of the viewport height, seen
-// by an IntersectionObserver (no layout read on scroll). A line folded into a closed band is not
-// displayed and so never crosses; the band does.
-let lineObserver = null;
-const crossing = new Map();  // chain id -> Set of line elements now crossing the band
-function observeLines() {
-  if (!("IntersectionObserver" in window)) return;
-  if (!lineObserver) {
-    lineObserver = new IntersectionObserver((entries) => {
-      const touched = new Set();
-      for (const e of entries) {
-        const sec = e.target.closest("section.chain");
-        if (!sec) continue;
-        const id = sec.id.slice(6);
-        if (!crossing.has(id)) crossing.set(id, new Set());
-        if (e.isIntersecting) crossing.get(id).add(e.target); else crossing.get(id).delete(e.target);
-        touched.add(id);
+  // ---------------------------------------------------------------- the line
+  function widthOf(it) { return it.kind === "seam" ? S.g.seamW : it.w; }
+  function append(list) {
+    measure(list);
+    const last = S.items[S.items.length - 1];
+    let x = last ? Math.round(last.x + widthOf(last)) : 0;
+    for (const it of list) { it.x = x; x = Math.round(x + widthOf(it)); S.items.push(it); }
+    update();
+  }
+  // Insert before index i: the new items end where items[i] begins; everything before i moves left.
+  function insertAt(i, list) {
+    measure(list);
+    const total = list.reduce((s, it) => s + Math.round(widthOf(it)), 0);
+    for (let k = 0; k < i; k++) { S.items[k].x -= total; if (S.items[k].el) S.items[k].el.style.left = `${S.items[k].x}px`; }
+    let x = (S.items[i] ? S.items[i].x : 0) - total;
+    for (const it of list) { it.x = x; x += Math.round(widthOf(it)); }
+    S.items.splice(i, 0, ...list);
+    update();
+  }
+
+  // Where an item rests (the camera x that puts it in its reading place). The image's rule keeps
+  // the next words partly in view (templates/chains.html); words rest with their text at the left.
+  function rest(it) {
+    const { vw, m, gapIn } = S.g;
+    if (it.kind === "img") return Math.round(it.x - Math.max(m, Math.min(vw / 3, 0.8 * vw - it.w - gapIn)));
+    if (it.kind === "seam") return Math.round(it.x + S.g.seamW / 2 - vw / 2);
+    const tw = it.textW || it.w - gapIn;
+    return Math.round(it.x + gapIn - Math.max(m, Math.min(vw / 3, vw - m - tw)));
+  }
+  // Resting places for the keys: every item, and each further column of words wider than the view.
+  function stops() {
+    const out = [];
+    for (const it of S.items) {
+      out.push(rest(it));
+      if (it.kind === "words" && it.cols > 1 && it.textW > S.g.vw - 2 * S.g.m)
+        for (let c = 1; c < it.cols; c++) out.push(Math.round(it.x + S.g.gapIn + c * (it.colW + it.gap) - S.g.m));
+    }
+    return out.sort((a, b) => a - b);
+  }
+  function bounds() {
+    const a = S.items[0], z = S.items[S.items.length - 1];
+    if (!a) return [0, 0];
+    return [rest(a), Math.max(rest(a), rest(z))];
+  }
+  function clampX(x) { const [lo, hi] = bounds(); return Math.min(hi, Math.max(lo, x)); }
+
+  // ---------------------------------------------------------------- motion: travel
+  // The camera (S.x) moves in one of three ways, and the reader never sees a snap:
+  //   follow  wheel and trackpad move a target (S.tx); the camera follows it through a critically
+  //           damped follower (no overshoot from rest), so a burst of wheel notches becomes one
+  //           continuous glide and a stop is soft. FOLLOW is the time to cover 63% of a step;
+  //           95% is reached at ~2.2 x FOLLOW.
+  //   glide   a timed move to a place (keys, the jump, Back): travelTo(x, {duration, curve}).
+  //   coast   touch release: the release velocity decays with friction (time constant FRICTION),
+  //           and a hard flick is at rest within COAST s.
+  // At rest the translate is a whole px, so the words are crisp. Reduced motion: none of this;
+  // every move is a cut (one item per gesture or key, see onWheel / stepBy).
+  const FOLLOW = 0.14;            // s, 63% time of the follower (critically damped: W = 2.146 / FOLLOW)
+  const W = 2.146 / (FOLLOW * 1000);   // per ms
+  const FRICTION = 180;           // ms: touch inertia, v(t) = v0 e^(-t / FRICTION); travel = v0 x FRICTION
+  const COAST = 1000;             // ms: a flick is at rest within this
+  const REST_V = 0.02;            // px/ms: below this (and within 0.5 px) the camera is at rest
+  const FAR = 3;                  // views: a timed move farther than this is a quiet cut, not a glide
+  const curveOf = (c) => (typeof c === "function" ? c : Array.isArray(c) ? bezier(c)
+    : EASE[c] || bezier((typeof MOTION !== "undefined" && MOTION.ease[c]) || [0.16, 1, 0.3, 1]));
+  EASE.travel = bezier((typeof MOTION !== "undefined" && MOTION.ease.travel) || [0.5, 0, 0.12, 1]);
+  S.v = 0;                        // px/ms, the camera's velocity (kept across mode changes)
+
+  let raf = 0, lastT = 0;
+  function kick() { if (!raf) { lastT = performance.now(); raf = requestAnimationFrame(frame); } }
+  function frame(t) {
+    raf = 0;
+    const dt = Math.max(1, Math.min(64, t - lastT)); lastT = t;
+    let more = false;
+    const x0 = S.x;
+    if (S.glide) {
+      const g = S.glide, p = Math.min(1, (t - g.t0) / g.dur);
+      S.x = g.from + (g.to - g.from) * g.ease(p);
+      S.v = g.veil ? 0 : (S.x - x0) / dt;
+      if (p >= 1 || (g.coast && Math.abs(g.to - S.x) < 0.5)) {
+        S.x = S.tx = Math.round(g.to); S.v = 0; S.glide = null;
+        if (g.done) g.done();
+      } else more = true;
+    } else if (S.x !== S.tx || S.v) {
+      // exact step of x'' = W^2 (tx - x) - 2 W x' over dt (stable at any frame time)
+      const e0 = S.x - S.tx, c = S.v + W * e0, k = Math.exp(-W * dt);
+      const e = (e0 + c * dt) * k;
+      S.v = (S.v - W * c * dt) * k;
+      S.x = S.tx + e;
+      if (Math.abs(e) < 0.5 && Math.abs(S.v) < REST_V) { S.x = S.tx = Math.round(S.tx); S.v = 0; } else more = true;
+    }
+    apply();
+    update();
+    if (more) raf = requestAnimationFrame(frame);
+  }
+  function apply() { track.style.transform = `translate3d(${-S.x}px,0,0)`; }
+  function moveBy(d) {
+    if (!S.items.length) return;
+    if (S.glide) { S.tx = S.x; dropGlide(); }  // the wheel takes over from a glide, keeping its speed
+    if (d) S.dir = Math.sign(d);
+    S.tx = clampX(S.tx + d);
+    if (RM) { S.x = S.tx = Math.round(S.tx); S.v = 0; apply(); update(); } else kick();
+  }
+  function dropGlide() {
+    const g = S.glide; S.glide = null;
+    if (g && g.veil) { g.veil.cancel(); }
+    if (g && g.cancel) g.cancel();
+  }
+  function moveTo(x, { dur = 0.45, ease = EASE.arrive, done, cancel, coast = false } = {}) {
+    dropGlide();
+    x = Math.round(clampX(x));
+    if (x !== S.x) S.dir = Math.sign(x - S.x) || S.dir;
+    if (RM || dur <= 0) { S.glide = null; S.x = S.tx = x; S.v = 0; apply(); update(); if (done) done(); return; }
+    if (!coast && Math.abs(x - S.x) > FAR * S.g.vw) {
+      // Far (Home, End, a Back whose seam is many views away): no long blur of words sliding past.
+      // The line goes quiet (quick), the camera is moved while nothing shows, the line comes back.
+      const veil = track.animate([{ opacity: 1 }, { opacity: 0, offset: 0.4 }, { opacity: 0, offset: 0.55 }, { opacity: 1 }],
+        { duration: 650, easing: "linear" });
+      S.glide = { from: S.x, to: x, t0: performance.now(), dur: 650, ease: (p) => (p < 0.47 ? 0 : 1), done, cancel, veil };
+    } else S.glide = { from: S.x, to: x, t0: performance.now(), dur: dur * 1000, ease: curveOf(ease), done, cancel, coast };
+    S.tx = x; kick();
+  }
+  // For interaction and the jump: a timed move to a camera x, and a stop where the camera is.
+  function travelTo(x, { duration = MOTION.hand, curve = "arrive", done } = {}) {
+    return new Promise((res) => moveTo(x, { dur: duration, ease: curve, done: () => { if (done) done(); res(true); }, cancel: () => res(false) }));
+  }
+  function stop() {
+    dropGlide();
+    S.tx = S.x = Math.round(S.x); S.v = 0; apply();
+  }
+  // Touch release: v0 (px/ms along the line) decays with friction. Run as a glide whose curve is
+  // the exponential decay, normalised to land exactly on the (clamped) destination within COAST.
+  function coast(v0) {
+    const vmax = 1.4 * S.g.vw / FRICTION;  // a flick travels at most ~1.4 views
+    v0 = Math.max(-vmax, Math.min(vmax, v0));
+    const to = Math.round(clampX(S.x + v0 * FRICTION));
+    if (Math.abs(to - S.x) < 1) { S.tx = to; S.v = 0; kick(); return; }
+    const T = Math.min(COAST, Math.max(250, FRICTION * Math.log(Math.abs(to - S.x) / 0.5)));
+    const k = T / FRICTION, n = 1 - Math.exp(-k);
+    if (v0) S.dir = Math.sign(v0);
+    dropGlide();
+    S.glide = { from: S.x, to, t0: performance.now(), dur: T, ease: (p) => (1 - Math.exp(-k * p)) / n, coast: true };
+    S.tx = to; kick();
+  }
+  function stepBy(dir) {
+    const here = S.glide ? S.glide.to : S.tx;
+    const st = stops();
+    const next = dir > 0 ? st.find((s) => s > here + 2) : [...st].reverse().find((s) => s < here - 2);
+    if (next !== undefined) moveTo(next);
+    else if (dir < 0) { S.dir = -1; stream(); }
+  }
+
+  // ---------------------------------------------------------------- after every move
+  function itemAt(x) {  // last item starting at or before x (binary search)
+    const a = S.items; let lo = 0, hi = a.length - 1, r = 0;
+    while (lo <= hi) { const mid = (lo + hi) >> 1; if (a[mid].x <= x) { r = mid; lo = mid + 1; } else hi = mid - 1; }
+    return r;
+  }
+  function update() {
+    if (!S.items.length || !S.g) return;
+    mountWindow();
+    stream();
+    orient();
+    if (!S.hinted && Math.abs(S.x - S.arrivedX) > 200) {
+      S.hinted = true; hintEl.classList.add("gone"); sessionStorage.setItem("j_hint", "1");
+    }
+  }
+  function mountWindow() {
+    const { vw } = S.g, lo = S.x - BEHIND_MOUNT * vw, hi = S.x + AHEAD_MOUNT * vw;
+    const keep = new Set();
+    for (let i = Math.max(0, itemAt(lo) - 1); i < S.items.length; i++) {
+      const it = S.items[i];
+      if (it.x > hi) break;
+      if (it.x + widthOf(it) < lo) continue;
+      keep.add(it);
+      if (!it.el) mount(i);
+    }
+    for (const it of S.mounted || []) if (!keep.has(it)) {
+      if (it.el && it.el.contains(document.activeElement)) { keep.add(it); continue; }
+      unmount(it);
+    }
+    S.mounted = keep;
+  }
+  function mount(i) {
+    const it = S.items[i];
+    it.el = build(it);
+    let next = null;  // keep DOM order = line order (Tab follows the line)
+    for (let k = i + 1; k < S.items.length && k < i + 40; k++) if (S.items[k].el) { next = S.items[k].el; break; }
+    track.insertBefore(it.el, next);
+    motionMount(it);
+  }
+  function unmount(it) { if (it.el) { it.el.remove(); it.el = null; } }
+
+  // ---------------------------------------------------------------- streaming
+  function stream() {
+    if (!S.items.length) return;
+    const { vw } = S.g;
+    const last = S.items[S.items.length - 1];
+    if (last.x + widthOf(last) - (S.x + vw) < AHEAD * vw) forward();
+    const first = S.items[0];
+    if (S.dir < 0 && first.seg.backMore && S.x - first.x < 2 * vw) backward(first.seg);
+    trimBehind();
+  }
+  async function forward() {
+    const seg = S.segs[S.segs.length - 1];
+    if (!seg || seg.loading || S.jumping) return;
+    seg.loading = true;
+    let continuing = false;
+    try {
+      if (!seg.ended) {
+        const j = await api(`/api/journey/${seg.cid}?from=${seg.last}&dir=fwd&limit=${PAGE}`);
+        if (!seg.alive) return;
+        seg.chain = { ...seg.chain, ...j.chain, steps: Math.max(seg.chain.steps, j.chain.steps) };
+        const nodes = j.path.slice(1);
+        if (nodes.length) { append(itemsFor(seg, nodes, true)); seg.last = nodes[nodes.length - 1].id; seg.lastNode = nodes[nodes.length - 1]; }
+        if (!j.more) { seg.ended = true; append([{ kind: "end", seg, node: seg.lastNode }]); }
+      } else if (!seg.cont) {
+        seg.cont = continuing = true;
+        const words = seg.lastNode;  // the last words read lead on
+        const ew = await api(`/api/journey/elsewhere?cid=${seg.cid}&nid=${words.id}&at=end&seen=${seen.list().slice(-200).join(",")}`);
+        if (!seg.alive) return;
+        const j = await api(`/api/journey/${ew.chain}?from=${ew.node}&dir=fwd&limit=${PAGE}`);
+        if (!seg.alive) return;
+        const ns = newSeg(j, ew);
+        append([{ kind: "seam", seg: ns, node: j.path[0], word: ew.word }, ...itemsFor(ns, j.path, false)]);
       }
-      for (const id of touched) {
-        // the innermost line wins (an open band contains its lines); keep the mark between lines
-        const hit = [...crossing.get(id)].filter((li) => li.isConnected).sort((a, b) => (a.contains(b) ? 1 : b.contains(a) ? -1 : 0))[0];
-        if (hit) markRuler(id, hit.id.replace(/^(step|lock-band)-/, ""));
+    } catch (e) {
+      if (continuing) seg.cont = false;  // a failed continuation may be tried again
+      console.warn(e);
+    } finally { seg.loading = false; }
+    if (seg.alive) setTimeout(update, 0);
+  }
+  async function backward(seg, limit = PAGE) {
+    if (seg.loadingBack || !seg.backMore) return;
+    seg.loadingBack = true;
+    try {
+      const j = await api(`/api/journey/${seg.cid}?from=${seg.first}&dir=back&limit=${limit}`);
+      if (!seg.alive || !j.path.length) { seg.backMore = false; return; }
+      const i = S.items.findIndex((it) => it.seg === seg && (it.kind === "img" || it.kind === "words"));
+      const firstIt = S.items[i];
+      const list = itemsFor(seg, j.path, false);
+      // the old first node now gets the words that made it, between the new nodes and its image
+      if (firstIt && firstIt.kind === "img" && firstIt.node.prompt) list.push({ kind: "words", seg, node: firstIt.node });
+      insertAt(i, list);
+      seg.first = j.path[0].id;
+      seg.backMore = j.more;
+    } catch (e) { console.warn(e); } finally { seg.loadingBack = false; }
+  }
+  // Far behind, the line lets go of its oldest items (they are fetched again on the way back).
+  function trimBehind() {
+    const lo = S.x - BEHIND_MOUNT * S.g.vw;
+    let n = 0;
+    while (n < S.items.length && S.items[n].x + widthOf(S.items[n]) < lo) n++;
+    if (n <= KEEP_BEHIND) return;
+    let cut = n - KEEP_BEHIND + 40;
+    while (cut < n && S.items[cut].kind !== "img") cut++;  // a run starts with an image
+    if (cut >= n) return;
+    const gone = S.items.splice(0, cut);
+    gone.forEach(unmount);
+    const first = S.items[0], seg = first.seg;
+    for (const it of gone) if (it.seg !== seg) it.seg.alive = false;
+    S.segs = S.segs.filter((s) => s.alive);
+    seg.first = first.node.id;
+    seg.backMore = first.node.depth > 0;
+  }
+
+  function newSeg(j, ew = {}) {
+    const seg = { cid: j.chain.id, chain: j.chain, first: j.path[0].id, last: j.path[j.path.length - 1].id,
+      lastNode: j.path[j.path.length - 1], backMore: false, ended: false, cont: false, alive: true, loading: false };
+    if (!j.more) seg.ended = true;
+    S.segs.push(seg);
+    seen.add(seg.cid);
+    if (ew.via === "fork" && ew.fork) S.forks.add(ew.fork);
+    if (seg.ended) setTimeout(() => { if (seg.alive && !S.items.some((it) => it.seg === seg && it.kind === "end")) append([{ kind: "end", seg, node: seg.lastNode }]); }, 0);
+    return seg;
+  }
+
+  // ---------------------------------------------------------------- where you are
+  function readingItem() {
+    if (!S.items.length) return null;
+    return S.items[itemAt(S.x + 0.4 * S.g.vw)];
+  }
+  function orient() {
+    let it = readingItem();
+    if (!it) return;
+    // a seam belongs to the chain ahead, but the line changes when the reading point crosses its middle
+    if (it.kind === "seam" && S.x + 0.4 * S.g.vw < it.x + S.g.seamW / 2) { const i = S.items.indexOf(it); if (i > 0) it = S.items[i - 1]; }
+    const seg = it.seg, c = seg.chain, n = it.node;
+    const parts = [c.title];
+    if (n.depth === 0) parts.push("seed");
+    else parts.push(`step ${n.depth} of ${Math.max(c.steps, n.depth)}${n.paths > 1 ? `, one of ${n.paths} paths` : ""}`);
+    parts.push(fmtDate(n.created_at || c.created_at));
+    const s = parts.join("|");
+    if (s !== S.where) {
+      S.where = s;
+      whereEl.replaceChildren(...parts.map((p) => el("span", {}, p)));
+    }
+    if (seg !== S.whereSeg) {
+      if (S.whereSeg) announceEl.textContent = `${c.title}, ${parts[1]}`;
+      S.whereSeg = seg;
+    }
+    const place = placePath(seg.cid, n.id);
+    if (place !== S.place && !S.holdPlace) { S.place = place; scheduleUrl(); }  // held during a jump: its place is pushed
+  }
+  function scheduleUrl() {
+    if (S.urlTimer) return;
+    const wait = Math.max(0, URL_EVERY - (Date.now() - S.urlAt));
+    S.urlTimer = setTimeout(() => {
+      S.urlTimer = 0; S.urlAt = Date.now();
+      if (location.pathname !== S.place) history.replaceState({ j: S.hist }, "", S.place);
+    }, wait);
+  }
+
+  // ---------------------------------------------------------------- motion: arriving and the jump
+  const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+  const CROSS = "cubic-bezier(0.45, 0, 0.55, 1)";  // --e-cross
+  const secs = (k, d) => (typeof MOTION !== "undefined" ? MOTION[k] : d);
+  const imgOf = (it) => (it && it.kind === "img" && it.el ? it.el.querySelector("img") : null);
+  // a plain opacity fade with the Web Animations API (kept off Motion so nothing can be left hidden)
+  function fade(e, from, to, ms, delay = 0) {
+    if (!e) return Promise.resolve();
+    e.style.opacity = String(from);
+    const a = e.animate([{ opacity: from }, { opacity: to }], { duration: ms, delay, easing: CROSS, fill: "backwards" });
+    const done = () => { e.style.opacity = to >= 1 ? "" : String(to); };
+    return a.finished.then(done, done);
+  }
+
+  // An image mounted while travelling may not have loaded yet: its box is already sized from w/h
+  // (no layout shift); the picture comes up in it (settle, cross) if it is on screen when it arrives.
+  function motionMount(it) {
+    const img = imgOf(it);
+    if (!img || RM || img.complete) return;
+    img.style.opacity = "0";
+    const show = () => {
+      if (img.dataset.arrive) return;  // the arrival / jump shows this one (arriveImage)
+      const on = it.x - S.x < S.g.vw && it.x + it.w - S.x > 0;
+      if (on) fade(img, 0, 1, secs("settle", 0.4) * 1000); else img.style.opacity = "";
+    };
+    img.addEventListener("load", show, { once: true });
+    img.addEventListener("error", () => { img.style.opacity = ""; }, { once: true });
+  }
+
+  // Arrival: the first image is put in front of you (arriveImage: decoded, then up with a ~3 px
+  // settle); the words to its right settle in after it.
+  function motionArrive(first) {
+    const img = imgOf(first);
+    if (!img || RM) return;
+    img.dataset.arrive = "1";
+    const rest = [...(S.mounted || [])].filter((x) => x !== first && x.el).map((x) => x.el);
+    rest.forEach((e) => { e.style.opacity = "0"; });
+    arriveImage(img).then(() => {
+      rest.forEach((e) => fade(e, 0, 1, secs("settle", 0.4) * 1000, 350));
+    });
+  }
+
+  // The jump (plan 2.4): the items ahead of the clicked image leave (settle, cross); the seam opens
+  // (its word and title settle in) as the camera sets off; a decisive glide over the seam to the
+  // arrival (~0.9 s, the travel curve: gather, decide, long soft rest, no overshoot); the arriving
+  // image comes in with arriveImage; the words beside it settle in after. The orientation line
+  // changes when the reading point crosses the seam's middle (orient), and the pushed place is
+  // held until then. Any input during the jump takes over at once and shows everything.
+  // Reduced motion: a cut to the arrival with the seam behind it, the new line in a --m-rm fade.
+  // At the click: the camera stops and the items ahead of the clicked image start to leave at once,
+  // so the click is answered before the next chain has been chosen. undo() if the jump fails.
+  function motionDepart(it) {
+    const t0 = performance.now();
+    if (RM) return { t0, undo() {} };
+    stop();
+    const i = S.items.indexOf(it), els = [];
+    for (let k = i + 1; i >= 0 && k < S.items.length; k++) if (S.items[k].el) els.push(S.items[k].el);
+    els.forEach((e) => fade(e, 1, 0, secs("settle", 0.4) * 1000));
+    return { t0, undo() { els.forEach((e) => { e.getAnimations().forEach((a) => a.cancel()); e.style.opacity = ""; }); } };
+  }
+
+  async function motionJump(ctx) {
+    const { leaving = [], items = [], seam, arrival, to, departedAt = performance.now() } = ctx;
+    const fresh = items.filter((x) => x.el);
+    const tok = S.jumpTok = {};
+    S.holdPlace = true;
+    let over = false;
+    const finish = (cancelled) => {
+      if (over) return; over = true;
+      leaving.forEach((e) => e.remove());
+      if (cancelled) for (const x of items) if (x.el) { x.el.getAnimations().forEach((a) => a.cancel()); x.el.style.opacity = ""; const i = imgOf(x); if (i) { i.getAnimations().forEach((a) => a.cancel()); i.style.opacity = ""; } }
+      S.holdPlace = false; S.place = ""; orient();
+    };
+    if (RM) {
+      // wait (briefly) for the arriving picture, so the cut lands on it and not on an empty box
+      const li = imgOf(arrival.kind === "img" ? arrival : items[items.indexOf(arrival) + 1]);
+      if (li && li.decode) await Promise.race([li.decode().catch(() => {}), sleep(400)]);
+      leaving.forEach((e) => e.remove());
+      // the cut keeps the seam in view at the left: its word and title, then the arrival
+      let x = to;
+      const si = seam.el && seam.el.firstElementChild;
+      if (si) x = Math.min(to, Math.round(seam.x + S.g.seamW / 2 - si.offsetWidth / 2 - S.g.m));
+      moveTo(x, { dur: 0 });
+      fresh.forEach((it) => fade(it.el, 0, 1, 150));  // --m-rm
+      finish(false);
+      return;
+    }
+    const mark = S.tx;
+    fresh.forEach((x) => { x.el.style.opacity = "0"; });
+    // 1. the road ahead of the click leaves (begun at the click: motionDepart; any left still showing go now)
+    const LEAVE = secs("settle", 0.4) * 1000;
+    leaving.forEach((e) => { if (!e.getAnimations().length && e.style.opacity !== "0") fade(e, 1, 0, LEAVE); });
+    await sleep(Math.max(0, LEAVE - (performance.now() - departedAt)));
+    if (S.glide || S.tx !== mark || tok !== S.jumpTok) { finish(true); return; }  // the reader moved meanwhile
+    leaving.forEach((e) => e.remove());
+    // 2. the seam opens as the camera sets off; 3. the glide
+    const GLIDE = 0.9;
+    if (seam.el) fade(seam.el, 0, 1, LEAVE);
+    const lead = arrival.kind === "img" ? arrival : items[items.indexOf(arrival) + 1];
+    if (arrival.kind === "words" && arrival.el) fade(arrival.el, 0, 1, LEAVE, 250);
+    const img = imgOf(lead);
+    if (img) { lead.el.style.opacity = ""; img.dataset.arrive = "1"; arriveImage(img, { delay: arrival === lead ? 0.2 : 0.45 }); }
+    for (const x of fresh) if (x !== seam && x !== arrival && x !== lead && x.el) fade(x.el, 0, 1, LEAVE, GLIDE * 1000 - 100);
+    const landed = await new Promise((res) => moveTo(to, { dur: GLIDE, ease: EASE.travel, done: () => res(true), cancel: () => res(false) }));
+    finish(!landed);
+  }
+
+  // ---------------------------------------------------------------- the jump
+  // Motion owns the felt move: window.JourneyMotion.jump(ctx) may replace the default glide.
+  // ctx = { from (the clicked image item), seam, arrival (item), to (camera x), moveTo, reduced }.
+  function defaultJump(ctx) { return motionJump(ctx); }
+  async function jump(it) {
+    if (S.jumping || !it || it.kind !== "img") return;
+    S.jumping = true;
+    const depart = motionDepart(it);  // the road ahead starts to leave at the click, while we ask
+    try {
+      const seg = it.seg, n = it.node;
+      const q = `cid=${seg.cid}&nid=${n.id}&seen=${seen.list().slice(-200).join(",")}&forks=${[...S.forks].join(",")}`;
+      const ew = await api(`/api/journey/elsewhere?${q}`);
+      const j = await api(`/api/journey/${ew.chain}?from=${ew.node}&dir=fwd&limit=${PAGE}`);
+      // everything ahead of the clicked image goes; the line now turns here
+      const idx = S.items.indexOf(it);
+      if (idx < 0) { depart.undo(); return; }
+      // the items ahead leave on screen (motion), so their elements are handed over, not removed here
+      const leaving = [];
+      for (const g of S.items.splice(idx + 1)) if (g.el) { leaving.push(g.el); g.el = null; }
+      const si = S.segs.indexOf(seg);
+      S.segs.splice(si + 1).forEach((s) => { s.alive = false; });
+      Object.assign(seg, { last: n.id, lastNode: n, ended: true, cont: true });
+      const ns = newSeg(j, ew);
+      const lead = ew.lead === "words" && j.path[0].prompt;
+      const seam = { kind: "seam", seg: ns, node: j.path[0], word: ew.via === "word" ? ew.word : null, fork: ew.via === "fork" };
+      const list = [seam, ...itemsFor(ns, j.path, lead)];
+      S.jumping = false;  // let the new line stream while the camera travels
+      append(list);
+      const arrival = list[1];
+      S.jumps.splice(S.hist);
+      S.jumps.push({ from: it, arrival, url: placePath(ns.cid, arrival.node.id) });
+      S.hist = S.jumps.length;
+      history.pushState({ j: S.hist }, "", placePath(ns.cid, arrival.node.id));
+      S.place = location.pathname; S.urlAt = Date.now();
+      S.dir = 1;
+      const run = (window.JourneyMotion && window.JourneyMotion.jump) || defaultJump;
+      await run({ from: it, seam, arrival, to: rest(arrival), moveTo, reduced: RM, leaving, items: list, departedAt: depart.t0 });
+    } catch (e) { depart.undo(); console.warn(e); } finally { S.jumping = false; }
+  }
+
+  // Browser Back / Forward: back across the last seam to the image you clicked, or forward again.
+  function onPop(e) {
+    const j = (e.state && e.state.j) || 0;
+    let target = null;
+    if (j < S.hist) target = S.jumps[j] && S.jumps[j].from;
+    else if (j > S.hist) target = S.jumps[j - 1] && S.jumps[j - 1].arrival;
+    S.hist = j;
+    if (target && S.items.includes(target)) { moveTo(rest(target), { dur: 0.9, ease: EASE.travel }); return; }
+    S.jumps = []; S.hist = 0;
+    arrive(location.pathname);  // that part of the line was let go: arrive there afresh
+  }
+
+  // ---------------------------------------------------------------- arrival
+  async function arrive(path) {
+    const m = path.match(/^\/chains\/([^/]+)(?:\/([^/]+))?/);
+    let j = null, missing = false;
+    if (m) {
+      try { j = await api(`/api/journey/${m[1]}?dir=fwd&soft=1&limit=${PAGE}${m[2] ? `&from=${m[2]}` : ""}`); }
+      catch { j = null; }
+      if (!j || j.missing) { j = null; missing = true; }
+    }
+    if (!j) {
+      const r = await api("/api/archive/random");
+      j = await api(`/api/journey/${r.chain}?from=${r.node}&dir=fwd&limit=${PAGE}`);
+    }
+    S.items.forEach(unmount); S.items = []; S.segs.forEach((s) => { s.alive = false; }); S.segs = [];
+    S.mounted = new Set(); S.where = ""; S.whereSeg = null;
+    const seg = newSeg(j);
+    seg.backMore = j.path[0].depth > 0;
+    append(itemsFor(seg, j.path, false));
+    const first = S.items[0];
+    S.x = S.tx = S.arrivedX = rest(first); S.v = 0; S.glide = null;
+    apply(); update();
+    motionArrive(first);
+    S.place = placePath(seg.cid, first.node.id);
+    history.replaceState({ j: S.hist }, "", S.place);
+    S.urlAt = Date.now();
+    announceEl.textContent = `${seg.chain.title}, ${first.node.depth ? `step ${first.node.depth}` : "seed"}`;
+    if (missing) {
+      const note = el("span", { class: "j-missing", style: "display:block" }, "That place is not in the archive.");
+      hintEl.prepend(note);
+      hintEl.classList.remove("gone"); S.hinted = false;
+    }
+  }
+
+  // ---------------------------------------------------------------- input
+  let wheelGestureAt = 0;
+  function onWheel(e) {
+    if (e.ctrlKey) return;  // pinch zoom stays the browser's
+    e.preventDefault();
+    let d = Math.abs(e.deltaX) > Math.abs(e.deltaY) ? e.deltaX : e.deltaY;
+    if (e.deltaMode === 1) d *= 40; else if (e.deltaMode === 2) d *= S.g.vw;
+    if (!d) return;
+    if (RM) {  // one item per gesture, no inertia
+      const t = performance.now(), fresh = t - wheelGestureAt > 250;
+      wheelGestureAt = t;
+      if (fresh) stepBy(Math.sign(d));
+      return;
+    }
+    moveBy(d);
+  }
+
+  // touch and pen: drag along the dominant axis; swipe left (or up) = forward; tap = click
+  let drag = null, suppressClick = 0;
+  function onDown(e) {
+    if (e.pointerType === "mouse" || !e.isPrimary) return;
+    drag = { x: e.clientX, y: e.clientY, t: performance.now(), x0: S.x, axis: null, samples: [[performance.now(), S.x]] };
+    dropGlide(); S.tx = S.x; S.v = 0;  // a finger down holds the line where it is
+  }
+  function onMove(e) {
+    if (!drag || e.pointerId === undefined) return;
+    const dx = e.clientX - drag.x, dy = e.clientY - drag.y;
+    if (!drag.axis) { if (Math.hypot(dx, dy) < 6) return; drag.axis = Math.abs(dx) >= Math.abs(dy) ? "x" : "y"; }
+    const d = -(drag.axis === "x" ? dx : dy);
+    if (RM) return;
+    S.x = S.tx = clampX(drag.x0 + d);
+    if (d) S.dir = Math.sign(d);
+    drag.samples.push([performance.now(), S.x]); if (drag.samples.length > 12) drag.samples.shift();
+    apply(); update();
+  }
+  function onUp(e) {
+    if (!drag) return;
+    const dd = drag; drag = null;
+    const dx = e.clientX - dd.x, dy = e.clientY - dd.y, dt = performance.now() - dd.t;
+    const dist = Math.hypot(dx, dy);
+    if (dist < 10 && dt < 300) { if (S.x !== Math.round(S.x)) { S.tx = Math.round(S.x); kick(); } return; }  // a tap: the click that follows does the rest
+    suppressClick = performance.now();
+    if (!dd.axis) return;
+    const d = -(dd.axis === "x" ? dx : dy);
+    if (RM) { S.x = S.tx = dd.x0; stepBy(Math.sign(d)); return; }
+    // release velocity from the last ~100 ms of the drag; a finger that stopped before lifting gives 0
+    const now = performance.now(), recent = dd.samples.filter(([t]) => now - t < 100);
+    let v = 0;
+    if (recent.length >= 2) { const [t0, x0] = recent[0], [t1, x1] = recent[recent.length - 1]; if (t1 > t0) v = (x1 - x0) / (t1 - t0); }
+    coast(v);
+  }
+
+  function onClick(e) {
+    const b = e.target.closest(".j-img");
+    if (!b) return;
+    if (performance.now() - suppressClick < 400) { e.preventDefault(); return; }
+    jump(elItem.get(b));
+  }
+
+  function onKey(e) {
+    if (e.altKey || e.ctrlKey || e.metaKey) return;
+    const t = e.target;
+    if (t && (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName))) return;
+    if (t && t.closest && t.closest(".bar, #copy") && (e.key === " " || e.key === "Enter")) return;
+    const vw = S.g.vw;
+    switch (e.key) {
+      case "ArrowRight": case "ArrowDown": stepBy(1); break;
+      case "ArrowLeft": case "ArrowUp": stepBy(-1); break;
+      case " ": case "PageDown": case "PageUp": {
+        const back = e.key === "PageUp" || (e.key === " " && e.shiftKey);
+        if (RM) stepBy(back ? -1 : 1); else moveTo((S.glide ? S.glide.to : S.tx) + (back ? -vw : vw));
+        if (back) S.dir = -1;
+        break;
       }
-    }, { rootMargin: "-40% 0px -59% 0px" });
-  }
-  lineObserver.disconnect();
-  crossing.clear();
-  for (const li of document.querySelectorAll("section.chain .tline[id]")) lineObserver.observe(li);
-}
-
-// The newest end of the chain (the leaf added last), for the "go to the current end" link.
-function newestEnd(chain, kids) {
-  const leaves = chain.nodes.filter((n) => !(kids[n.id] || []).length);
-  return leaves.reduce((a, b) => (b.created_at > a.created_at ? b : a), leaves[0]);
-}
-
-function renderChain(chain) {
-  const kids = childrenMap(chain.nodes);
-  const seed = chain.nodes.find((n) => n.id === chain.seed);
-  if (seed) buildIndex(chain, kids, threadRuns(kids, seed));
-  const end = seed ? newestEnd(chain, kids) : null;
-  const steps = chain.nodes.filter((n) => n.kind !== "seed").length;
-  const ends = chain.leaves;
-  const facts = [`${steps} ${steps === 1 ? "step" : "steps"}`];
-  if (ends > 1) facts.push(`split into ${ends} branches`);
-  facts.push(chain.status === "open" ? "open" : "closed");
-  return el("section", { class: `chain${chain.status === "closed" ? " closed" : ""}`, id: `chain-${chain.id}` },
-    el("div", { class: "chain-head" },
-      el("div", { class: "head-inner" },
-        seed ? el("img", { class: "seed-pin", src: withToken(seed.url), alt: "The seed image of this chain", loading: "lazy" }) : null,
-        el("div", {},
-          el("h2", {}, chain.title),
-          el("p", {}, facts.join(", ")),
-          end && end.kind !== "seed" ? el("p", { class: "to-end" }, el("a", { href: `#step-${end.id}`,
-            onclick: (e) => { e.preventDefault(); revealStep(end.id, true); } }, "go to the current end")) : null),
-        seed ? ruler(chain) : null,
-        ADMIN ? adminChainControls(chain) : null)),
-    seed ? renderThread(chain, kids, seed) : null);
-}
-
-// ---------- one step, as an address ----------
-// The detail shows the image the writer was given and the image their words made, at the
-// same size, with the words, whole, beneath. Previous / next walk along the chain (buttons
-// and the arrow keys). Opening a step puts its address in the URL; Back closes it again.
-let detailState = null;   // { chainId, nodeId, pushed }
-
-function stepNeighbours(chainId, nodeId) {
-  const ix = index.get(chainId);
-  const n = ix.chain.nodes.find((x) => x.id === nodeId);
-  const prev = n && n.parent ? ix.chain.nodes.find((x) => x.id === n.parent) : null;
-  const next = ix.nextOf.get(nodeId) || null;
-  // other people who were given this same image: the first step of each branch from here
-  const cont = next ? next.id : null;
-  const others = (ix.kids[nodeId] || []).filter((c) => c.id !== cont);
-  return { ix, n, prev, next, others };
-}
-
-function detailFigure(node, caption, cls) {
-  return el("figure", { class: `d-fig ${cls}`, "data-node": node.id },
-    el("img", { src: withToken(node.url), alt: cls === "d-before" ? `The image before: ${words(node)}` : words(node) }),
-    el("figcaption", {}, caption));
-}
-
-function renderDetail(chainId, nodeId) {
-  const { ix, n, prev, next, others } = stepNeighbours(chainId, nodeId);
-  const chain = ix.chain;
-  const d = document.getElementById("detail");
-  const s = n.scores;
-  const addr = ix.addrOf.get(n.id);
-  const seed = n.kind === "seed";
-  const go = (x) => () => showStep(chainId, x.id, { replace: true });
-  const prevBtn = el("button", { class: "link d-prev", type: "button", disabled: prev ? null : "",
-    "aria-label": prev ? `Previous: ${stepLabel(prev)}` : "No previous step", onclick: prev ? go(prev) : null },
-    "← ", prev ? stepLabel(prev) : "");
-  const nextBtn = el("button", { class: "link d-next", type: "button", disabled: next ? null : "",
-    "aria-label": next ? `Next: ${stepLabel(next)}` : "No next step", onclick: next ? go(next) : null },
-    next ? stepLabel(next) : (chain.status === "open" ? "given to whoever comes next" : "the chain ends here"), next ? " →" : "");
-  const nWords = seed ? 0 : n.prompt.trim().split(/\s+/).length;
-  d.replaceChildren(
-    el("div", { class: "detail-bar" },
-      // focus lands here when a step opens, so nothing carries a focus ring until the reader moves
-      el("p", { class: "where", tabindex: "-1", autofocus: "" }, el("span", {}, chain.title), " · ", el("span", { class: "d-step" }, stepLabel(n)),
-        el("a", { class: "d-addr", href: `#${addr}` }, `#${addr}`)),
-      el("nav", { class: "d-nav", "aria-label": "Along the chain" }, prevBtn, nextBtn,
-        el("button", { class: "link detail-close", type: "button", onclick: () => d.close() }, "Close"))),
-    // in the order of the act: the image this person was given, the words they wrote, the image
-    // their words made
-    el("div", { class: `detail-body${seed ? " is-seed" : ""}${nWords > 60 ? " long" : ""}` },
-      prev ? detailFigure(prev, prev.kind === "seed" ? "the seed image, which this person was given"
-                                                     : `${stepLabel(prev)}, the image this person was given`, "d-before") : null,
-      el("div", { class: "d-text" },
-        seed
-          ? el("blockquote", { class: "seed-note" }, n.note || "The seed image. Nobody described it; the chain starts here.")
-          : el("blockquote", { class: "d-words" }, n.prompt),
-        el("p", { class: "d-meta" },
-          s && !s.fake && s.similarity != null ? el("span", {}, el("span", { class: "rating-value" }, s.similarity.toFixed(2)),
-            "image-to-image similarity to the image before, SigLIP 2") : null,
-          seedSimOf(n) != null ? el("span", {}, el("span", { class: "num" }, seedSimOf(n).toFixed(2)), "similarity to the seed") : null,
-          el("span", {}, fmtTime(n.created_at)),
-          ADMIN && n.drafts_made != null ? el("span", {}, `${n.drafts_made} ${n.drafts_made === 1 ? "try" : "tries"}, ${Math.max(1, Math.round(n.seconds_spent / 60))} min`) : null),
-        others.length ? el("p", { class: "d-branches" }, "This image was also given to ",
-          others.length === 1 ? "another person: " : `${others.length} other people: `,
-          others.map((o, i) => [i ? ", " : "", el("a", { href: `#${ix.addrOf.get(o.id)}`,
-            onclick: (e) => { e.preventDefault(); showStep(chainId, o.id, { replace: true }); } }, `${stepLabel(o)} on a branch`)]), ".") : null),
-      detailFigure(n, seed ? "the seed image" : `${stepLabel(n)}, made from these words alone`, "d-after")));
-  detailState = { ...(detailState || {}), chainId, nodeId };
-  return d;
-}
-
-// Open (or move to) a step. `replace` swaps the address in place (walking along the chain);
-// otherwise the address is pushed, so Back closes the step.
-function showStep(chainId, nodeId, { replace = false, push = true, fromImg = null, fromHistory = false } = {}) {
-  if (!index.has(chainId)) return;
-  const ix = index.get(chainId);
-  const addr = ix.addrOf.get(nodeId);
-  const wasOpen = document.getElementById("detail").open;
-  const from = fromImg && fromImg.getBoundingClientRect();
-  // Opened by Forward: the entry before this one is the thread, so closing can go Back to it.
-  if (!wasOpen) detailState = { pushed: fromHistory, returnHash: location.hash };
-  const walked = wasOpen && replace ? walkFrom(document.getElementById("detail")) : null;
-  // the control used to walk, read before the old one is replaced
-  const used = document.activeElement && document.activeElement.classList;
-  const want = used && used.contains("d-prev") ? ".d-prev" : used && used.contains("d-next") ? ".d-next" : null;
-  const d = renderDetail(chainId, nodeId);
-  if (addr && location.hash !== `#${addr}`) {
-    if (replace || !push) history.replaceState({ step: addr }, "", `#${addr}`);
-    else { history.pushState({ step: addr }, "", `#${addr}`); detailState.pushed = true; }
-  }
-  if (!wasOpen) d.showModal();
-  if (wasOpen && replace) {
-    // keep focus on the control that was used, so the walk can continue from the keyboard
-    const target = (want && d.querySelector(`${want}:not([disabled])`)) || d.querySelector(".d-nav button:not([disabled])");
-    target.focus();
-  }
-  if (walked) walkTo(d, walked);
-  // Grow the image out of the thumbnail that was clicked.
-  const big = d.querySelector(".d-after img");
-  if (from) flipFrom(big, from, { duration: MOTION.settle, ease: ease("arrive") });
-  // The rest of the step comes up quickly around it. The flying image is left out of the fade:
-  // fading the whole body hid it for its first frames (round 2 frame check: 2 blank frames).
-  if (!wasOpen) {
-    const body = d.querySelector(".detail-body");
-    const rest = from ? [...body.children].flatMap((c) => (c.classList.contains("d-after") ? [...c.children].filter((x) => x !== big) : [c])) : [body];
-    settleIn(rest, { duration: MOTION.quick });
-  }
-}
-
-// Walking along the chain is the handing itself: the image step N made is the image step N+1
-// was given. So on → that image is carried from the right ("made") to the left ("given"), on ←
-// the given image goes back to being the one made; any image shown before and after the walk
-// is carried, by node, from where it was. The words cross-fade (MOTION.settle); the image that
-// is new arrives (arriveImage) after the words, in the order of the act. Where the step is
-// stacked (a phone) the page goes back to its top, so the carried image rises from below to
-// the top: the same handing, turned upright.
-function walkFrom(d) {
-  const body = d.querySelector(".detail-body");
-  if (!body || !motion()) return null;
-  const rects = new Map([...body.querySelectorAll(".d-fig")].map((f) => [f.dataset.node, f.querySelector("img").getBoundingClientRect()]));
-  const text = body.querySelector(".d-text");
-  return { rects, text, textRect: text && text.getBoundingClientRect(), bodyClass: body.className };
-}
-function walkTo(d, was) {
-  const m = motion();
-  if (!m) return;
-  const body = d.querySelector(".detail-body");
-  if (d.scrollTop) d.scrollTop = 0;
-  const vh = d.clientHeight;
-  const seen = (r) => r && r.width && r.bottom > 0 && r.top < vh;
-  for (const fig of body.querySelectorAll(".d-fig")) {
-    const img = fig.querySelector("img"), r = was.rects.get(fig.dataset.node);
-    if (seen(r)) flipFrom(img, r, HAND);
-    else arriveImage(img, { delay: MOTION.settle });
-  }
-  // the old words leave in place while the new ones come to rest
-  if (was.text && was.textRect && was.textRect.width) {
-    const r = was.textRect;
-    const ghost = el("div", { class: was.bodyClass, "aria-hidden": "true", inert: "",
-      style: `position:fixed;left:${r.left}px;top:${r.top}px;width:${r.width}px;display:block;margin:0;padding:0;min-height:0;max-width:none;pointer-events:none;z-index:-1` }, was.text);
-    d.append(ghost);
-    const a = m.animate(ghost, { opacity: [1, 0] }, { duration: MOTION.settle / 2, ease: ease("cross") });
-    a.finished.then(() => ghost.remove(), () => ghost.remove());
-  }
-  settleIn([body.querySelector(".d-text"), ...body.querySelectorAll(".d-fig figcaption")], { delay: MOTION.settle / 4 });
-}
-
-function openDetail(chain, n, fromImg) { showStep(chain.id, n.id, { fromImg }); }
-
-// Scroll the thread to a step, opening its lock band if it is folded inside one.
-let revealedId = null;  // the step the reader was last sent to (address, ruler, "current end")
-let revealedUntil = 0;  // ... and until when the page may still be scrolling there
-function revealStep(nodeId, focus = false) {
-  revealedId = nodeId;
-  revealedUntil = Date.now() + 2500;
-  const line = document.getElementById(`step-${nodeId}`);
-  if (!line) return;
-  const lockList = line.closest(".lock-steps");
-  if (lockList && lockList.hidden) setBandOpen(lockList.closest(".tline.lock"), true);
-  line.scrollIntoView({ block: "center", behavior: REDUCED_MOTION ? "auto" : "smooth" });
-  if (focus) line.querySelector("button.thumb")?.focus({ preventScroll: true });
-}
-
-function stepFromHash() {
-  const h = decodeURIComponent(location.hash.slice(1));
-  return byAddr.get(h) || null;
-}
-
-let closingFromHistory = false;
-function onDetailClosed() {
-  const st = detailState;
-  detailState = null;
-  // back in the thread at the step last read
-  if (st && st.nodeId) revealStep(st.nodeId, true);
-  if (closingFromHistory) { closingFromHistory = false; return; }
-  // Closed by the reader: put the address back to what it was before the step was opened.
-  if (st && st.pushed) history.back();
-  else if (stepFromHash()) history.replaceState(null, "", location.pathname + location.search + (st && st.returnHash && !byAddr.has(st.returnHash.slice(1)) ? st.returnHash : ""));
-}
-
-function syncFromHash(e) {
-  const d = document.getElementById("detail");
-  const hit = stepFromHash();
-  if (hit) { showStep(hit.chainId, hit.nodeId, { push: false, fromHistory: !!e }); return; }
-  if (d.open) { closingFromHistory = true; d.close(); }
-}
-
-function initAddresses() {
-  const d = document.getElementById("detail");
-  d.addEventListener("close", onDetailClosed);
-  d.addEventListener("keydown", (e) => {
-    if (e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
-    if (e.target.closest && e.target.closest("input, textarea, select")) return;
-    if (e.key === "ArrowLeft" || e.key === "ArrowRight") {
-      const b = d.querySelector(e.key === "ArrowLeft" ? ".d-prev" : ".d-next");
-      if (b && !b.disabled) { e.preventDefault(); b.focus(); b.click(); }
+      case "Home": home(); break;
+      case "End": end(); break;
+      default: return;
     }
-  });
-  window.addEventListener("popstate", syncFromHash);
-  window.addEventListener("hashchange", () => { if (!stepFromHash() && location.hash.startsWith("#step-")) revealStep(location.hash.slice(6)); });
-}
-
-// Keep the reader's place while lines above them change (a band folds after its images were
-// measured, a chain grows): note the first line in view and where it sits, then scroll so
-// that it, or the band it is now folded into, sits there again.
-function lineInView() {
-  for (const li of document.querySelectorAll("#chains .tline[id]")) {
-    if (li.closest("[hidden]")) continue;
-    const r = li.getBoundingClientRect();
-    if (r.bottom > 0) return { id: li.id, top: r.top };
+    e.preventDefault();
   }
-  return null;
-}
-function keepPlace(change) {
-  const seen = lineInView();
-  const anchor = seen && seen.id, top = seen ? seen.top : 0;
-  change();
-  if (!anchor) return;
-  let now = document.getElementById(anchor);
-  if (now && now.closest("[hidden]")) now = now.closest(".tline.lock");
-  if (!now) return;
-  const dy = now.getBoundingClientRect().top - top;
-  if (Math.abs(dy) > 1) window.scrollBy(0, dy);
-}
+  // Space on a focused image is travel, not a click
+  function onKeyUp(e) { if (e.key === " " && e.target.closest && e.target.closest(".j-img")) e.preventDefault(); }
 
-function rerenderChain(id) {
-  const ix = index.get(id), old = chainEls.get(id);
-  if (!ix || !old || !old.parentNode) return;
-  // A band that would fold the very line being read (or the step the reader was sent to) is
-  // drawn open: the measurement arrives after the reader, and must not take their place away.
-  const seen = lineInView(), here = new Set([seen && seen.id.replace(/^step-/, ""), revealedId]);
-  ix.runs.forEach((r) => findLocks(r.nodes).forEach(([a, b]) => {
-    if (r.nodes.slice(a, b + 1).some((n) => here.has(n.id)) && !old.querySelector(`#lock-band-${r.nodes[a].id}`)) expandedLocks.add(r.nodes[a].id);
-  }));
-  const draw = () => { const fresh = renderChain(ix.chain); old.replaceWith(fresh); chainEls.set(id, fresh); };
-  // still on the way to a step the reader asked for: go on to it instead of holding the place
-  const target = Date.now() < revealedUntil && revealedId && old.querySelector(`#step-${revealedId}`);
-  if (target) { draw(); document.getElementById(`step-${revealedId}`)?.scrollIntoView({ block: "center" }); }
-  else keepPlace(draw);
-  observeLines();
-}
-
-// Measure the images that a lock could be made of, one chain after another, in the background.
-let measuring = false;
-async function measureAll(ids) {
-  if (measuring) return;
-  measuring = true;
-  try { for (const id of ids) await measureLocks(id); } finally { measuring = false; }
-}
-
-function renderChainsInto(chains) {
-  const box = document.getElementById("chains");
-  // Keep the order of the first load: a chain that grows does not jump to the top under the
-  // reader. Chains that appear later are added at the top.
-  if (!chainOrder) chainOrder = chains.slice().sort((a, b) => (b.updated_at || 0) - (a.updated_at || 0)).map((c) => c.id);
-  for (const c of chains) if (!chainOrder.includes(c.id)) chainOrder.unshift(c.id);
-  const byId = new Map(chains.map((c) => [c.id, c]));
-  chainOrder = chainOrder.filter((id) => byId.has(id));
-  const out = [];
-  for (const id of chainOrder) {
-    const c = byId.get(id);
-    const sig = JSON.stringify(c);
-    if (chainSigs.get(id) !== sig || !chainEls.has(id)) {
-      const fresh = renderChain(c);
-      const old = chainEls.get(id);
-      if (old && old.parentNode) old.replaceWith(fresh);
-      chainEls.set(id, fresh); chainSigs.set(id, sig);
+  async function home() {
+    const it = readingItem(); if (!it) return;
+    const seg = it.seg;
+    const firstImg = S.items.find((x) => x.seg === seg && x.kind === "img");
+    if (firstImg && firstImg.node.depth > 0) {
+      seg.backMore = true;
+      await backward(seg, 400);
     }
-    out.push(chainEls.get(id));
+    const first = S.items.find((x) => x.seg === seg && x.kind === "img");
+    if (first) moveTo(rest(first), { dur: 0.9 });
   }
-  // Only move what is out of place, so unchanged chains (and the reader's place in them) stay put.
-  out.forEach((sec, i) => { if (box.children[i] !== sec) box.insertBefore(sec, box.children[i] || null); });
-  while (box.children.length > out.length) box.lastElementChild.remove();
-  return chainOrder.map((id) => byId.get(id));
-}
-
-let firstLoad = true;
-async function loadChains() {
-  const data = await api("/api/archive");
-  const sig = JSON.stringify(data);
-  if (sig === lastSig) return;  // nothing new: keep everything as it is
-  if (!lastSig) { chainSigs.clear(); }  // admin asked for a full refresh
-  lastSig = sig;
-  let chains;
-  keepPlace(() => { chains = renderChainsInto(data.chains); });
-  observeLines();
-  measureAll(chains.map((c) => c.id));
-  // Steps that arrived since the last refresh (someone just added them) fade in.
-  const ids = new Set(chains.flatMap((c) => c.nodes.map((n) => n.id)));
-  if (seenIds) {
-    for (const c of chains) for (const n of c.nodes) {
-      if (!seenIds.has(n.id)) {
-        const line = document.getElementById(`step-${n.id}`);
-        // opacity only, and held at 0 from the first frame (animateIn showed it whole for one frame)
-        if (line) settleIn(line, { duration: MOTION.arrive });
+  async function end() {
+    const it = readingItem(); if (!it) return;
+    const seg = it.seg;
+    if (!seg.ended && S.segs[S.segs.length - 1] === seg) {
+      const j = await api(`/api/journey/${seg.cid}?from=${seg.last}&dir=fwd&limit=400`);
+      if (seg.alive && !seg.ended && j.path.length > 1) {
+        const nodes = j.path.slice(1);
+        append(itemsFor(seg, nodes, true));
+        seg.last = nodes[nodes.length - 1].id; seg.lastNode = nodes[nodes.length - 1];
+        if (!j.more) { seg.ended = true; append([{ kind: "end", seg, node: seg.lastNode }]); }
       }
     }
+    const own = S.items.filter((x) => x.seg === seg && x.kind === "img");
+    const last = own[own.length - 1];
+    if (last) moveTo(rest(last), { dur: 0.9 });
   }
-  seenIds = ids;
-  // An open step stays open across a refresh; its content is redrawn from the new data.
-  const d = document.getElementById("detail");
-  if (d.open && detailState && index.has(detailState.chainId)) renderDetail(detailState.chainId, detailState.nodeId);
-  const list = document.getElementById("chain-list");
-  if (list) list.replaceChildren(...chains.map((c) => el("li", {}, el("a", { href: `#chain-${c.id}` }, c.title))));
-  const images = chains.reduce((n, c) => n + c.nodes.length, 0);
-  const count = document.getElementById("count");
-  if (count) count.textContent = `${chains.length} ${chains.length === 1 ? "chain" : "chains"}, ${images} images in the archive.`;
-  document.getElementById("empty").textContent = chains.length ? "" : "No chains yet.";
-  if (firstLoad) {
-    firstLoad = false;
-    if (stepFromHash()) syncFromHash();
-    else if (location.hash.startsWith("#step-")) revealStep(location.hash.slice(6));
-    else if (location.hash.startsWith("#chain-")) document.getElementById(location.hash.slice(1))?.scrollIntoView();
-  }
-}
 
-function initChains() {
-  // There is one view. "Images only" (a grid of thumbnails per chain) was removed in round 2:
-  // the ruler gives the overview, and a grid shows a lock as N events (ui/LOG.md).
-  localStorage.removeItem("tgi_view");
-  document.getElementById("detail").addEventListener("click", (e) => { if (e.target.id === "detail") e.target.close(); });
-  initAddresses();
-  loadChains();
-  setInterval(loadChains, 15000);
-}
+  function onFocus(e) {
+    const b = e.target.closest && e.target.closest(".j-img");
+    if (!b || !b.matches(":focus-visible")) return;
+    const it = elItem.get(b);
+    if (it) moveTo(rest(it));
+  }
+
+  async function copyLink() {
+    const url = location.origin + (S.place || location.pathname);
+    const coarse = matchMedia("(pointer: coarse)").matches;
+    try {
+      if (coarse && navigator.share) { await navigator.share({ url, title: document.title }); return; }
+      await navigator.clipboard.writeText(url);
+    } catch (err) {
+      if (err && err.name === "AbortError") return;
+      const ta = el("textarea", { style: "position:fixed;left:-9999px" }); ta.value = url;
+      document.body.append(ta); ta.select(); try { document.execCommand("copy"); } catch { /* nothing */ } ta.remove();
+    }
+    copyBtn.textContent = "Link copied";
+    clearTimeout(copyLink.t);
+    copyLink.t = setTimeout(() => { copyBtn.textContent = "Copy link"; }, 2000);
+  }
+
+  // A resize (or the web fonts arriving after the first layout) measures again; the item being
+  // read keeps its place on screen.
+  function relayout() {
+    if (!S.items.length) { S.g = readGeometry(); return; }
+    const anchor = readingItem(), off = S.x - anchor.x;
+    S.g = readGeometry();
+    for (const it of S.items) if (it.kind === "img") it.w = imgWidth(it.node);
+    measure(S.items);
+    let x = 0;
+    for (const it of S.items) { it.x = x; x = Math.round(x + widthOf(it)); unmount(it); }
+    S.mounted = new Set();
+    S.x = S.tx = Math.round(anchor.x + off); S.glide = null;
+    apply(); update();
+  }
+
+  // ---------------------------------------------------------------- start
+  async function initJourney() {
+    journeyEl = document.getElementById("journey");
+    view = document.getElementById("view"); track = document.getElementById("track");
+    whereEl = document.getElementById("where"); copyBtn = document.getElementById("copy");
+    hintEl = document.getElementById("hint"); announceEl = document.getElementById("announce");
+    if (!view || !track) return;
+    if (sessionStorage.getItem("j_hint")) { S.hinted = true; hintEl.classList.add("gone"); }
+    view.addEventListener("wheel", onWheel, { passive: false });
+    view.addEventListener("pointerdown", onDown);
+    addEventListener("pointermove", onMove, { passive: true });
+    addEventListener("pointerup", onUp);
+    addEventListener("pointercancel", () => { drag = null; });
+    track.addEventListener("click", onClick);
+    track.addEventListener("focusin", onFocus);
+    document.addEventListener("keydown", onKey);
+    document.addEventListener("keyup", onKeyUp);
+    copyBtn.addEventListener("click", copyLink);
+    addEventListener("popstate", onPop);
+    let rt = 0;
+    addEventListener("resize", () => { clearTimeout(rt); rt = setTimeout(relayout, 150); });
+    // The words are measured in their own font: wait for it briefly, measure again if it comes later.
+    const fontsIn = document.fonts && document.fonts.status === "loaded";
+    if (document.fonts && !fontsIn) {
+      await Promise.race([document.fonts.ready, new Promise((r) => setTimeout(r, 700))]);
+      if (document.fonts.status !== "loaded") document.fonts.ready.then(() => relayout());
+    }
+    S.g = readGeometry();
+    await arrive(location.pathname);
+    window.__journey = S;  // for the test scripts (ui/a1x)
+  }
+  window.initJourney = initJourney;
+  window.Journey = Object.assign(window.Journey || {}, { travelTo, stop });  // motion's handles for interaction
+})();

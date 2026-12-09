@@ -33,6 +33,7 @@ for env_path in (ROOT / ".env", ROOT.parent / ".env"):
 
 import embed_score  # noqa: E402  (reads env vars at import time)
 import generator  # noqa: E402
+from journey import ArchiveIndex  # noqa: E402
 from store import Store, now  # noqa: E402
 
 DATA_DIR = Path(os.environ.get("DATA_DIR", ROOT / "data"))
@@ -46,6 +47,8 @@ store = Store(
     max_drafts=int(os.environ.get("MAX_DRAFTS", 8)),
     branch_on_conflict=os.environ.get("BRANCH_ON_CONFLICT", "1") not in ("0", "false", "off"),
 )
+
+archive_ix = ArchiveIndex(store)  # the journey's in-memory index (journey.py)
 
 app = Flask(__name__, static_folder="static", template_folder="templates")
 app.config["MAX_CONTENT_LENGTH"] = 25 * 1024 * 1024
@@ -148,6 +151,13 @@ def page_chains():
     return render_template("chains.html")
 
 
+@app.route("/chains/<cid>")
+@app.route("/chains/<cid>/<nid>")
+def page_chains_place(cid, nid=None):
+    """A place in the archive: the same page; chains.js reads the address from the path."""
+    return page_chains()
+
+
 @app.route("/archive")
 def page_archive_old():
     return redirect("/chains")
@@ -187,6 +197,8 @@ def img_node(cid, nid):
         abort(404)
     path = store.node_image(cid, nid)
     w = request.args.get("w", type=int)
+    if w in JPEG_WIDTHS:  # the journey: a JPEG copy, cached on disk (it never loads the full PNG)
+        return send_file(_jpeg(cid, nid, path, w), mimetype="image/jpeg", max_age=86400)
     if w in THUMB_WIDTHS:  # additive: a smaller copy (the archive measures images at 96px wide)
         return send_file(io.BytesIO(_thumb(str(path), path.stat().st_mtime, w)), mimetype="image/png",
                          max_age=86400)
@@ -194,6 +206,25 @@ def img_node(cid, nid):
 
 
 THUMB_WIDTHS = (96,)
+JPEG_WIDTHS = (480, 960, 1440)
+
+
+def _jpeg(cid: str, nid: str, src: Path, w: int) -> Path:
+    """DATA_DIR/thumbs/<cid>/<nid>-<w>.jpg, made once (q82, never wider than the original)."""
+    out = DATA_DIR / "thumbs" / cid / f"{nid}-{w}.jpg"
+    try:
+        if out.stat().st_mtime >= src.stat().st_mtime:
+            return out
+    except FileNotFoundError:
+        pass
+    out.parent.mkdir(parents=True, exist_ok=True)
+    img = Image.open(src).convert("RGB")
+    if img.width > w:
+        img = img.resize((w, max(1, round(img.height * w / img.width))), Image.LANCZOS)
+    tmp = out.with_name(f"{out.stem}.{secrets.token_hex(4)}.tmp")
+    img.save(tmp, "JPEG", quality=82, optimize=True, progressive=True)
+    os.replace(tmp, out)
+    return out
 
 
 @lru_cache(maxsize=1024)
@@ -293,6 +324,54 @@ def api_archive():
             "leaves": len(store.leaves(c)),
         })
     return jsonify({"chains": out})
+
+
+# ------------------------------------------------------------- journey API
+# The archive as one endless line (journey.py, ui/ARCHIVE_PLAN.md 2.8). Additive: /api/archive
+# stays as it was for /screen and /admin.
+def _archive_open():
+    if not (ARCHIVE_PUBLIC or is_admin()):
+        abort(404)
+
+
+def _live_ends() -> set:
+    """(chain, node) pairs given to someone right now (a live lease). No identity leaves here."""
+    return {(x["chain"], x["node"]) for x in store.assignments().values()}
+
+
+@app.get("/api/archive/random")
+def api_archive_random():
+    _archive_open()
+    place = archive_ix.random_place()
+    if not place:
+        abort(404, "The archive is empty.")
+    return jsonify(place)
+
+
+@app.get("/api/journey/elsewhere")
+def api_journey_elsewhere():
+    _archive_open()
+    seen = [s for s in (request.args.get("seen") or "").split(",") if s][-1000:]
+    forks = {s for s in (request.args.get("forks") or "").split(",") if s}
+    out = archive_ix.elsewhere(request.args.get("cid", ""), request.args.get("nid") or None, seen, forks,
+                               at_end=request.args.get("at") == "end")
+    if not out:
+        abort(404, "The archive is empty.")
+    return jsonify(out)
+
+
+@app.get("/api/journey/<cid>")
+def api_journey(cid):
+    _archive_open()
+    direction = "back" if request.args.get("dir") == "back" else "fwd"
+    out = archive_ix.journey(cid, request.args.get("from") or None, direction,
+                             request.args.get("limit", 24, type=int) or 24,
+                             via=request.args.get("via") or None, live=_live_ends())
+    if not out:
+        if request.args.get("soft"):  # a permalink to a place that is gone: no error in the console
+            return jsonify({"missing": True})
+        abort(404, "That place is not in the archive.")
+    return jsonify(out)
 
 
 # --------------------------------------------------------------- admin API
@@ -403,5 +482,7 @@ if __name__ == "__main__":
         cli_add_seed(sys.argv[2:])
         sys.exit(0)
     embed_score.preload_in_background()
+    import threading
+    threading.Thread(target=archive_ix.fresh, daemon=True).start()  # warm the journey index
     app.run(host="0.0.0.0", port=int(os.environ.get("PORT", 5070)),
             debug=False, threaded=True)

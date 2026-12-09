@@ -68,6 +68,9 @@ const MOTION = Object.freeze({
     arrive: Object.freeze([0.16, 1, 0.3, 1]),   // expo-out-like: a moved thing reaches its place, long soft rest
     cross: Object.freeze([0.45, 0, 0.55, 1]),   // gentle in-out, for opacity cross-fades
     leave: Object.freeze([0.55, 0, 0.75, 0.4]), // holds, then lets go (ease-in, no undershoot)
+    // the arrive family for a long carried move (the archive's jump across a seam): a short gather
+    // from rest, then decisive, then the same long soft rest as arrive. No overshoot.
+    travel: Object.freeze([0.5, 0, 0.12, 1]),
   }),
 });
 // Motion wants mutable arrays for cubic-bezier easing.

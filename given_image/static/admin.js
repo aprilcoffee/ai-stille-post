@@ -1,4 +1,45 @@
-// Admin extras on top of chains.js.
+// Admin: start chains, release held images, close / reopen chains, hide steps.
+// The chain list is drawn here (plain rows, small images); the public archive (/chains) is the
+// journey in chains.js and has no admin controls.
+let lastSig = "";
+
+function adminChainRow(chain, n) {
+  const kids = chain._kids[n.id] || [];
+  return el("li", { class: `tline${n.hidden ? " is-hidden" : ""}`, id: `step-${n.id}` },
+    el("p", { class: "meta" }, n.kind === "seed" ? "seed" : `step ${n.depth}`, kids.length > 1 ? `, splits into ${kids.length}` : "",
+      el("br"), fmtTime(n.created_at)),
+    el("p", { class: "words" }, n.prompt || ""),
+    el("div", {},
+      el("a", { href: withToken(`/chains/${chain.id}/${n.id}`), target: "_blank" },
+        el("img", { src: withToken(`${n.url}?w=480`), loading: "lazy", alt: n.prompt || "Seed image" })),
+      n.kind === "seed" ? null : el("button", { class: "small quiet", type: "button", onclick: () => setHidden(chain, n, !n.hidden) },
+        n.hidden ? "Show" : "Hide")));
+}
+
+function adminChain(chain) {
+  chain._kids = childrenMap(chain.nodes);
+  const order = [];  // depth-first, oldest branch first
+  const walk = (id) => { const n = chain.nodes.find((x) => x.id === id); if (!n) return; order.push(n); (chain._kids[id] || []).forEach((k) => walk(k.id)); };
+  walk(chain.seed);
+  const steps = chain.nodes.length - 1;
+  return el("section", { class: "chain", id: `chain-${chain.id}` },
+    el("h2", {}, chain.title),
+    el("p", {}, `${steps} ${steps === 1 ? "step" : "steps"}, ${chain.leaves} ${chain.leaves === 1 ? "end" : "ends"}, ${chain.status}`),
+    adminChainControls(chain),
+    el("ol", {}, order.map((n) => adminChainRow(chain, n))));
+}
+
+async function loadChains() {
+  const data = await api("/api/archive");
+  const sig = JSON.stringify(data);
+  if (sig === lastSig) return;
+  lastSig = sig;
+  const y = scrollY;
+  const chains = data.chains.slice().sort((a, b) => (b.updated_at || 0) - (a.updated_at || 0));
+  document.getElementById("chains").replaceChildren(...chains.map(adminChain));
+  document.getElementById("empty").textContent = chains.length ? "" : "No chains yet.";
+  scrollTo(0, y);
+}
 
 function adminChainControls(chain) {
   const open = chain.status === "open";
@@ -50,8 +91,5 @@ document.getElementById("btn-clear").onclick = async () => {
 document.getElementById("export").href = withToken("/api/admin/export.zip");
 document.getElementById("screen-link").href = withToken("/screen");
 
-document.documentElement.style.setProperty("--node", "144px");
-document.getElementById("detail").addEventListener("click", (e) => { if (e.target.id === "detail") e.target.close(); });
-initAddresses();
 refresh();
 setInterval(refresh, 15000);

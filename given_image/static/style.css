@@ -2,8 +2,8 @@
    Three voices, three faces: what people write is set in a serif (Newsreader),
    what the machine reads or does in a monospace (IBM Plex Mono), and the
    interface, kept small and plain, in IBM Plex Sans. Ultramarine is reserved
-   for the machine's number at the moment of making (deciding stage); in the archive the
-   numbers are stone mono, and ultramarine marks only the turn's number.
+   for the machine's number at the moment of making (deciding stage); the archive shows no
+   machine number at all.
    Corners are square and buttons are plain blocks: this is a record, not a product. */
 :root {
   --paper: #fafaf8;
@@ -22,7 +22,6 @@
   /* spacing, 8px base */
   --s1: 8px; --s2: 16px; --s3: 24px; --s4: 32px; --s6: 48px; --s8: 64px;
 
-  --node: 132px;  /* chain thumbnail size, changed by the size toggle */
 
   /* motion, named by meaning; the same values are MOTION in common.js (change both).
      No springs, no overshoot, no bounce: every curve stays inside 0..1. */
@@ -35,6 +34,7 @@
   --e-arrive: cubic-bezier(0.16, 1, 0.3, 1);   /* expo-out-like: long soft rest */
   --e-cross: cubic-bezier(0.45, 0, 0.55, 1);   /* gentle in-out, opacity cross-fades */
   --e-leave: cubic-bezier(0.55, 0, 0.75, 0.4); /* holds, then lets go */
+  --e-travel: cubic-bezier(0.5, 0, 0.12, 1);   /* a long carried move: gather, decide, soft rest */
 }
 
 * { box-sizing: border-box; }
@@ -358,265 +358,128 @@ button:disabled { opacity: 0.35; cursor: default; }
   .stage.looking[data-words="long"] .writing textarea { font-size: 20px; }
 }
 
-/* ---------- chains view ----------
-   Read view: each chain is a thread read top to bottom. The margin (chain-head) holds the seed
-   pinned small, the title and the ruler (the chain's drift from the seed, one tick per step);
-   it stays in view while the thread scrolls past, so every image is seen against where the
-   chain began and the whole chain is seen at once. Each line of the thread:
-   [step · similarity] [the words, whole] [the image they made]. The images form one column
-   at a common left edge, so they can be compared down the page; at large sizes that column
-   grows (the words keep their measure). Human words are never clamped or masked here. */
-.chains-page { padding: 0 var(--s4) var(--s8); max-width: 1880px; margin: 0 auto; }
-.chains-intro {
-  padding: var(--s3) 0 var(--s4); border-bottom: 1px solid var(--hairline);
-  display: grid; gap: var(--s2);
-}
-.chains-intro p { font-size: 15px; line-height: 1.55; color: var(--stone); max-width: 62ch; margin: 0; }
-.chains-tools { display: flex; justify-content: space-between; align-items: baseline; gap: var(--s2) var(--s4); flex-wrap: wrap; font-size: var(--t-s); color: var(--stone); margin-top: var(--s1); }
-.chain-list { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: var(--s1) var(--s3); }
-.chain-list a { color: var(--stone); text-decoration: none; }
-.chain-list a:hover { color: var(--ink); text-decoration: underline; }
-/* the view switch is two words, not a control panel */
-.page-foot { margin: var(--s6) 0 0; font-size: var(--t-xs); color: var(--stone); }
+/* (shared, kept from the old chains section: the front page's act at 1600 and up) */
+@media (min-width: 1600px) { #btn-submit { font-size: 18px; padding: 18px 30px; } }
 
-.chain {
-  --margin: 160px;
-  display: grid; grid-template-columns: var(--margin) minmax(0, 1fr); gap: var(--s3) var(--s6);
-  padding: var(--s4) 0 var(--s6); border-bottom: 1px solid var(--hairline);
+/* ---------- archive: the journey (/chains) ----------
+   One endless horizontal line in the act's order: image -> the words someone wrote about it ->
+   the image made from those words -> ... (ui/ARCHIVE_PLAN.md). Nothing here measures: no number,
+   no ruler, no count. The DOM contract is in templates/chains.html.
+   Sizes: images 62vh (66vh from 1600 wide; phone at most 52vh and 100vw - 48px, so the next
+   thing always peeks in); words Newsreader 24/1.45 (28 from 1600, 20 on a phone) on a 33ch
+   measure, in columns as tall as the images (phone 56vh) that grow to the right, never clamped.
+   Gaps: --gap-in before the words, --gap-out after, so the words sit with the image they made.
+   Quiet text is --quiet (5.1:1 on paper), not --stone (3.3:1), because it is read. */
+.journey-page { overflow: hidden; height: 100vh; height: 100svh; overscroll-behavior: none; }
+.journey-page .bar { position: relative; z-index: 2; }
+.journey {
+  --img-h: 62vh;
+  --img-wmax: 100vw;
+  --col-h: 62vh;
+  --measure: 33ch;
+  --words: 24px;
+  --gap-in: 8vw;
+  --gap-out: 4vw;
+  --seam-w: max(30vw, 280px);
+  --quiet: #6b6b65;
+  position: fixed; inset: 0; z-index: 1;
 }
-.chain-head .head-inner { position: sticky; top: var(--s3); display: grid; gap: var(--s2); justify-items: start; }
-/* the margin never runs past the screen: the ruler gives up height so its legend stays in view */
-@media (min-width: 721px) {
-  .chain-head .head-inner { display: flex; flex-direction: column; align-items: flex-start; max-height: calc(100vh - 2 * var(--s3)); }
-  .chain-head .head-inner > * { flex: none; }
-  .chain-head .head-inner > .ruler-fig { flex: 0 1 auto; min-height: 0; display: flex; flex-direction: column; }
-  .ruler-fig > .ruler { flex: 0 1 auto; min-height: 64px; }
-  .ruler-fig > .ruler-legend { flex: none; }
+.j-view { position: absolute; inset: 0; overflow: hidden; touch-action: none; cursor: default; }
+.j-view:focus-visible { outline: none; }
+.j-track { position: absolute; top: 0; bottom: 0; left: 0; width: 0; will-change: transform; }
+/* every item fills the track's height and centres its content on the line */
+.j-track > * { position: absolute; top: 0; bottom: 0; display: flex; align-items: center; }
+
+/* an image: its own shape, no frame, no caption; the hairline ground only until it has loaded */
+.j-img { all: unset; position: absolute; top: 0; bottom: 0; display: flex; align-items: center; cursor: pointer; }
+.j-img img {
+  height: auto; aspect-ratio: var(--ar, 1.75);
+  width: min(calc(var(--img-h) * var(--ar, 1.75)), var(--img-wmax));
+  background: var(--hairline); user-select: none; -webkit-user-drag: none;
 }
-.chain-head h2 { font: 400 var(--t-xl)/1.2 var(--serif); margin: 0 0 4px; }
-.chain-head p { margin: 0; font-size: var(--t-xs); color: var(--stone); }
-.chain-head .seed-pin { width: 96px; height: 96px; object-fit: cover; background: var(--hairline); }
-.chain-head .admin { display: grid; gap: var(--s1); justify-items: start; }
-.chain.closed .chain-head h2 { color: var(--stone); }
-.chain-head .to-end a { color: var(--stone); font-size: var(--t-xs); }
+.j-img:focus-visible { outline: none; }
+.j-img:focus-visible img { outline: 2px solid var(--ink); outline-offset: 4px; }
 
-/* the ruler: hairlines only. No axis, no grid, no fill. The svg is stretched to the height
-   the margin can give, so the whole chain is in view; strokes keep 1px whatever the stretch. */
-.ruler-fig { margin: var(--s1) 0 0; width: 100%; }
-.ruler { position: relative; width: calc(132px + 14px); margin-left: -14px;
-         height: clamp(64px, calc(var(--steps) * 11px), calc(100vh - 330px)); }
-.ruler svg, .ruler-strip svg { display: block; width: 100%; height: 100%; overflow: visible; }
-.ruler line, .ruler path, .ruler-strip line { vector-effect: non-scaling-stroke; fill: none; shape-rendering: crispEdges; }
-.r-base { stroke: var(--hairline); stroke-width: 1; }
-.r-tick { stroke: var(--stone); stroke-width: 1; }
-.r-tick.is-turn { stroke: var(--ink); }
-/* the drift drawn as one line (the coastline of drift): stone, the stretch into the turn in ink */
-.ruler polyline, .ruler-strip polyline { vector-effect: non-scaling-stroke; fill: none; stroke-linejoin: round; }
-.r-drift { stroke: var(--stone); stroke-width: 1; }
-.r-drift.is-turn { stroke: var(--ink); stroke-width: 1.5; }
-.r-lock { stroke: var(--ink); stroke-width: 1; }
-/* the turn: a notch cut into the left of the baseline */
-.r-notch { position: absolute; width: 0; height: 0; transform: translate(-6px, -3.5px);
-           border-style: solid; border-width: 3.5px 0 3.5px 5px; border-color: transparent transparent transparent var(--ink); }
-/* the step being read: one short ink rule across the column, set by markRuler() */
-.ruler .r-now { position: absolute; width: 12px; height: 0; border-top: 1.5px solid var(--ink); transform: translateY(-0.75px); }
-.ruler-strip { display: none; }
-/* the ticks as links (the chain's table of contents): invisible hit rows over the ticks; the
-   focused one shows a ring, the hovered one darkens its row */
-.r-links { list-style: none; margin: 0; padding: 0; position: absolute; inset: 0; }
-.r-links li { display: contents; }
-.r-link { position: absolute; display: block; }
-.r-link:hover { background: rgba(20, 20, 18, 0.05); }
-.r-link:focus-visible { outline: 1.5px solid var(--ink); outline-offset: 0; }
-.ruler-strip .r-link { top: -8px; bottom: -6px; }
-.ruler-legend { margin-top: var(--s1); font: 400 10.5px/1.45 var(--mono); color: var(--stone); letter-spacing: 0.01em; display: grid; gap: 2px; }
-.ruler-legend .legend-2 { color: #a9a9a2; }
-.ruler-fig.unmeasured .ruler { display: none; }
-
-/* the thread */
-.thread { list-style: none; margin: 0; padding: 0; }
-.tline {
-  --pic: calc(220px * var(--k, 1));
-  display: grid; grid-template-columns: 7.5em minmax(0, 32em) minmax(var(--pic), 1fr); gap: 0 var(--s4);
-  align-items: start; padding: var(--s3) 0; border-top: 1px solid var(--hairline); position: relative;
+/* the words: human voice, whole, selectable. The slot's padding is the gaps; .j-text is one
+   column wide and grows further columns to the right (its scrollWidth is the true width). */
+.j-words { padding: 0 var(--gap-out) 0 var(--gap-in); }
+/* The column height is fixed (max-height), so a long description overflows into further columns
+   to the right. chains.js measures once on mount: --cols = round(scrollWidth / (measure + gap)),
+   set on the slot; the text then takes exactly that many columns, balanced, so 18 lines on a
+   16-line column are 9 + 9, not 16 + a lone 2. */
+.j-text {
+  --col-gap: 1.5em;
+  margin: 0; max-height: var(--col-h);
+  width: calc(var(--cols, 1) * var(--measure) + (var(--cols, 1) - 1) * var(--col-gap));
+  column-width: var(--measure); column-count: var(--cols, auto); column-gap: var(--col-gap); column-fill: balance;
+  font: 400 var(--words)/1.45 var(--serif); color: var(--ink); letter-spacing: -0.003em;
+  overflow-wrap: break-word; hyphens: manual; text-wrap: pretty; user-select: text; cursor: text;
 }
-.tline:first-child { border-top: none; padding-top: 0; }
-.tline .meta { grid-column: 1; white-space: nowrap; margin: 5px 0 0; font: 400 var(--t-xs)/1.4 var(--mono); color: var(--stone); font-variant-numeric: tabular-nums; }
-.tline .words { grid-column: 2; margin: 0; font: 400 20px/1.5 var(--serif); color: var(--ink); overflow-wrap: anywhere; }
-.tline .next-words { font: 400 var(--t-s)/1.5 var(--sans); color: var(--stone); }
-.tline .pic { grid-column: 3; width: 100%; max-width: var(--pic-max, 340px); }
-.tline.end .pic { max-width: var(--end-max, 420px); }
-.tline .pic button.thumb { all: unset; cursor: zoom-in; display: block; width: 100%; }  /* a button shrinks to its content unless told */
-.tline .pic button.thumb:focus-visible { outline: 2px solid var(--ink); outline-offset: 3px; }
-/* until an image loads it holds the demo's usual format, so lazy loading does not move the page */
-.tline .pic img { width: 100%; height: auto; aspect-ratio: auto 1344 / 768; background: var(--hairline); }
-.tline .admin { grid-column: 2; margin-top: var(--s1); }
-.tline.is-hidden .pic img { opacity: 0.15; }
-.tline .waiting { width: 60%; aspect-ratio: 16 / 9; }
-/* the seed line: only the image, at the head of the image column, with a one-line mono label */
-.tline.seed .seed-label { margin: var(--s1) 0 0; font: 400 var(--t-xs)/1.4 var(--mono); color: var(--stone); }
-.thread-branch { margin-top: var(--s4); padding-top: var(--s3); border-top: 1px solid var(--stone); }
-.branch-head { display: flex; gap: var(--s2); align-items: center; margin: 0 0 var(--s3); font-size: var(--t-s); color: var(--stone); }
-.branch-head img { width: 48px; height: 48px; object-fit: cover; }
-/* the machine's number, in the archive, is a stone mono figure; only the turn's is ultramarine */
-.tline .meta .num { color: var(--stone); }
-.tline.turn > .meta .num { color: var(--machine); }
-/* the turn: a notch in the left margin of the line, the same mark as on the ruler */
-.tline.turn::before { content: ""; position: absolute; left: -20px; top: calc(var(--s3) + 9px);
-  border-style: solid; border-width: 4px 0 4px 6px; border-color: transparent transparent transparent var(--ink); }
-.tline.turn:first-child::before { top: 9px; }
 
-/* 1280-1599: words 20px on 32em; image column 220-340px. 1600 and up: the image column grows,
-   so two images seen one above the other can be compared; the words keep their measure. */
+/* the seam between chains: a page-colour gap with the new chain's title, small; the bridge word
+   (one of the words just read) alone in Newsreader italic; or, at a fork, "the line splits here" */
+.j-seam { width: var(--seam-w); justify-content: center; }
+.j-seam-in { display: grid; gap: var(--s1); justify-items: start; max-width: calc(var(--seam-w) - 2 * var(--s3)); }
+/* the word (or the fork) is what carried you across, so it stands first; the place is named under it */
+.j-seam-word, .j-seam-fork { order: -1; }
+.j-seam p { margin: 0; }
+.j-seam-title { font: 400 var(--t-s)/1.45 var(--sans); color: var(--quiet); }
+.j-seam-word { font: italic 400 var(--words)/1.2 var(--serif); color: var(--ink); }
+.j-seam-fork { font: 400 var(--t-m)/1.45 var(--sans); color: var(--ink); }
+
+/* the end of a chain, in the words slot, in the interface voice */
+.j-end { padding: 0 var(--gap-out) 0 var(--gap-in); }
+.j-end-in { width: min(var(--measure), 26em); display: grid; gap: var(--s1); font: 400 18px/1.5 var(--sans); color: var(--ink); }
+.j-end-in p { margin: 0; text-wrap: pretty; }
+.j-end-in p + p { color: var(--quiet); }
+
+/* the arrival instruction: one line, interface voice, gone after the first travel */
+.j-hint {
+  position: absolute; z-index: 2; left: var(--s4); top: 64px; margin: 0;
+  font: 400 var(--t-s)/1.45 var(--sans); color: var(--quiet); pointer-events: none;
+  transition: opacity var(--m-settle) var(--e-cross);
+}
+.j-hint.gone { opacity: 0; }
+.j-hint .touch { display: none; }
+@media (pointer: coarse) { .j-hint .fine { display: none; } .j-hint .touch { display: inline; } }
+
+/* where you are: one quiet line, bottom-left; "Copy link" bottom-right */
+.j-foot {
+  position: absolute; z-index: 2; left: 0; right: 0; bottom: 0;
+  display: flex; justify-content: space-between; align-items: baseline; gap: var(--s3);
+  padding: var(--s2) var(--s4) max(var(--s3), env(safe-area-inset-bottom));
+  pointer-events: none;
+}
+.j-where { margin: 0; font: 400 13px/1.6 var(--sans); color: var(--quiet); min-width: 0; font-variant-numeric: tabular-nums; }
+.j-where span { display: inline-block; white-space: nowrap; margin-right: 2.2em; }
+.j-where span:last-child { margin-right: 0; }
+.j-copy { pointer-events: auto; font-size: 13px; color: var(--quiet); padding: 6px 0; flex: none; }
+.j-copy:hover { color: var(--ink); }
+
 @media (min-width: 1600px) {
-  .chains-page { max-width: 1760px; }
-  .chain { --margin: 176px; }
-  .ruler { height: clamp(64px, calc(var(--steps) * 13px), calc(100vh - 330px)); }
-  .tline { grid-template-columns: 8em minmax(0, 34em) minmax(360px, 1fr); gap: 0 var(--s6); --pic-max: 640px; --end-max: 720px; }
-  .tline .words { font-size: 22px; }
-  .tline.turn::before { left: -28px; }
+  .journey { --img-h: 66vh; --col-h: 66vh; --words: 28px; --measure: 32ch; }
+  .j-end-in { font-size: 20px; }
+  .j-hint { top: 72px; }
 }
-@media (max-width: 1100px) {
-  .tline { grid-template-columns: 7.5em minmax(0, 1fr) minmax(200px, 30%); gap: 0 var(--s3); }
-  .tline .pic { --pic-max: 260px; }
+/* phone: the image at most 52vh tall and 100vw - 64px wide (within the 100vw - 48px cap), the words
+   on the same width: an item resting 16px from the left leaves ~28px of the next one in view */
+@media (max-width: 600px) {
+  .journey {
+    --img-h: 52vh; --img-wmax: calc(100vw - 64px); --col-h: 56vh;
+    --words: 20px; --measure: calc(100vw - 64px);
+    --gap-in: 20px; --gap-out: 16px; --seam-w: 64vw;
+  }
+  .j-text { --col-gap: 24px; }
+  .j-end-in { width: calc(100vw - 64px); font-size: 17px; }
+  .j-hint { left: var(--s2); top: 52px; }
+  .j-foot { padding: var(--s1) var(--s2) max(var(--s2), env(safe-area-inset-bottom)); }
+  .j-where span { margin-right: 1.4em; }
+  /* host: two lines reserved, filled from the top, so ", one of N paths" wrapping never moves the line */
+  .j-where { display: flex; flex-wrap: wrap; align-content: flex-start; min-height: 3.2em; }
 }
-@media (max-width: 720px) {
-  .chains-page { padding: 0 var(--s2) var(--s6); }
-  .chain { grid-template-columns: 1fr; gap: var(--s2); padding-top: var(--s3); }
-  /* on a phone the margin becomes a thin band that stays at the top: the seed, small, the title,
-     and the ruler lying down as a strip of upright ticks */
-  .chain-head { position: sticky; top: 0; z-index: 2; background: var(--paper); padding: var(--s1) 0; border-bottom: 1px solid var(--hairline); }
-  .chain-head .head-inner { position: static; grid-template-columns: 48px minmax(0, 1fr); align-items: center; gap: 0 var(--s2); }
-  .chain-head .head-inner > div:not(.admin) { display: flex; align-items: baseline; gap: var(--s2); min-width: 0; }
-  .chain-head .head-inner > div > p:not(.to-end) { display: none; }
-  .chain-head .seed-pin { width: 48px; height: 48px; grid-row: span 2; }
-  .chain-head h2 { font-size: 18px; margin: 0; white-space: nowrap; }
-  .ruler-fig { grid-column: 2; margin: 2px 0 0; }
-  .ruler { display: none; }
-  .ruler-strip { display: block; position: relative; height: 13px; width: 100%; }
-  .ruler-strip .r-now { position: absolute; height: 5px; width: 0; border-left: 1.5px solid var(--ink); transform: translateX(-0.75px); }
-  .ruler-legend { margin-top: 3px; font-size: 9.5px; }
-  .ruler-legend .legend-2 { display: none; }
-  .ruler-fig.unmeasured .ruler-strip { display: none; }
-  .chain-head .admin { grid-column: 1 / -1; }
-  .tline { grid-template-columns: 1fr; gap: var(--s1); }
-  .tline .meta, .tline .words, .tline .pic, .tline .admin { grid-column: 1; }
-  .tline .words { font-size: 18px; }
-  .tline .pic, .tline.end .pic { max-width: none; margin-top: var(--s1); }
-  .tline.turn::before { left: -14px; top: calc(var(--s3) + 5px); }
-}
-
-/* Images only: the old horizontal tree, small, opening at the seed */
-
-/* a run of steps goes left to right; a split stacks its branches */
-.branch { display: flex; align-items: flex-start; }
-.fork { display: flex; flex-direction: column; gap: var(--s2); border-left: 1px solid var(--stone); padding-left: var(--s2); }
-.step { --w: calc(var(--node) * var(--k, 1)); flex: 0 0 var(--w); width: var(--w); }
-.step.seed { --w: calc(var(--node) * var(--k, 1) * 0.7); }
-.step.end { --w: calc(var(--node) * var(--k, 1) * 1.6); }
-@media (min-width: 1600px) {
-  :root { --k: 1.4; }
-  #btn-submit { font-size: 18px; padding: 18px 30px; }
-}
-.step + .branch, .step + .fork, .step + .waiting { margin-left: var(--s3); position: relative; }
-.step + .branch::before, .step + .fork::before, .step + .waiting::before {
-  content: ""; position: absolute; top: calc(var(--node) * var(--k, 1) * 0.35); left: calc(-1 * var(--s3)); width: var(--s3);
-  border-top: 1px solid var(--stone);
-}
-.step button.thumb { all: unset; cursor: zoom-in; display: block; }
-.step img { width: var(--w); height: var(--w); object-fit: cover; background: var(--hairline); }
-.step.is-hidden img { opacity: 0.15; }
-.step .words { display: none; }
-.waiting {
-  flex: 0 0 auto; height: calc(var(--node) * var(--k, 1) * 0.7); width: calc(var(--node) * var(--k, 1) * 0.7);
-  border: 1px dashed var(--hairline); display: flex; align-items: center; justify-content: center;
-  text-align: center; font-size: 11px; line-height: 1.3; color: var(--stone); padding: 4px;
-}
-
-/* ---------- one step (detail) ----------
-   An address, not a lightbox: a bar with where you are and the walk along the chain, then the
-   step in the order of the act: the image this person was given | the words they wrote | the
-   image their words made. Both images at the same size, the words between them at reading size;
-   on a phone the three stack in the same order. */
-dialog.detail { border: none; padding: 0; width: 100vw; height: 100vh; max-width: none; max-height: none; margin: 0; background: var(--paper); color: var(--ink); overflow: auto; }
-dialog.detail::backdrop { background: var(--paper); }
-.detail-bar {
-  position: sticky; top: 0; z-index: 1; background: var(--paper);
-  display: flex; justify-content: space-between; align-items: baseline; flex-wrap: wrap; gap: var(--s1) var(--s3);
-  padding: var(--s2) var(--s4); border-bottom: 1px solid var(--hairline); font-size: var(--t-s);
-}
-.detail-bar .where { margin: 0; color: var(--stone); }
-.detail-bar .where:focus { outline: none; }
-.detail-bar .d-step { color: var(--ink); }
-.detail-bar .d-addr { margin-left: var(--s2); font: 400 var(--t-xs)/1 var(--mono); color: var(--stone); text-decoration: none; border: none; }
-.detail-bar .d-addr:hover { text-decoration: underline; }
-.d-nav { display: flex; gap: var(--s3); align-items: baseline; }
-.d-nav .link { font-size: var(--t-s); padding: 6px 0; }
-.d-nav .link[disabled] { opacity: 1; text-decoration: none; color: var(--stone); }
-.d-nav .detail-close { color: var(--ink); }
-.detail-body {
-  --img: min(56vh, 600px);
-  max-width: 1800px; margin: 0 auto; padding: var(--s4) var(--s4) var(--s6);
-  min-height: calc(100vh - 56px); align-content: center;
-  display: grid; grid-template-columns: minmax(0, 1fr) minmax(16em, 22em) minmax(0, 1fr); gap: var(--s4) var(--s6); align-items: start;
-}
-.detail-body.is-seed { grid-template-columns: minmax(16em, 22em) minmax(0, 1fr); max-width: 1200px; }
-.d-fig { margin: 0; }
-.d-fig img { width: 100%; height: auto; max-height: var(--img); object-fit: contain; object-position: left top; }
-.d-fig figcaption { margin-top: var(--s1); font: 400 var(--t-xs)/1.4 var(--mono); color: var(--stone); }
-.d-text { display: grid; gap: var(--s3); align-content: start; }
-.detail-body blockquote { margin: 0; font: 400 clamp(22px, 1.45vw, 28px)/1.4 var(--serif); letter-spacing: -0.005em; overflow-wrap: anywhere; }
-.detail-body.long blockquote { font-size: clamp(20px, 1.25vw, 24px); }
-.detail-body .seed-note { font: 400 var(--t-m)/1.5 var(--sans); color: var(--stone); }
-.d-meta { font: 400 var(--t-xs)/1.5 var(--mono); color: var(--stone); margin: 0; display: grid; gap: 2px; }
-.d-meta .rating-value, .d-meta .num { color: var(--stone); margin-right: 0.6em; font-variant-numeric: tabular-nums; }
-.d-branches { font-size: var(--t-s); color: var(--stone); margin: 0; }
-@media (min-width: 1600px) { .detail-body { grid-template-columns: minmax(0, 1fr) minmax(18em, 24em) minmax(0, 1fr); --img: min(64vh, 720px); } }
-@media (max-width: 960px) {
-  .detail-body, .detail-body.is-seed { grid-template-columns: minmax(0, 1fr); gap: var(--s3); max-width: 720px; min-height: 0; align-content: start; }
-  .detail-body .d-fig img { max-height: none; }
-}
-@media (max-width: 720px) {
-  .detail-bar { padding: var(--s1) var(--s2); }
-  .detail-bar .d-addr { display: none; }
-  .d-nav { width: 100%; justify-content: space-between; }
-  .detail-body { padding: var(--s2) var(--s2) var(--s6); gap: var(--s2); min-height: 0; align-content: start; }
-  .detail-body blockquote, .detail-body.long blockquote { font-size: 20px; }
-}
-
-/* ---------- lock band and turn ----------
-   A lock is one line of the thread, set like a printed run: the range in mono, the first and
-   last words whole at reading size, the images as a deck the size of one step's image (cards
-   offset 4px, square, no shadows). A hairline bracket in the left margin spans the band; opened,
-   the N lines are indented under it at normal size. */
-.tline.lock { grid-template-areas: "meta summary deck" "meta toggle deck" "steps steps steps"; }
-.tline.lock > .meta { grid-area: meta; display: grid; gap: 4px; white-space: normal; }
-.tline.lock .range { color: var(--ink); }
-.tline.lock .lock-measure { color: var(--stone); font-size: 11px; }
-.tline.lock::after { content: ""; position: absolute; left: -16px; top: var(--s3); bottom: var(--s3); width: 5px;
-  border: 1px solid var(--ink); border-right: none; }
-.tline.lock:first-child::after { top: 0; }
-.lock-summary { grid-area: summary; display: grid; gap: var(--s1); }
-.lock-label { margin: 0; font: 400 var(--t-xs)/1.4 var(--mono); color: var(--stone); }
-.lock-summary .words { grid-column: auto; }
-.lock-gap { margin: 0; font: 400 20px/1 var(--serif); color: var(--stone); }
-.lock-toggle { grid-area: toggle; justify-self: start; font-size: var(--t-s); margin-top: var(--s2); }
-.tline.lock .deck { grid-area: deck; position: relative; padding: 0 calc((var(--n) - 1) * 4px) calc((var(--n) - 1) * 4px) 0; }
-.tline.lock .deck img { display: block; width: 100%; height: auto; aspect-ratio: auto 1344 / 768; outline: 1px solid var(--paper); }
-.tline.lock .deck img:not(:first-child) { position: absolute; left: calc(var(--i) * 4px); top: calc(var(--i) * 4px); width: calc(100% - (var(--n) - 1) * 4px); }
-.tline.lock > .lock-steps { grid-area: steps; margin-top: var(--s3); padding-left: var(--s3); }
-.tline.lock > .lock-steps > .tline { padding-left: 0; }
-.tline.lock.is-open .lock-summary, .tline.lock.is-open .deck { display: none; }
-.tline.lock.is-open { grid-template-areas: "meta toggle toggle" "steps steps steps"; }
-.tline.lock.is-open > .lock-toggle { margin-top: 0; }
-.tline .meta .addr { color: inherit; text-decoration: none; }
-.tline .meta .addr:hover { text-decoration: underline; }
-@media (max-width: 720px) {
-  .tline.lock, .tline.lock.is-open { grid-template-areas: "meta" "summary" "deck" "toggle" "steps"; }
-  .tline.lock::after { left: -10px; }
-  .tline.lock > .lock-steps { padding-left: var(--s1); }
-  .tline.lock .deck { margin-top: var(--s1); }
-}
+/* motion: a tap on an image is answered by the road ahead leaving (chains.js), not by a grey flash */
+.j-img { -webkit-tap-highlight-color: transparent; }
+@media (prefers-reduced-motion: reduce) { .j-hint { transition: none; } }
 
 /* ---------- admin ---------- */
 .admin-page { padding: 0 var(--s4) var(--s8); }
@@ -624,6 +487,18 @@ dialog.detail::backdrop { background: var(--paper); }
 .panel h2 { font: 400 var(--t-l)/1.25 var(--serif); margin: 0; }
 .panel form { display: flex; gap: var(--s2); flex-wrap: wrap; align-items: center; }
 .panel input[type=text] { font: inherit; padding: 10px 12px; border: 1px solid var(--hairline); background: #fff; min-width: 280px; }
+/* the admin's chain list (drawn by admin.js): plain rows, small images, so
+   the close / hide controls stay usable now that the archive's reading styles are gone */
+.admin-page .chain { border-top: 1px solid var(--hairline); padding: var(--s3) 0; display: grid; gap: var(--s2); }
+.admin-page .chain h2 { font: 400 var(--t-l)/1.25 var(--serif); margin: 0; }
+.admin-page .chain p, .admin-page .meta { font-size: var(--t-xs); color: var(--stone); margin: 0; }
+.admin-page ul, .admin-page ol { list-style: none; margin: 0; padding: 0; }
+.admin-page .tline { display: grid; grid-template-columns: 7em minmax(0, 36em) 160px; gap: var(--s2); align-items: start; padding: var(--s1) 0; border-top: 1px solid var(--hairline); }
+.admin-page .tline .words { margin: 0; font: 400 var(--t-m)/1.45 var(--serif); }
+.admin-page img { width: 160px; max-width: 160px; height: auto; }
+.admin-page .chain-head img, .admin-page svg, .admin-page .ruler-fig { display: none; }
+.admin-page button.thumb { all: unset; cursor: pointer; display: block; }
+.admin-page .is-hidden img { opacity: 0.15; }
 
 /* ---------- installation screen ----------
    Full-bleed black. One image at a time, as large as the screen allows (contain, never cropped).
