@@ -257,7 +257,11 @@
     if (it.under) return rest(it.under);
     if (it.kind === "img" && S.g.stack) return Math.round(it.x - m);
     if (it.kind === "img") {
-      const x = Math.round(it.x - Math.max(m, Math.min(vw / 3, 0.8 * vw - it.w - gapIn)));
+      // (polish) at rest on an image, its words are whole in view when the two fit side by side
+      const nw = S.items[S.items.indexOf(it) + 1];
+      const lead = nw && nw.kind === "words" && nw.textW && it.w + gapIn + nw.textW + 2 * m <= vw
+        ? vw - m - nw.textW - gapIn - it.w : 0.8 * vw - it.w - gapIn;
+      const x = Math.round(it.x - Math.max(m, Math.min(vw / 3, lead)));
       // the last image before a chain's end: the end's sentence is whole in view, or not yet in it
       // (never "This is where Seed 39" cut at the edge); words after an image may peek, an end may not
       const nx = S.items[S.items.indexOf(it) + 1];

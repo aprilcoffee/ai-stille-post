@@ -103,7 +103,9 @@ button:disabled { opacity: 0.35; cursor: default; }
 
 /* receive / tell */
 .stage.looking {
-  grid-template-columns: minmax(0, 1fr); justify-items: center;
+  /* (polish) one column as wide as the image, centred; the image, the rules and the line to write
+     on share its left edge */
+  grid-template-columns: fit-content(100%); justify-content: center; justify-items: start;
   grid-template-areas: "given" "words" "act" "other";
 }
 .stage.looking .new-block, .stage.looking .rating, .stage.looking #btn-submit, .stage.looking .tries { display: none; }
@@ -140,6 +142,8 @@ button:disabled { opacity: 0.35; cursor: default; }
 #btn-generate.link { color: var(--stone); font-weight: 400; font-size: var(--t-s); padding: 0; min-height: 0; text-underline-offset: 3px; }
 #btn-generate.link:hover { color: var(--ink); text-decoration-thickness: 1px; }
 .other { margin: var(--s2) 0 0; }
+.stage.looking .verdict { margin-top: var(--s1); }
+.stage.looking .other { margin-top: 0; }
 #btn-skip { font-size: var(--t-xs); }
 .row { display: flex; align-items: center; gap: var(--s2); flex-wrap: wrap; margin-top: var(--s3); }
 .row .spacer { flex: 1; }
@@ -165,8 +169,10 @@ button:disabled { opacity: 0.35; cursor: default; }
   --lab: 26px;
   display: grid; align-items: start;
   grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); column-gap: var(--pair-gap);
-  grid-template-rows: var(--lab) auto auto auto 1fr;
-  grid-template-areas: "lab-g lab-n" "given new" "words score" "words act" "words .";
+  /* (polish) the given image spans the right column's rows, so the reading and the act follow the
+     made image directly (no gap under a short made image); the words stand under the given image */
+  grid-template-rows: var(--lab) auto auto auto 1fr auto;
+  grid-template-areas: "lab-g lab-n" "given new" "given score" "given act" "given ." "words .";
   /* the boxes are the image's height at --pair-cap; a portrait image keeps a readable column */
   width: min(100%, max(calc(2 * var(--plate-w) + var(--pair-gap)), 880px), var(--pair-max));
   margin: 0 auto;
@@ -184,6 +190,12 @@ button:disabled { opacity: 0.35; cursor: default; }
   display: block; width: min(100%, calc(var(--pair-cap) * var(--given-r, 1))); max-width: 100%; height: auto;
   aspect-ratio: var(--given-r, 1); max-height: none;
   object-fit: contain; object-position: left top; background: transparent;
+}
+/* (polish) the made image in its own shape, inside the given image's box (never wider or taller),
+   so nothing invisible stands between it and the act */
+.stage.deciding #draft, .handover .yours {
+  aspect-ratio: auto; width: auto; height: auto;
+  max-width: min(100%, calc(var(--pair-cap) * var(--given-r, 1))); max-height: var(--pair-cap);
 }
 /* reading: the place the image will be put is the ground colour and nothing else: no frame, no
    text, no loop (the beat is said to screen readers by #announce) */
@@ -261,7 +273,7 @@ button:disabled { opacity: 0.35; cursor: default; }
   .given-page { padding: var(--s1) var(--s2) var(--s6); }
   /* receive: the image takes the width and about 55% of the height, so the first line of the
      words and the act are still above the fold */
-  .stage.looking { justify-items: stretch; }
+  .stage.looking { justify-items: stretch; grid-template-columns: minmax(0, 1fr); }
   .stage.looking .plate-given { width: auto; }
   .stage.looking .plate-given img { max-height: 55svh; }
   /* a wide image cannot fill 55svh without being cut, and it is never cut: the screen holds it in
@@ -299,7 +311,7 @@ button:disabled { opacity: 0.35; cursor: default; }
      the words stand at the same pixel on reading, deciding and done. "Goes on" is said by the
      closing. */
   .stage.making:is([data-format="landscape"], [data-format="square"]), .stage.deciding:is([data-format="landscape"], [data-format="square"]), #done:is([data-format="landscape"], [data-format="square"]) .handover {
-    grid-template-columns: minmax(0, 1fr); row-gap: 0; --pair-cap: 32svh;
+    grid-template-columns: minmax(0, 1fr); row-gap: 0; --pair-cap: 38svh;
     grid-template-rows: var(--lab) auto auto auto auto 1fr;
     grid-template-areas: "lab-g" "given" "words" "new" "score" "act";
   }
@@ -348,7 +360,7 @@ button:disabled { opacity: 0.35; cursor: default; }
 @media (min-width: 800px) {
   .stage.looking { --pair-cap: min(52vh, 560px); --pair-gap: var(--s6); --pair-max: 1200px; }
   .stage.looking .writing, .stage.looking .verdict, .stage.looking .other {
-    width: calc((min(100%, max(calc(2 * var(--pair-cap) * var(--given-r, 1) + var(--pair-gap)), 880px), var(--pair-max)) - var(--pair-gap)) / 2);
+    width: calc((min(100vw - 2 * var(--s4), max(calc(2 * var(--pair-cap) * var(--given-r, 1) + var(--pair-gap)), 880px), var(--pair-max)) - var(--pair-gap)) / 2);
   }
 }
 @media (min-width: 800px) and (max-width: 1024px) { .stage.looking { --pair-gap: var(--s3); --pair-cap: 42vh; } }
@@ -466,7 +478,10 @@ button:disabled { opacity: 0.35; cursor: default; }
 .j-copy { pointer-events: auto; font-size: 13px; color: var(--quiet); padding: 6px 0; flex: none; transition: opacity var(--m-settle) var(--e-cross); }
 .j-copy:hover { color: var(--ink); }
 
+/* (polish) a wide image is at most 58vw on a desktop, so on arrival the words after it are whole */
+@media (min-width: 900px) { .journey { --img-wmax: 56vw; } }
 @media (min-width: 1600px) {
+  .j-where, .j-copy { font-size: 16px; }
   /* the seam 24vw (461px at 1920): at 30vw it was a 576px field with one word in it, a hole */
   .journey { --img-h: 66vh; --col-h: 66vh; --words: 28px; --measure: 32ch; --seam-w: 24vw; }
   .j-end-in { font-size: 20px; }
@@ -605,7 +620,7 @@ html:has(body.screen), body.screen { background: #000; color: #f2f2ee; overflow:
    (screen.js drives the opacity of the image and the words; .fade is only the first state) */
 .screen-where {
   position: absolute; left: 3vw; bottom: 2.4vh; margin: 0;
-  font: 400 clamp(11px, 0.7vw, 26px)/1.4 var(--mono); letter-spacing: 0.02em; color: #7d7d77;  /* 5:1 on black */
+  font: 400 clamp(13px, 1.05vw, 36px)/1.4 var(--mono); letter-spacing: 0.02em; color: #8c8c86;  /* 6:1 on black; ~20px at 1920 */
 }
 #s-label:not(:empty)::after { content: " \00b7  "; }
 .fade { opacity: 0; }
