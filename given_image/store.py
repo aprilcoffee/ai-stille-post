@@ -1,4 +1,4 @@
-"""On-disk storage for The Given Image.
+"""On-disk storage for Ekphrasis Slide.
 
 Everything lives under DATA_DIR as plain files, so the archive stays readable
 without the app:

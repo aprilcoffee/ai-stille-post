@@ -1,4 +1,4 @@
-# The Given Image
+# Ekphrasis Slide
 
 A public, asynchronous web app built around one repeated act: **describing what you see**.
 
@@ -32,6 +32,12 @@ no groups: anyone can join at any time.
   one anyway. Both then submit onto the same image and the chain **splits into a
   tree**. The archive shows splits as stacked branches. Set
   `BRANCH_ON_CONFLICT=0` to keep chains strictly linear (people then wait).
+- **Private seeds.** A chain's seed can be kept private (a personal photo, for
+  example): only the first person given it ever sees it. The archive and `/screen`
+  start that chain at step 1, with the words someone wrote about an image the
+  reader never sees, and the server answers 404 to anyone else asking for the
+  seed image. Set it with `python server.py add-seed --private photo.jpg`, the
+  checkbox when uploading in `/admin`, or "Keep seed private" on an existing chain.
 - **Generations.** Each participant can generate up to 8 drafts per given image
   (`MAX_DRAFTS`), which caps API cost, then passes one on.
 - **Machine reading (SigLIP 2).** Every generation is scored by a multimodal
@@ -80,6 +86,7 @@ cache, or downloaded on first use). The terminal prints `[score] loaded ...`, or
 | `MAX_DRAFTS` | `8` | Generations per participant per given image. |
 | `BRANCH_ON_CONFLICT` | `1` | `0` = never split chains. |
 | `GENERATOR` | `stability` | `fake` for placeholder images. |
+| `FAKE_POOL` | — | With `GENERATOR=fake`: a folder of PNGs to return instead of placeholders (for demos). |
 | `STABILITY_MODEL` | `sd3.5-flash` | |
 | `SCORER` | `siglip2` | `off` to skip scoring, `fake` for made-up scores while testing. |
 | `EMBED_MODEL` | `google/siglip2-base-patch16-224` | Any SigLIP / SigLIP 2 checkpoint name or local folder, e.g. `google/siglip2-so400m-patch14-384` for a larger model. |

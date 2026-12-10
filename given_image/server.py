@@ -1,4 +1,4 @@
-"""The Given Image: a public, asynchronous image-telephone web app.
+"""Ekphrasis Slide: a public, asynchronous image-telephone web app.
 
 Pages
 -----
@@ -8,7 +8,9 @@ Pages
 /admin     add seed images, close/reopen chains, hide nodes, export
 
 Run:  python server.py            (port 5070, or $PORT)
-Seed: python server.py add-seed path/to/image.jpg [more images...]
+Seed: python server.py add-seed [--private] path/to/image.jpg [more images...]
+      --private: the seed is seen only by the first person given it; the archive and /screen
+      start at step 1.
 """
 from __future__ import annotations
 
@@ -17,7 +19,7 @@ import os
 import secrets
 import sys
 import zipfile
-from functools import wraps
+from functools import lru_cache, wraps
 from pathlib import Path
 
 from dotenv import load_dotenv
@@ -33,6 +35,7 @@ for env_path in (ROOT / ".env", ROOT.parent / ".env"):
 
 import embed_score  # noqa: E402  (reads env vars at import time)
 import generator  # noqa: E402
+from journey import ArchiveIndex  # noqa: E402
 from store import Store, now  # noqa: E402
 
 DATA_DIR = Path(os.environ.get("DATA_DIR", ROOT / "data"))
@@ -46,6 +49,8 @@ store = Store(
     max_drafts=int(os.environ.get("MAX_DRAFTS", 8)),
     branch_on_conflict=os.environ.get("BRANCH_ON_CONFLICT", "1") not in ("0", "false", "off"),
 )
+
+archive_ix = ArchiveIndex(store)  # the journey's in-memory index (journey.py)
 
 app = Flask(__name__, static_folder="static", template_folder="templates")
 app.config["MAX_CONTENT_LENGTH"] = 25 * 1024 * 1024
@@ -109,6 +114,10 @@ def public_node(chain: dict, n: dict, admin: bool) -> dict:
     out = {k: n.get(k) for k in ("id", "parent", "depth", "kind", "prompt",
                                   "scores", "created_at", "hidden", "note")}
     out["url"] = node_url(chain["id"], n["id"])
+    if n.get("kind") == "seed" and chain.get("seed_private"):
+        out["private"] = True  # the seed is not shown in the archive or on /screen
+        if not admin:
+            out["url"] = None
     if admin:
         out.update({k: n.get(k) for k in ("drafts_made", "seconds_spent", "author")})
     return out
@@ -148,6 +157,13 @@ def page_chains():
     return render_template("chains.html")
 
 
+@app.route("/chains/<cid>")
+@app.route("/chains/<cid>/<nid>")
+def page_chains_place(cid, nid=None):
+    """A place in the archive: the same page; chains.js reads the address from the path."""
+    return page_chains()
+
+
 @app.route("/archive")
 def page_archive_old():
     return redirect("/chains")
@@ -183,9 +199,52 @@ def img_node(cid, nid):
     given = mine and mine["chain"] == cid and mine["node"] == nid
     if not (given or ARCHIVE_PUBLIC or is_admin()):
         abort(404)
+    if chain.get("seed_private") and nid == chain["seed"] and not (given or is_admin()):
+        # a private seed is seen only by the person it is given to (also after they pass it on)
+        if not (pid and any(n.get("parent") == nid and n.get("author") == pid
+                            for n in chain["nodes"].values())):
+            abort(404)
     if nid not in store.visible_nodes(chain) and not is_admin():
         abort(404)
-    return send_file(store.node_image(cid, nid), mimetype="image/png")
+    path = store.node_image(cid, nid)
+    w = request.args.get("w", type=int)
+    if w in JPEG_WIDTHS:  # the journey: a JPEG copy, cached on disk (it never loads the full PNG)
+        return send_file(_jpeg(cid, nid, path, w), mimetype="image/jpeg", max_age=86400)
+    if w in THUMB_WIDTHS:  # additive: a smaller copy (the archive measures images at 96px wide)
+        return send_file(io.BytesIO(_thumb(str(path), path.stat().st_mtime, w)), mimetype="image/png",
+                         max_age=86400)
+    return send_file(path, mimetype="image/png")
+
+
+THUMB_WIDTHS = (96,)
+JPEG_WIDTHS = (480, 960, 1440)
+
+
+def _jpeg(cid: str, nid: str, src: Path, w: int) -> Path:
+    """DATA_DIR/thumbs/<cid>/<nid>-<w>.jpg, made once (q82, never wider than the original)."""
+    out = DATA_DIR / "thumbs" / cid / f"{nid}-{w}.jpg"
+    try:
+        if out.stat().st_mtime >= src.stat().st_mtime:
+            return out
+    except FileNotFoundError:
+        pass
+    out.parent.mkdir(parents=True, exist_ok=True)
+    img = Image.open(src).convert("RGB")
+    if img.width > w:
+        img = img.resize((w, max(1, round(img.height * w / img.width))), Image.LANCZOS)
+    tmp = out.with_name(f"{out.stem}.{secrets.token_hex(4)}.tmp")
+    img.save(tmp, "JPEG", quality=82, optimize=True, progressive=True)
+    os.replace(tmp, out)
+    return out
+
+
+@lru_cache(maxsize=1024)
+def _thumb(path: str, mtime: float, w: int) -> bytes:
+    img = Image.open(path).convert("RGB")
+    img = img.resize((w, max(1, round(img.height * w / img.width))), Image.LANCZOS)
+    buf = io.BytesIO()
+    img.save(buf, "PNG")
+    return buf.getvalue()
 
 
 @app.get("/draft/<did>.png")
@@ -232,7 +291,13 @@ def api_generate():
         abort(502, str(e))
     try:
         given_png = store.node_image(x["chain"], x["node"]).read_bytes()
-        scores = embed_score.score(prompt, png, given_png)
+        # to_seed (additive): similarity of the new image to the chain's seed image
+        chain = store.load_chain(x["chain"])
+        seed_id = chain and chain.get("seed")
+        seed_png = (given_png if seed_id == x["node"]
+                    else store.node_image(x["chain"], seed_id).read_bytes()) if seed_id else None
+        scores = embed_score.score(prompt, png, given_png, seed_png=seed_png,
+                                   seed_key=f"{x['chain']}/{seed_id}" if seed_id else None)
     except Exception as e:
         print(f"[score] failed: {e}")
         scores = None
@@ -266,10 +331,61 @@ def api_archive():
             "id": c["id"], "title": c["title"], "status": c["status"],
             "created_at": c["created_at"], "updated_at": c.get("updated_at"),
             "seed": c["seed"],
+            "seed_private": bool(c.get("seed_private")),
             "nodes": [public_node(c, n, admin) for n in nodes.values()],
             "leaves": len(store.leaves(c)),
         })
     return jsonify({"chains": out})
+
+
+# ------------------------------------------------------------- journey API
+# The archive as one endless line (journey.py, ui/ARCHIVE_PLAN.md 2.8). Additive: /api/archive
+# stays as it was for /screen and /admin.
+def _archive_open():
+    if not (ARCHIVE_PUBLIC or is_admin()):
+        abort(404)
+
+
+def _live_ends() -> set:
+    """(chain, node) pairs given to someone right now (a live lease). No identity leaves here."""
+    return {(x["chain"], x["node"]) for x in store.assignments().values()}
+
+
+@app.get("/api/archive/random")
+def api_archive_random():
+    _archive_open()
+    place = archive_ix.random_place()
+    if not place:
+        abort(404, "The archive is empty.")
+    return jsonify(place)
+
+
+@app.get("/api/journey/elsewhere")
+def api_journey_elsewhere():
+    _archive_open()
+    seen = [s for s in (request.args.get("seen") or "").split(",") if s][-1000:]
+    forks = {s for s in (request.args.get("forks") or "").split(",") if s}
+    out = archive_ix.elsewhere(request.args.get("cid", ""), request.args.get("nid") or None, seen, forks,
+                               at_end=request.args.get("at") == "end", read=request.args.get("read") or None,
+                               avoid=request.args.get("avoid") or None)
+    if not out:
+        abort(404, "The archive is empty.")
+    return jsonify(out)
+
+
+@app.get("/api/journey/<cid>")
+def api_journey(cid):
+    _archive_open()
+    direction = "back" if request.args.get("dir") == "back" else "fwd"
+    out = archive_ix.journey(cid, request.args.get("from") or None, direction,
+                             request.args.get("limit", 24, type=int) or 24,
+                             via=request.args.get("via") or None, live=_live_ends(),
+                             rev=request.args.get("rev", type=float))
+    if not out:
+        if request.args.get("soft"):  # a permalink to a place that is gone: no error in the console
+            return jsonify({"missing": True})
+        abort(404, "That place is not in the archive.")
+    return jsonify(out)
 
 
 # --------------------------------------------------------------- admin API
@@ -304,7 +420,13 @@ def api_admin_new_chains():
             png = to_png(f.read())
         except Exception:
             abort(400, f"Not an image: {f.filename}")
-        made.append(store.create_chain(t, png)["id"])
+        chain = store.create_chain(t, png)
+        if request.form.get("seed_private"):
+            with store.lock:
+                chain = store.load_chain(chain["id"])
+                chain["seed_private"] = True
+                store.save_chain(chain)
+        made.append(chain["id"])
     return jsonify({"created": made})
 
 
@@ -318,6 +440,8 @@ def api_admin_update_chain(cid):
             chain["status"] = data["status"]
         if data.get("title"):
             chain["title"] = data["title"].strip()[:200]
+        if "seed_private" in data:
+            chain["seed_private"] = bool(data["seed_private"])
         store.save_chain(chain)
     return jsonify({"ok": True})
 
@@ -369,10 +493,17 @@ def api_error(e):
 
 
 # ------------------------------------------------------------------------- CLI
-def cli_add_seed(paths: list[str]) -> None:
-    for p in paths:
+def cli_add_seed(args: list[str]) -> None:
+    private = "--private" in args
+    for p in (a for a in args if a != "--private"):
         chain = store.create_chain(Path(p).stem, to_png(Path(p).read_bytes()))
-        print(f"created chain {chain['id']} ({chain['title']}) from {p}")
+        if private:
+            with store.lock:
+                chain = store.load_chain(chain["id"])
+                chain["seed_private"] = True
+                store.save_chain(chain)
+        print(f"created chain {chain['id']} ({chain['title']}) from {p}"
+              + (" (private seed)" if private else ""))
 
 
 if __name__ == "__main__":
@@ -380,5 +511,7 @@ if __name__ == "__main__":
         cli_add_seed(sys.argv[2:])
         sys.exit(0)
     embed_score.preload_in_background()
+    import threading
+    threading.Thread(target=archive_ix.fresh, daemon=True).start()  # warm the journey index
     app.run(host="0.0.0.0", port=int(os.environ.get("PORT", 5070)),
             debug=False, threaded=True)

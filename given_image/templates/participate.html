@@ -2,41 +2,54 @@
 {% block nav %}{% if archive_public %}<a href="/chains">All chains</a>{% endif %}{% endblock %}
 {% block body %}
 <main class="given-page">
-  <!-- Reading order follows the act: given image, words, new image, rating, decision. -->
+  <!-- Reading order follows the act: the given image, the words, the image the words made,
+       the decision. While deciding (wide screens), what stays is on the left (the given image,
+       the words under it) and what goes is on the right (the made image, the machine's reading,
+       the act). Done (#done) is the same grid, so nothing that stays moves. -->
+  <p class="visually-hidden" id="announce" aria-live="polite"></p>
   <section id="work" class="stage looking hidden">
-    <div class="col col-given">
-      <figure class="plate">
-        <img id="given" alt="The image you were given">
-        <figcaption class="lineage" id="lineage"></figcaption>
+    <figure class="plate plate-given">
+      <img id="given" alt="The image you were given">
+      <!-- the rules of the work, said once, quietly. No count of who looked before you: a number
+           here is a counter, and the chain is not for you to see. -->
+      <figcaption>
+        <span class="rules" id="rules">You see one image. You write once. You will not see what happens next.</span>
+      </figcaption>
+    </figure>
+
+    <div class="new-block" id="col-new">
+      <figure class="plate" id="new-plate" tabindex="-1" aria-label="The image made from your words">
+        <img id="draft" alt="The image made from your description">
+        <!-- reading: the place the image will be put, the ground colour and nothing else (no frame,
+             no text). The beat is said to screen readers by #announce. -->
+        <div class="pending" id="pending" aria-hidden="true"></div>
       </figure>
-      <div class="writing">
-        <label for="prompt" class="visually-hidden">Describe what you see</label>
-        <textarea id="prompt" rows="1" maxlength="1000" placeholder="Describe what you see."></textarea>
-        <div class="row">
-          <button id="btn-generate" type="button" class="hidden">Make an image</button>
-          <span class="spacer"></span>
-          <button id="btn-skip" type="button" class="link">Show me a different image</button>
-        </div>
-        <p class="status" id="status" role="status"></p>
-      </div>
     </div>
 
-    <div class="col col-new" id="col-new">
-      <div class="new-block">
-        <figure class="plate" id="new-plate">
-          <img id="draft" alt="The image made from your description">
-          <div class="pending" id="pending">Making an image from your words</div>
-        </figure>
-        <div class="verdict" id="verdict">
-          <p class="rating hidden" id="rating">
-            <span class="rating-value" id="rating-value"></span>
-            <span class="rating-label">resemblance to the given image, read by SigLIP&nbsp;2</span>
-          </p>
-          <button id="btn-submit" type="button">Pass it on</button>
-          <div class="tries hidden" id="tries"></div>
-        </div>
-      </div>
+    <!-- the machine's reading: one mono line under both images, not a caption beside one -->
+    <p class="rating hidden" id="rating">
+      <span class="rating-value" id="rating-value"></span><span class="rating-label"><span class="rl-long">&middot; image-to-image similarity, SigLIP&nbsp;2</span><span class="rl-short" aria-hidden="true">&middot; similarity (SigLIP&nbsp;2)</span></span>
+    </p>
+
+    <div class="writing">
+      <label for="prompt" class="visually-hidden">Describe the image you were given</label>
+      <!-- DRAFT copy (round 3, for round 7): the placeholder names the reader, not the generator. -->
+      <textarea id="prompt" rows="1" maxlength="1000" placeholder="For someone who will never see it."></textarea>
+      <p class="status" id="status" role="status"></p>
     </div>
+
+    <!-- The act. Looking: "Make an image" (shown once there are words). Deciding: "Try again",
+         a text link, on the same line as "Pass it on", the one solid object; once there are two
+         tries, a quiet row of them under it (the one shown is underlined). -->
+    <div class="verdict" id="verdict">
+      <button id="btn-generate" type="button" class="hidden">Make an image</button>
+      <button id="btn-submit" type="button">Pass it on</button>
+      <!-- OPEN DECISION (artist): whether a visitor may try several times at all (it pushes the
+           act toward prompt engineering). Kept, quiet, and only once there is a choice. -->
+      <div class="tries hidden" id="tries" role="group" aria-label="Your tries: choose the image to pass on"></div>
+    </div>
+
+    <p class="other"><button id="btn-skip" type="button" class="link">Show me a different image</button></p>
   </section>
 
   <section id="none" class="message hidden">
@@ -45,19 +58,27 @@
     <div class="row center"><button id="btn-retry" type="button">Try again</button></div>
   </section>
 
-  <section id="done" class="message hidden">
-    <div class="piece" aria-hidden="true">
-      <img class="was" id="done-given" alt="">
-      <span class="line"></span>
-      <img class="yours" id="done-img" alt="">
-      <span class="line"></span>
-      <span class="next">next person</span>
-    </div>
-    <h1>Passed on.</h1>
-    <p>Someone will be given your image. Not your words.</p>
-    <div class="row center">
-      <button id="btn-again" type="button">Describe another image</button>
-      {% if archive_public %}<a href="/chains">See all chains</a>{% endif %}
+  <section id="done" class="done hidden" tabindex="-1" aria-label="Passing it on">
+    <!-- The hand-over: the same grid as deciding (style.css "pair grid"). Left, what stays: the
+         image you were given and your words, exactly where they were. Right, what goes: your image,
+         where it was; once it has left, the closing is set in its place, top-aligned to where the
+         image was. The next person is absent: that is said in words there, not drawn as a slot. -->
+    <div class="handover">
+      <p class="handover-label lab-kept">Stays here, in the archive</p>
+      <p class="handover-label lab-going">Goes on</p>
+      <img class="was" id="done-given" alt="The image you were given">
+      <blockquote class="kept-words" id="done-words"></blockquote>
+      <img class="yours" id="done-img" alt="The image made from your words">
+      <div class="closing">
+        <h1 id="done-title" tabindex="-1">Passed on.</h1>
+        <!-- OPEN DECISION (artist): what "given" means (a responsibility, a gift, an inheritance).
+             The sentence says only what happens; it does not choose. -->
+        <p>Someone you will not meet will be given your image, not your words.</p>
+        <p class="ways">
+          <button id="btn-again" type="button" class="link">Describe another image</button>
+          {% if archive_public %}<a href="/chains">See all chains</a>{% endif %}
+        </p>
+      </div>
     </div>
   </section>
 </main>

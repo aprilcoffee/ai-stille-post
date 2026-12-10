@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% block title %}Admin · The Given Image{% endblock %}
+{% block title %}Admin · Ekphrasis Slide{% endblock %}
 {% block nav %}<a href="/">Describe an image</a><a href="/chains">All chains</a>{% endblock %}
 {% block body %}
 <main class="admin-page">
@@ -10,6 +10,7 @@
       <form id="seed-form">
         <input type="file" name="seed" accept="image/*" multiple required>
         <input type="text" name="title" placeholder="Title (optional, defaults to the file name)">
+        <label class="check"><input type="checkbox" name="seed_private" value="1"> Keep the seed private: only the first person given it sees it; the archive and the screen start at step 1.</label>
         <button>Start chains</button>
       </form>
       <div class="status" id="seed-status" role="status"></div>
@@ -31,10 +32,8 @@
   <div id="chains"></div>
   <p class="note" id="empty"></p>
 </main>
-<dialog class="detail" id="detail"></dialog>
 {% endblock %}
 {% block scripts %}
 <script>document.body.dataset.admin = "1";</script>
-<script src="/static/chains.js"></script>
 <script src="/static/admin.js"></script>
 {% endblock %}
