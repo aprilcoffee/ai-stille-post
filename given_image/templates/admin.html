@@ -10,6 +10,7 @@
       <form id="seed-form">
         <input type="file" name="seed" accept="image/*" multiple required>
         <input type="text" name="title" placeholder="Title (optional, defaults to the file name)">
+        <label class="check"><input type="checkbox" name="seed_private" value="1"> Keep the seed private: only the first person given it sees it; the archive and the screen start at step 1.</label>
         <button>Start chains</button>
       </form>
       <div class="status" id="seed-status" role="status"></div>

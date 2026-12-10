@@ -68,7 +68,7 @@ def png_size(path: Path) -> tuple[int, int]:
 
 
 class ChainIx:
-    __slots__ = ("id", "title", "status", "created_at", "seed", "nodes", "kids", "next", "height",
+    __slots__ = ("private", "id", "title", "status", "created_at", "seed", "nodes", "kids", "next", "height",
                  "walk", "mtime", "words", "sizes")
 
 
@@ -141,6 +141,9 @@ class ArchiveIndex:
         c = ChainIx()
         c.id, c.title, c.status = raw["id"], raw.get("title") or "", raw.get("status", "open")
         c.created_at, c.seed, c.mtime = raw.get("created_at", 0), raw["seed"], mtime
+        # a private seed (chain["seed_private"]) is never in the journey: the line starts at step 1,
+        # with the words someone wrote about an image the reader does not see
+        c.private = bool(raw.get("seed_private"))
         c.nodes = {nid: {"id": nid, "parent": n.get("parent"), "depth": n.get("depth", 0),
                          "prompt": n.get("prompt"), "created_at": n.get("created_at", 0)}
                    for nid, n in vis.items()}
@@ -169,6 +172,8 @@ class ArchiveIndex:
         c.walk = [c.seed]
         while c.walk[-1] in c.next:
             c.walk.append(c.next[c.walk[-1]])
+        if c.private and len(c.walk) < 2:
+            return  # nothing public yet: only the private seed
         for nid in c.nodes:
             if (cid, nid) not in self.sizes:
                 self.sizes[(cid, nid)] = png_size(self.store.node_image(cid, nid))
@@ -184,6 +189,11 @@ class ArchiveIndex:
         self.chains[cid] = c
 
     # ---------------------------------------------------------------- queries
+    @staticmethod
+    def public(c: "ChainIx", nid: str) -> str:
+        """nid, or for a private seed the first step on the walked path (its words come first)."""
+        return c.walk[1] if c.private and nid == c.seed else nid
+
     def end_of(self, c: ChainIx, nid: str, via: str | None = None) -> str:
         """The end of the walked path forward from nid (through via, if given)."""
         cur = via if via and via in c.kids.get(nid, ()) else nid
@@ -198,7 +208,7 @@ class ArchiveIndex:
         c = self.chains[rng.choice(self.order)]
         walk = c.walk
         nid = walk[rng.randrange(len(walk) - 1)] if len(walk) > 1 else walk[0]
-        return {"chain": c.id, "node": nid}
+        return {"chain": c.id, "node": self.public(c, nid)}
 
     def item(self, c: ChainIx, nid: str, live: set) -> dict:
         n = c.nodes[nid]
@@ -226,6 +236,7 @@ class ArchiveIndex:
         frm = frm or c.seed
         if frm not in c.nodes:
             return None
+        frm = self.public(c, frm)
         if rev is not None and rev == c.mtime and direction == "fwd" and frm not in c.next:
             # the end has not moved: only whether someone holds it now (a lease) can have changed
             return {"same": True, "rev": c.mtime, "being_described": (c.id, frm) in live}
@@ -233,10 +244,11 @@ class ArchiveIndex:
         path: list[str] = []
         if direction == "back":
             cur = c.nodes[frm]["parent"]
-            while cur and len(path) < limit:
+            stop = c.seed if c.private else None  # the line starts after a private seed
+            while cur and cur != stop and len(path) < limit:
                 path.append(cur)
                 cur = c.nodes[cur]["parent"]
-            more = bool(cur)
+            more = bool(cur) and cur != stop
             path.reverse()
         else:
             path = [frm]
@@ -293,6 +305,8 @@ class ArchiveIndex:
                 h = rng.choice(pool)
             par = cc.nodes[h]["parent"]
             out = {"chain": chain_id, "node": par, "via": "word", "word": w, "lead": "image", "words": h}
+            if cc.private and par == cc.seed:  # the private seed is not shown: arrive at the words
+                return {"chain": chain_id, "node": h, "via": "word", "word": w, "lead": "words", "words": h}
             if cc.next.get(par) != h:
                 out["branch"] = h  # off the walked path: the journey goes on through this child
             return out
@@ -323,7 +337,7 @@ class ArchiveIndex:
         # 3. elsewhere: a chain not visited yet
         if unseen:
             x = rng.choice(unseen)
-            return {"chain": x, "node": self._random_step(x, at_end, rng), "via": "random", "lead": "image"}
+            return self._arrive(x, self._random_step(x, at_end, rng))
         # everything has been visited: a word into the least recently visited chain, else that chain
         for w in rare:
             hits = sorted((x for x in self.post.get(w, {}) if x != cid and x in self.chains),
@@ -336,7 +350,13 @@ class ArchiveIndex:
         if not others:
             return None
         x = min(others, key=lambda h: seen_order.get(h, -1))
-        return {"chain": x, "node": self._random_step(x, at_end, rng), "via": "random", "lead": "image"}
+        return self._arrive(x, self._random_step(x, at_end, rng))
+
+    def _arrive(self, cid: str, nid: str) -> dict:
+        c = self.chains[cid]
+        if c.private and nid == c.seed:  # a private seed: arrive at the first words instead
+            return {"chain": cid, "node": c.walk[1], "via": "random", "lead": "words"}
+        return {"chain": cid, "node": nid, "via": "random", "lead": "image"}
 
     def _random_step(self, cid: str, at_end: bool, rng) -> str:
         c = self.chains[cid]

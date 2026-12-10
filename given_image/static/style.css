@@ -623,3 +623,6 @@ html:has(body.screen), body.screen { background: #000; color: #f2f2ee; overflow:
 @media (prefers-reduced-motion: reduce) {
   .screen-stage img, .screen-words .prompt { transition: none !important; }
 }
+
+/* admin: the private-seed option under the upload */
+label.check { display: flex; gap: 8px; align-items: baseline; font-size: 13px; color: var(--stone); margin: 8px 0; }

@@ -8,7 +8,9 @@ Pages
 /admin     add seed images, close/reopen chains, hide nodes, export
 
 Run:  python server.py            (port 5070, or $PORT)
-Seed: python server.py add-seed path/to/image.jpg [more images...]
+Seed: python server.py add-seed [--private] path/to/image.jpg [more images...]
+      --private: the seed is seen only by the first person given it; the archive and /screen
+      start at step 1.
 """
 from __future__ import annotations
 
@@ -112,6 +114,10 @@ def public_node(chain: dict, n: dict, admin: bool) -> dict:
     out = {k: n.get(k) for k in ("id", "parent", "depth", "kind", "prompt",
                                   "scores", "created_at", "hidden", "note")}
     out["url"] = node_url(chain["id"], n["id"])
+    if n.get("kind") == "seed" and chain.get("seed_private"):
+        out["private"] = True  # the seed is not shown in the archive or on /screen
+        if not admin:
+            out["url"] = None
     if admin:
         out.update({k: n.get(k) for k in ("drafts_made", "seconds_spent", "author")})
     return out
@@ -193,6 +199,11 @@ def img_node(cid, nid):
     given = mine and mine["chain"] == cid and mine["node"] == nid
     if not (given or ARCHIVE_PUBLIC or is_admin()):
         abort(404)
+    if chain.get("seed_private") and nid == chain["seed"] and not (given or is_admin()):
+        # a private seed is seen only by the person it is given to (also after they pass it on)
+        if not (pid and any(n.get("parent") == nid and n.get("author") == pid
+                            for n in chain["nodes"].values())):
+            abort(404)
     if nid not in store.visible_nodes(chain) and not is_admin():
         abort(404)
     path = store.node_image(cid, nid)
@@ -320,6 +331,7 @@ def api_archive():
             "id": c["id"], "title": c["title"], "status": c["status"],
             "created_at": c["created_at"], "updated_at": c.get("updated_at"),
             "seed": c["seed"],
+            "seed_private": bool(c.get("seed_private")),
             "nodes": [public_node(c, n, admin) for n in nodes.values()],
             "leaves": len(store.leaves(c)),
         })
@@ -408,7 +420,13 @@ def api_admin_new_chains():
             png = to_png(f.read())
         except Exception:
             abort(400, f"Not an image: {f.filename}")
-        made.append(store.create_chain(t, png)["id"])
+        chain = store.create_chain(t, png)
+        if request.form.get("seed_private"):
+            with store.lock:
+                chain = store.load_chain(chain["id"])
+                chain["seed_private"] = True
+                store.save_chain(chain)
+        made.append(chain["id"])
     return jsonify({"created": made})
 
 
@@ -422,6 +440,8 @@ def api_admin_update_chain(cid):
             chain["status"] = data["status"]
         if data.get("title"):
             chain["title"] = data["title"].strip()[:200]
+        if "seed_private" in data:
+            chain["seed_private"] = bool(data["seed_private"])
         store.save_chain(chain)
     return jsonify({"ok": True})
 
@@ -473,10 +493,17 @@ def api_error(e):
 
 
 # ------------------------------------------------------------------------- CLI
-def cli_add_seed(paths: list[str]) -> None:
-    for p in paths:
+def cli_add_seed(args: list[str]) -> None:
+    private = "--private" in args
+    for p in (a for a in args if a != "--private"):
         chain = store.create_chain(Path(p).stem, to_png(Path(p).read_bytes()))
-        print(f"created chain {chain['id']} ({chain['title']}) from {p}")
+        if private:
+            with store.lock:
+                chain = store.load_chain(chain["id"])
+                chain["seed_private"] = True
+                store.save_chain(chain)
+        print(f"created chain {chain['id']} ({chain['title']}) from {p}"
+              + (" (private seed)" if private else ""))
 
 
 if __name__ == "__main__":

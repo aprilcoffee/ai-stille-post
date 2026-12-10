@@ -121,8 +121,8 @@ async function playChain(chain, path) {
   const total = path.length - 1;  // steps after the seed
   log("chain", { chain: chain.title, steps: total });
 
-  // the seed: no words; nobody described it
-  const seedUrl = await preload(url(path[0]));
+  // the seed: no words; nobody described it. A private seed is not shown: the chain starts at step 1.
+  const seedUrl = path[0].private || !path[0].url ? null : await preload(url(path[0]));
   if (seedUrl) {
     corner("seed", chain.title);
     log("seed", { node: path[0].id });

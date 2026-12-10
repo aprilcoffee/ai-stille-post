@@ -561,9 +561,16 @@
     seg.loadingBack = true;
     try {
       const j = await api(`/api/journey/${seg.cid}?from=${seg.first}&dir=back&soft=1&limit=${limit}`);
-      if (!seg.alive || j.missing || !j.path.length) { seg.backMore = false; return; }
+      if (!seg.alive || j.missing) { seg.backMore = false; return; }
       const i = S.items.findIndex((it) => it.seg === seg && (it.kind === "img" || it.kind === "words"));
       const firstIt = S.items[i];
+      if (!j.path.length) {
+        // nothing before (a private seed is never shown): the line starts with the first words,
+        // written about an image the reader does not see
+        if (firstIt && firstIt.kind === "img" && firstIt.node.prompt) insertAt(i, [{ kind: "words", seg, node: firstIt.node }]);
+        seg.backMore = false;
+        return;
+      }
       const list = itemsFor(seg, j.path, false);
       // the old first node now gets the words that made it, between the new nodes and its image
       if (firstIt && firstIt.kind === "img" && firstIt.node.prompt) list.push({ kind: "words", seg, node: firstIt.node });

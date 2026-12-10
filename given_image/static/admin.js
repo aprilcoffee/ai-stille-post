@@ -6,7 +6,7 @@ let lastSig = "";
 function adminChainRow(chain, n) {
   const kids = chain._kids[n.id] || [];
   return el("li", { class: `tline${n.hidden ? " is-hidden" : ""}`, id: `step-${n.id}` },
-    el("p", { class: "meta" }, n.kind === "seed" ? "seed" : `step ${n.depth}`, kids.length > 1 ? `, splits into ${kids.length}` : "",
+    el("p", { class: "meta" }, n.kind === "seed" ? (chain.seed_private ? "seed (private)" : "seed") : `step ${n.depth}`, kids.length > 1 ? `, splits into ${kids.length}` : "",
       el("br"), fmtTime(n.created_at)),
     el("p", { class: "words" }, n.prompt || ""),
     el("div", {},
@@ -48,7 +48,11 @@ function adminChainControls(chain) {
       if (open && !confirm(`Close "${chain.title}"? Nobody will be given its images any more.`)) return;
       await api(`/api/admin/chains/${chain.id}`, { json: { status: open ? "closed" : "open" } });
       refresh();
-    } }, open ? "Close chain" : "Reopen chain"));
+    } }, open ? "Close chain" : "Reopen chain"),
+    el("button", { class: "small quiet", type: "button", title: "A private seed is seen only by the first person given it; the archive and /screen start at step 1.", onclick: async () => {
+      await api(`/api/admin/chains/${chain.id}`, { json: { seed_private: !chain.seed_private } });
+      refresh();
+    } }, chain.seed_private ? "Show seed in archive" : "Keep seed private"));
 }
 
 async function setHidden(chain, n, hidden) {
