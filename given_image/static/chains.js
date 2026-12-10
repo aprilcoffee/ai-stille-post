@@ -19,6 +19,7 @@
   const KEEP_BEHIND = 160;      // items kept far behind before the oldest are let go (re-fetched on return)
   const TAU = 55;               // ms: the camera's smoothing (settles in ~150 ms), no snap
   const URL_EVERY = 1000;       // ms: replaceState at most this often while travelling
+  const URL_EVERY_DRIFT = 5000; // ms: ... and while the line drifts by itself (no history churn)
   const RM = typeof REDUCED_MOTION !== "undefined" && REDUCED_MOTION;
 
   // ---------------------------------------------------------------- state
@@ -76,7 +77,10 @@
     const vw = view.clientWidth || innerWidth;
     const g = { vw, imgH: r.height, imgWmax: r.width, gapIn: gi.getBoundingClientRect().width,
       gapOut: go.getBoundingClientRect().width, seamW: Math.round(sw.getBoundingClientRect().width),
-      m: vw <= 600 ? 16 : 32, stack };
+      m: vw <= 600 ? 16 : 32, stack,
+      // an arrival after a jump may slide a very wide image out at the left until the words it
+      // leads to are whole in view, keeping its right edge at least this far into the view (style.css)
+      arriveKeep: parseFloat(getComputedStyle(journeyEl).getPropertyValue("--arrive-keep")) || 0 };
     probe.remove();
     return g;
   }
@@ -87,17 +91,25 @@
     let e;
     if (it.kind === "img") {
       const n = it.node;
+      // alt = the words that made the image (decided, archive round 3): the machine made it from
+      // those words alone, so a reader who cannot see it is given it exactly as the machine was.
+      // The words written ABOUT it follow it in the line as text; they are not repeated here.
+      // A seed was made by no one's words: it is named as the chain's first image.
       const alt = n.prompt || `The first image of ${it.seg.chain.title}, before anyone described it.`;
-      e = el("button", { class: "j-img", type: "button", style: `--ar:${(n.w / n.h).toFixed(5)}` },
+      e = el("button", { class: "j-img", type: "button", style: `--ar:${(n.w / n.h).toFixed(5)}`, "aria-describedby": "j-img-how" },
         el("img", { alt, decoding: "async", draggable: "false", src: withToken(`${n.url}?w=${thumbW()}`) }));
     } else if (it.kind === "words") {
       e = el("div", { class: "j-words" }, el("p", { class: "j-text" }, ...withBridge(it.node.prompt, it.bridge)));
       if (it.cols) e.style.setProperty("--cols", it.cols);
     } else if (it.kind === "seam") {
+      // what you read while crossing: the bridge word; at a fork, where the other path leaves the
+      // line; else the opening of the words ahead (seamLine). The title, quiet, under it.
+      const at = it.node && it.node.depth > 1 ? `step ${it.node.depth - 1}` : "the seed";
       e = el("div", { class: "j-seam" }, el("div", { class: "j-seam-in" },
         el("p", { class: "j-seam-title" }, it.seg.chain.title),
-        it.word ? el("p", { class: "j-seam-word" }, it.word) : null,
-        it.fork ? el("p", { class: "j-seam-fork" }, "the line splits here") : null));
+        it.word ? el("p", { class: "j-seam-word", style: `--len:${it.word.length}` }, it.word) : null,
+        it.fork ? el("p", { class: "j-seam-fork" }, `another path from ${at}`) : null,
+        !it.word && !it.fork && it.line ? el("p", { class: "j-seam-line" }, it.line) : null));
     } else {
       const c = it.seg.chain, n = it.node;
       e = el("div", { class: "j-end" }, el("div", { class: "j-end-in" },
@@ -109,6 +121,18 @@
     if (it.kind === "words" || it.kind === "end") e.style.width = `${it.w}px`;
     // phone portrait: words (or the end) stand under the image before them, in one panel (style.css)
     if (it.under) { e.classList.add("is-under"); e.style.setProperty("--ar", (it.under.node.w / it.under.node.h).toFixed(5)); }
+    // phone portrait: an end and the seam after it stand at the height of the words column of the
+    // panel coming in at the right (the seam's arriving image; style.css), so the threshold and the
+    // words you read next share one line
+    if (it.kind === "seam" || it.kind === "end") {
+      const i = S.items.indexOf(it), nx = it.kind === "end" ? S.items[i + 1] : it, pv = S.items[i - 1];
+      const n = nx && nx.kind === "seam" ? nx.node : it.node;
+      if (n && n.w && n.h) {
+        const ar = (n.w / n.h).toFixed(5);
+        e.style.setProperty("--ar", ar);
+        if (it.kind === "seam" && pv && pv.kind === "end" && pv.el) pv.el.style.setProperty("--ar", ar);
+      }
+    }
     elItem.set(e, it);
     return e;
   }
@@ -136,6 +160,19 @@
       if (bridgeAt(it.node.prompt, word) >= 0) { it.bridge = word; if (++marked >= 3) break; }
       else if (marked) break;
     }
+  }
+
+  // A seam with no bridge word and no fork: the opening of the first words ahead, a few words in the
+  // reader's italic (cut at a word, at most ~6 words / 44 characters, with an ellipsis), so the
+  // crossing always has something to read and it is the people's words, not the interface's.
+  function seamLine(list) {
+    const w = list.find((it) => it.kind === "words" && it.node.prompt);
+    if (!w) return "";
+    const words = w.node.prompt.trim().split(/\s+/);
+    let out = "";
+    for (const x of words.slice(0, 6)) { if ((out + " " + x).trim().length > 44) break; out = (out + " " + x).trim(); }
+    out = out.replace(/[,;:.!?]+$/, "");
+    return out && out.length < w.node.prompt.trim().length ? `${out}\u2026` : out;
   }
 
   // Measure words and end panels once, in one batch (two layout reads for the lot).
@@ -231,10 +268,42 @@
     if (it.kind === "seam") {  // centred, but never cutting off the end of the chain before it
       const i = S.items.indexOf(it), prev = S.items[i - 1];
       const c = it.x + S.g.seamW / 2 - vw / 2;
-      return Math.round(prev && prev.kind === "end" ? Math.min(c, prev.x + gapIn - m) : c);
+      const x = Math.round(prev && prev.kind === "end" ? Math.min(c, prev.x + gapIn - m) : c);
+      return endAhead(it, x, prev && prev.kind === "end" ? prev.x + gapIn - m : Infinity);
     }
     const tw = it.textW || it.w - gapIn;
     return Math.round(it.x + gapIn - Math.max(m, Math.min(vw / 3, vw - m - tw)));
+  }
+  // A resting place x near a seam may also show the arriving chain's own end (an arrival through a
+  // word can land a few steps before it): its sentence is whole in view, or not in view at all.
+  // hi: how far right x may go (the end before the seam stays whole).
+  function endAhead(it, x, hi) {
+    const { vw, m, gapIn } = S.g, i = S.items.indexOf(it);
+    for (let k = i + 1; k < S.items.length && k < i + 8; k++) {
+      const e = S.items[k];
+      if (e.kind === "seam") break;
+      if (e.kind !== "end") continue;
+      const tl = e.x + gapIn, tr = tl + (e.textW || e.w - gapIn);
+      if (tl >= x + vw - m || tr <= x + vw - m) return x;  // not in view, or whole
+      const whole = Math.round(tr + m - vw);
+      return whole <= hi ? whole : Math.min(x, Math.floor(tl - vw));
+    }
+    return x;
+  }
+  // Where the line comes to rest after a jump. As rest(), but an image so wide that the words it
+  // leads to would start out of view (or cut at the right edge) slides out at the left until their
+  // first column is whole in view, keeping its right edge at least --arrive-keep of the view in
+  // (it stays the reading item: the orientation line and the permalink name the image you came to).
+  // Not a key stop: the next key goes on to the words' own rest, the previous one back to the image's.
+  function restArrive(it) {
+    const x0 = rest(it), { vw, m, gapIn, arriveKeep } = S.g;
+    if (S.g.stack || it.kind !== "img" || !arriveKeep) return x0;
+    const nx = S.items[S.items.indexOf(it) + 1];
+    if (!nx || nx.kind !== "words") return x0;
+    const col = Math.min(nx.textW || nx.w, nx.colW || Infinity);
+    const need = Math.ceil(nx.x + gapIn + col + m - vw);
+    if (need <= x0) return x0;
+    return Math.max(x0, Math.min(need, Math.floor(it.x + it.w - arriveKeep * vw)));
   }
   // Resting places for the keys: every item, and each further column of words wider than the view.
   // A seam is never a resting place on its own (plan 2.4, host a1 #4):
@@ -245,7 +314,8 @@
   function seamStop(it) {
     const prev = S.items[S.items.indexOf(it) - 1];
     if (!prev || prev.kind === "end") return rest(it);
-    return Math.round(it.x - Math.max(S.g.m + 24, 0.06 * S.g.vw));
+    const x = Math.round(it.x - Math.max(S.g.m + 24, 0.06 * S.g.vw));
+    return endAhead(it, x, it.x - S.g.m);
   }
   function stops() {
     const out = [], a = S.items;
@@ -303,7 +373,7 @@
     let more = false;
     const x0 = S.x;
     if (S.glide) {
-      const g = S.glide, p = Math.min(1, (t - g.t0) / g.dur);
+      const g = S.glide, p = Math.max(0, Math.min(1, (t - g.t0) / g.dur));  // (a frame stamped before a glide began: p 0, never back)
       S.x = g.from + (g.to - g.from) * g.ease(p);
       S.v = g.veil ? 0 : (S.x - x0) / dt;
       if (p >= 1 || (g.coast && Math.abs(g.to - S.x) < 0.5)) {
@@ -411,7 +481,7 @@
     stream();
     orient();
     settleBridges();
-    if (!S.jumping && !S.glide && S.x === S.tx && !S.v) askAheadSoon();
+    if (!S.jumping && !S.glide && S.x === S.tx && !S.v && !D.on) askAheadSoon();
     pollEnds();
     if (!S.hinted && Math.abs(S.x - S.arrivedX) > 200) {
       S.hinted = true; hintEl.classList.add("gone"); sessionStorage.setItem("j_hint", "1");
@@ -470,13 +540,14 @@
       } else if (!seg.cont) {
         seg.cont = continuing = true;
         const words = seg.lastNode;  // the last words read lead on
-        const ew = await api(`/api/journey/elsewhere?cid=${seg.cid}&nid=${words.id}&at=end&seen=${seen.list().slice(-200).join(",")}`);
+        const ew = await api(`/api/journey/elsewhere?cid=${seg.cid}&nid=${words.id}&at=end&seen=${seen.list().slice(-200).join(",")}${seg.word ? `&avoid=${encodeURIComponent(seg.word)}` : ""}`);
         if (!seg.alive) return;
-        const j = await api(`/api/journey/${ew.chain}?from=${ew.node}&dir=fwd&limit=${PAGE}`);
+        const j = await api(arrivalUrl(ew));
         if (!seg.alive) return;
         const ns = newSeg(j, ew);
         const list = [{ kind: "seam", seg: ns, node: j.path[0], word: ew.word }, ...itemsFor(ns, j.path, false)];
         markBridge(list, ew.via === "word" ? ew.word : null);
+        if (!list[0].word) list[0].line = seamLine(list);
         append(list);
       }
     } catch (e) {
@@ -533,6 +604,8 @@
     let due = Infinity;
     for (const it of S.mounted || []) {
       if (it.kind !== "end") continue;
+      // only an end within a view of what you see (not one mounted far ahead): polls stay few
+      if (it.x > S.x + 2 * S.g.vw || it.x + widthOf(it) < S.x - S.g.vw) continue;
       const seg = it.seg;
       if (seg.polling || !seg.alive) continue;
       const wait = (seg.polledAt || 0) + POLL - now;
@@ -569,11 +642,21 @@
     const delta = lineX - nextX;
     unmount(endIt);
     S.items.splice(i, 1, ...fresh);
-    const shiftEl = (it, d) => { it.x += d; if (it.el) it.el.style.left = `${it.x}px`; };
+    // what moves while in view does not snap to its new place: it glides there on the travel curve
+    // (FLIP: the same time as the camera's move below), so a live arrival is never a jump
+    const lo = S.x - 0.1 * S.g.vw, hi = S.x + 1.1 * S.g.vw, glideMs = travelSecs(delta) * 1000;
+    const shiftEl = (it, d) => {
+      const seen = it.el && !RM && it.x < hi && it.x + widthOf(it) > lo;
+      it.x += d; if (!it.el) return;
+      it.el.style.left = `${it.x}px`;
+      if (seen && d) it.el.animate([{ transform: `translateX(${-d}px)` }, { transform: "none" }], { duration: glideMs, easing: TRAVEL_CSS });
+    };
     // at (or before) the end you see the new step come in where the end was; past the seam's middle
     // (reading the next chain) nothing in view moves and the new step waits behind you
     const readAt = Math.max(S.x, S.glide ? S.glide.to : S.tx) + 0.4 * S.g.vw;
     const pastEnd = next && next.kind === "seam" && readAt >= next.x + S.g.seamW / 2;
+    const endSeen = endIt.x < S.x + S.g.vw && endIt.x + widthOf(endIt) > S.x;  // the end was in view
+    const atLast = readingItem() === prev;  // reading the image the new words are about (phone: its panel)
     if (!pastEnd) {
       for (let k = i + fresh.length; k < S.items.length; k++) shiftEl(S.items[k], delta);  // ahead of you: the rest moves on
     } else {
@@ -582,12 +665,180 @@
     if (S.mounted) S.mounted.delete(endIt);
     update();
     for (const it of fresh) if (it.el && !RM) fade(it.el, 0, 1, secs("settle", 0.4) * 1000);
+    // You were resting at the end and someone's words came in: the camera goes on to them, a defined
+    // resting place (the first new words), instead of staying between places. Never while you
+    // travel, or within 2 s of your last input: the line is yours then.
+    const words = list.find((it) => it.kind === "words");
+    const yours = drag || S.jumping || performance.now() - (S.inputAt || 0) < LIVE_QUIET ||
+      (!D.on && (S.glide || S.x !== S.tx || S.v));
+    if (!pastEnd && (endSeen || atLast) && words) announce(`New words in ${endIt.seg.chain.title}, step ${words.node.depth}.`);
+    if (!pastEnd && endSeen && words && !yours) {
+      const to = rest(words);
+      if (D.on) driftTo(to, words);
+      else if (Math.abs(to - S.x) >= 1) travelTo(to, { duration: travelSecs(to - S.x), curve: "travel" });
+    } else if (D.on && S.glide && S.glide.drift) driftLeg();  // the stop the drift was heading for has moved
   }
+  const LIVE_QUIET = 2000;  // ms after the last input in which a live arrival never moves the camera
+
+  // ---------------------------------------------------------------- exhibition drift
+  // On a big screen nobody touches, the line travels by itself, slowly, and stops to be read
+  // (ui/LOG.md, archive round 2 motion, "Exhibition drift"). On: ?drift=1 (3 s after arrival), or
+  // after DRIFT_IDLE without input on a screen >= DRIFT_MINW px wide; never with reduced motion.
+  // A drift leg: from rest (or the speed it has) up to cruise over RAMP, cruise at vw/38 px/s
+  // (40-60), settle into the next words' resting place over SETTLE; hold there for a reading time;
+  // on. Each further column of a long description is its own stop; the end of a chain + its seam
+  // is a stop; images and other seams pass at drift speed. The end of a chain carries on into the
+  // next chain by the stream (the only "jump" drift ever makes); it never clicks for the visitor.
+  // Any input stops it in the same frame, its speed handed to the follower (no jolt). The URL is
+  // replaced at most every 5 s while drifting, never pushed. Live ends are polled as usual (<= 1/10 s).
+  const DRIFT_IDLE = 90000, DRIFT_MINW = 1600, RAMP = 1500, SETTLE = 1200;
+  const D = { on: false, timer: 0, idle: 0, param: /[?&]drift=1(&|$)/.test(location.search), started: false, legs: 0 };
+  const driftAllowed = () => !RM && (D.param || innerWidth >= DRIFT_MINW);
+  function armIdle() {
+    clearTimeout(D.idle); D.idle = 0;
+    if (!driftAllowed() || D.on) return;
+    D.idle = setTimeout(startDrift, D.param && !D.started ? 3000 : DRIFT_IDLE);
+  }
+  function touched() {
+    S.inputAt = performance.now();
+    stopDrift();
+    armIdle();
+  }
+  function startDrift() {
+    D.idle = 0;
+    if (D.on || !driftAllowed()) return;
+    if (document.hidden || S.jumping || drag || !S.items.length) { armIdle(); return; }
+    D.on = D.started = true;
+    journeyEl.classList.add("drifting");
+    driftLeg();
+  }
+  function stopDrift() {
+    if (!D.on) return;
+    D.on = false;
+    clearTimeout(D.timer); D.timer = 0;
+    journeyEl.classList.remove("drifting");
+    if (S.glide && S.glide.drift) {
+      // hand the speed on: a short glide that leaves at the drift's own speed and slows evenly to
+      // rest on a whole px (x = d (2p - p^2), so v(0) = 2d / T = v). The follower would floor a
+      // drift-slow camera to VMIN (1 px a frame), a step up; this never speeds up. An input that
+      // moves the line (wheel, keys, a drag) takes over from this glide at once, keeping its speed.
+      const v = Math.max(0, S.v); S.glide = null;
+      const to = Math.round(clampX(S.x + v * 160)), L = to - S.x;
+      if (L >= 0.5 && v > 0.004) {
+        S.glide = { from: S.x, to, t0: lastT, dur: Math.min(900, (2 * L) / v), ease: (p) => 2 * p - p * p };  // from the last frame: no dip
+        S.tx = to; kick();
+      } else { S.tx = S.x = Math.ceil(S.x - 0.001); S.v = 0; apply(); }
+    }
+  }
+  // Drift stops ahead: [camera x, hold ms] for words (and their further columns) and chain ends.
+  function driftStops() {
+    const out = [], a = S.items, { vw, m, gapIn } = S.g;
+    for (let i = 0; i < a.length; i++) {
+      const it = a[i];
+      if (it.kind === "words") {
+        const n = (it.node.prompt || "").trim().split(/\s+/).length, cols = Math.max(1, it.cols || 1);
+        const wide = cols > 1 && it.textW > vw - 2 * m;
+        const per = wide ? Math.ceil(n / cols) : n;
+        const hold = Math.min(12000, 6000 + 60 * Math.max(0, per - 60));
+        out.push([rest(it), hold, it]);
+        if (wide) for (let c = 1; c < cols; c++) out.push([Math.round(it.x + gapIn + c * (it.colW + it.gap) - m), hold, it]);
+      } else if (it.kind === "seam" && a[i - 1] && a[i - 1].kind === "end") out.push([rest(it), 5000, it]);
+    }
+    return out;
+  }
+  function driftLeg() {
+    clearTimeout(D.timer); D.timer = 0;
+    if (!D.on) return;
+    const st = driftStops().filter(([x]) => x > S.x + 2).sort((p, q) => p[0] - q[0])[0];
+    if (!st) {  // no words ahead in what is laid out: the next resting place of any kind, else wait for the line
+      const any = stops().find((x) => x > S.x + 2);
+      if (any !== undefined && any - S.x > 0.5 * S.g.vw) { driftTo(any, null, 3000); return; }
+      D.timer = setTimeout(driftLeg, 500); stream(); return;
+    }
+    driftTo(st[0], st[2], st[1]);
+  }
+  // One leg to camera x `to` (forward), then a hold. Velocity profile: v0 -> V (smoothstep, RAMP),
+  // V, V -> VF (smoothstep, SETTLE), stop; position = its integral, so the speed is continuous
+  // throughout. VF: the slowest the drift ever moves (~0.33 px a frame), so the ramps never crawl
+  // in sub-pixel steps (they read as shimmer on the words): from a hold it sets off at VF, and it
+  // comes into the next hold at VF and stops there on a whole px.
+  const VF = 0.0195;  // px/ms
+  function driftTo(to, it, hold) {
+    clearTimeout(D.timer); D.timer = 0;
+    to = Math.round(clampX(to));
+    const D0 = to - S.x;
+    if (hold === undefined) hold = it && it.kind === "words" ? 6000 : 5000;
+    const done = () => { if (D.on) D.timer = setTimeout(driftLeg, hold); };
+    if (D0 <= 1) {  // here already (or behind: a live arrival): a short soft move, then the hold
+      if (Math.abs(D0) >= 1) { moveTo(to, { dur: travelSecs(D0), ease: EASE.travel, done }); if (S.glide) S.glide.drift = true; }
+      else done();
+      return;
+    }
+    const Vc = Math.min(60, Math.max(40, S.g.vw / 38)) / 1000;  // px/ms
+    const v0 = Math.max(VF, Math.min(Vc, S.v || 0));
+    const need = (k) => { const V = Math.max(VF, Vc * k); return (RAMP * k * (v0 + V)) / 2 + (SETTLE * k * (V + VF)) / 2; };
+    let k = 1;
+    if (need(1) > D0) {  // a short leg: never reaches cruise; the profile scaled down to fit
+      let lo = 0, hi = 1;
+      for (let i = 0; i < 30; i++) { const m = (lo + hi) / 2; if (need(m) > D0) hi = m; else lo = m; }
+      k = lo;
+    }
+    const V = Math.max(VF, Vc * k), Tr = RAMP * k, Td = SETTLE * k;
+    const dr = (Tr * (v0 + V)) / 2, dd = (Td * (V + VF)) / 2, Tc = Math.max(0, (D0 - dr - dd) / V), T = Tr + Tc + Td;
+    const I = (u) => u * u * u - u * u * u * u / 2;                 // integral of smoothstep, 0..1/2
+    const at = (t) => {
+      if (t <= Tr) { const u = t / Tr; return v0 * t + (V - v0) * Tr * I(u); }
+      if (t <= Tr + Tc) return dr + V * (t - Tr);
+      const u = Math.min(1, (t - Tr - Tc) / Td);
+      return dr + V * Tc + V * Td * u - (V - VF) * Td * I(u);
+    };
+    const end = at(T) || 1;
+    dropGlide();
+    S.dir = 1;
+    // t0 one frame back: the first frame of a leg already moves (by ~VF a frame), never 0 or a sliver
+    S.glide = { from: S.x, to, t0: performance.now() - 17, dur: T, ease: (p) => at(Math.max(0, p) * T) / end, done, drift: true };
+    S.tx = to; D.legs++; kick();
+  }
+
+  // ---------------------------------------------------------------- screen readers
+  // #announce (aria-live polite) says where you are when the chain changes and when a chain's end
+  // comes up; #where is its visible form. Wording (interface voice, no numbers but the step):
+  //   a jump      "Elsewhere: 1999 · III, step 12 of 40, through the word stairs."
+  //               "Another path of 1999 · III, from step 4."            (a fork)
+  //   a seam      "Past the end of 1999 · II. Now 1999 · III, step 3 of 40, through the word stairs."
+  //   an end      "This is where 1999 · III is now. Someone may be describing this image now."
+  //   live words  "New words in 1999 · III, step 41."
+  const said = [];
+  function announce(text) {
+    if (!announceEl || !text) return;
+    said.push(text);  // what comes up in one moment (a seam and an end) is said as one message
+    if (said.t) return;
+    said.t = setTimeout(() => {
+      const t = said.splice(0).join(" "); said.t = 0;
+      if (announceEl.textContent === t) announceEl.textContent = "";  // the same news again is still news
+      announceEl.textContent = t;
+    }, 0);
+  }
+  function seamWords(seg, placeText) {
+    const seam = S.items.find((it) => it.kind === "seam" && it.seg === seg);
+    const c = seg.chain;
+    if (seam && seam.fork) {
+      const at = seam.node && seam.node.depth > 1 ? `step ${seam.node.depth - 1}` : "the seed";
+      return { seam, text: `Another path of ${c.title}, from ${at}.` };
+    }
+    const through = seam && seam.word ? `, through the word ${seam.word}` : "";
+    return { seam, text: `${c.title}, ${placeText}${through}.` };
+  }
+
+  // The first page where elsewhere() leads. A word's arrival is the image described with it, then
+  // those words; when they lie off the walked path the server names the child (branch) to go through,
+  // so the word the seam promised is always in the line ahead (host a2 #1).
+  const arrivalUrl = (ew) => `/api/journey/${ew.chain}?from=${ew.node}&dir=fwd&limit=${PAGE}${ew.branch ? `&via=${ew.branch}` : ""}`;
 
   function newSeg(j, ew = {}) {
     const seg = { cid: j.chain.id, chain: j.chain, first: j.path[0].id, last: j.path[j.path.length - 1].id,
       lastNode: j.path[j.path.length - 1], backMore: false, ended: false, cont: false, alive: true, loading: false,
-      polledAt: Date.now() };
+      polledAt: Date.now(), word: ew.via === "word" ? ew.word : "" };  // word: the one that brought you here
     if (!j.more) seg.ended = true;
     S.segs.push(seg);
     seen.add(seg.cid);
@@ -623,15 +874,35 @@
       whereEl.replaceChildren(...parts.map((p) => el("span", {}, p)));
     }
     if (seg !== S.whereSeg) {
-      if (S.whereSeg) announceEl.textContent = `${c.title}, ${parts[1]}`;
+      const before = S.whereSeg;
+      if (before) {
+        const { seam, text } = seamWords(seg, parts[1]);
+        const pv = seam && S.items[S.items.indexOf(seam) - 1];
+        if (S.jumpAnnounce) announce(/^Another path/.test(text) ? text : `Elsewhere: ${text}`);
+        else if (S.items.indexOf(it) > S.items.findIndex((x) => x.seg === before))
+          announce(`${pv && pv.kind === "end" && pv.seg === before ? `Past the end of ${before.chain.title}. ` : ""}${/^Another path/.test(text) ? text : `Now ${text}`}`);
+        else announce(`Back in ${c.title}, ${parts[1]}.`);
+      }
+      S.jumpAnnounce = false;
       S.whereSeg = seg;
+    }
+    // a chain's end, once, when its sentence is in view and you are reading that chain
+    for (const e of S.mounted || []) {
+      if (e.kind !== "end" || e.said || e.seg !== seg || S.jumping) continue;
+      if (e.x + S.g.gapIn < S.x + S.g.vw - S.g.m && e.x + widthOf(e) > S.x) {
+        e.said = true;
+        const lines = [`This is where ${e.seg.chain.title} is now.`];
+        if (e.node.being_described) lines.push("Someone may be describing this image now.");
+        if (e.seg.chain.status === "closed") lines.push("This chain was closed here.");
+        announce(lines.join(" "));
+      }
     }
     const place = placePath(seg.cid, n.id);
     if (place !== S.place && !S.holdPlace) { S.place = place; scheduleUrl(); }  // held during a jump: its place is pushed
   }
   function scheduleUrl() {
     if (S.urlTimer) return;
-    const wait = Math.max(0, URL_EVERY - (Date.now() - S.urlAt));
+    const wait = Math.max(0, (D.on ? URL_EVERY_DRIFT : URL_EVERY) - (Date.now() - S.urlAt));
     S.urlTimer = setTimeout(() => {
       S.urlTimer = 0; S.urlAt = Date.now();
       if (location.pathname !== S.place) history.replaceState({ j: S.hist }, "", S.place);
@@ -641,6 +912,7 @@
   // ---------------------------------------------------------------- motion: arriving and the jump
   const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   const CROSS = "cubic-bezier(0.45, 0, 0.55, 1)";  // --e-cross
+  const TRAVEL_CSS = `cubic-bezier(${(typeof MOTION !== "undefined" && MOTION.ease.travel) || [0.5, 0, 0.12, 1]})`;  // --e-travel
   const secs = (k, d) => (typeof MOTION !== "undefined" ? MOTION[k] : d);
   const imgOf = (it) => (it && it.kind === "img" && it.el ? it.el.querySelector("img") : null);
   // a plain opacity fade with the Web Animations API (kept off Motion so nothing can be left hidden)
@@ -652,23 +924,35 @@
     return a.finished.then(done, done);
   }
 
-  // The bridge word, where it stands in the words you arrive at, comes in view once with a single
-  // quiet settle (0.6 -> 1 over settle), in step with the words' own fade when they are coming up
-  // (the jump), so it lands a beat after them. Never again for that item; none with reduced motion.
+  // The bridge word, where it stands in the words you arrive at, lands once with a single quiet
+  // settle (0.6 -> 1 over settle) AFTER the camera has come to rest with it in view, and after its
+  // words have finished their own fade: the link the seam promised is kept in front of you, not
+  // somewhere you passed (host a2 #1). Until then it is held at 0.6 (also while it travels by in
+  // view). Never again for that item; none with reduced motion.
+  const BRIDGE_HOLD = 0.6, BRIDGE_AFTER = 120;  // ms after the rest (or the words' fade) it begins
   function settleBridges() {
     if (RM || S.freshJump) return;  // a jump being laid out: its fades are set before this runs
+    const still = !S.glide && S.x === S.tx && !S.v && !drag;
+    let vr = null;
     for (const it of S.mounted || []) {
       if (it.kind !== "words" || !it.bridge || it.bridgeSettled || !it.el) continue;
-      if (it.x >= S.x + S.g.vw || it.x + it.w <= S.x) continue;
-      it.bridgeSettled = true;
+      if (it.x >= S.x + S.g.vw || it.x + widthOf(it) <= S.x) continue;
       const em = it.el.querySelector(".j-bridge");
-      if (!em) continue;
-      let delay = 0;
+      if (!em) { it.bridgeSettled = true; continue; }
+      if (!em.getAnimations().length) em.style.opacity = String(BRIDGE_HOLD);
+      if (!still) continue;
+      vr = vr || view.getBoundingClientRect();
+      const r = em.getBoundingClientRect();
+      if (r.left < vr.left || r.right > vr.right) continue;  // not whole in view: wait for a rest where it is
+      it.bridgeSettled = true;
+      let delay = 0;  // after the words' own fade (a jump's arrival), if it is still running
       for (const a of it.el.getAnimations()) {
-        const d = (a.effect.getTiming().delay || 0) - (a.currentTime || 0);
-        if (a.playState === "running") delay = Math.max(delay, d);
+        if (a.playState !== "running") continue;
+        const tm = a.effect.getComputedTiming();
+        delay = Math.max(delay, (tm.endTime || 0) - (a.currentTime || 0));
       }
-      em.animate([{ opacity: 0.6 }, { opacity: 1 }], { duration: secs("settle", 0.4) * 1000, delay, easing: CROSS, fill: "backwards" });
+      em.style.opacity = "";
+      em.animate([{ opacity: BRIDGE_HOLD }, { opacity: 1 }], { duration: secs("settle", 0.4) * 1000, delay: delay + BRIDGE_AFTER, easing: CROSS, fill: "backwards" });
     }
   }
 
@@ -700,14 +984,15 @@
     });
   }
 
-  // The jump (plan 2.4), measured per frame by ui/a2m/jump.js (host budget: an answer in the first
-  // frame, the camera off within 150 ms, at rest within 1.2 s):
+  // The jump (plan 2.4), measured per frame by ui/a3m/jump.js (host budget: an answer in the first
+  // frame, the camera off within 150 ms, at rest within 1.35 s, never faster than 3.5 px/ms):
   //     0 ms   the road ahead of the click leaves (ease-out, visible in the first frame, 160 ms)
   //   ~40 ms   the camera sets off (gather), bringing the seam's word in from the right
   //   80-260   the seam's word and title come up where the old words were (no two texts at once)
-  //  ~240-570  cross: the word passes at reading speed (<= 1 px/ms) for 330 ms: "you are crossing"
-  //  ~570-1070 arrive: decide, then the long soft rest; the arriving picture comes up (arriveImage)
-  //            and the words around it settle in, ending with the camera (~1.07-1.12 s)
+  //  ~280-610  cross: the word passes at reading speed (<= 1 px/ms) for 300-330 ms: "you are crossing"
+  //  ~610-1260 arrive: up to at most VPEAK, then the long soft landing; the arriving picture comes up
+  //            (arriveImage) and the words around it settle in, ending with the camera (~1.25-1.31 s)
+  //  rest+150  the bridge word, where it stands in the arriving words, settles (settleBridges)
   // No overshoot, no backward frame, a whole px at rest. The orientation line
   // changes when the reading point crosses the seam's middle (orient), and the pushed place is
   // held until then. Any input during the jump takes over at once and shows everything.
@@ -732,33 +1017,80 @@
     e.animate([{ opacity: 1 }, { opacity: 0 }], { duration: LEAVE_MS, delay: -16, easing: LEAVE_EASE, fill: "backwards" });
   }
 
-  // The jump's camera path (all in ms and track px), one monotone move in three parts:
-  //   gather  from rest up to reading speed, bringing the seam's word into view (Hermite, v 0 -> vr)
-  //   cross   the word passes at reading speed vr (<= 1 px/ms, pursuit-readable) for CROSS_MS:
+  // The jump's camera path (all in ms and track px), one monotone move in three parts, each made of
+  // smoothstep velocity segments (so the speed is continuous everywhere, and never negative):
+  //   gather  from rest up to reading speed, bringing the seam's word to ~0.8 vw (0 -> vr; a long
+  //           way to the word goes up to Vg <= VPEAK first, then down to vr)
+  //   cross   the word passes at reading speed vr (<= 1 px/ms, pursuit-readable) for Tb:
   //           the felt "you are crossing"; the orientation line changes as its middle passes 0.4 vw
-  //   arrive  decide, then the long soft rest on the arrival (a cubic-bezier that leaves at vr)
-  // Velocity is continuous at both joins and never negative (no backward frame). Click to rest
-  // stays within ~1.15 s at every size (host budget 1.2 s).
-  const CROSS_MS = 330;
+  //   arrive  vr up to V (AR_UP), a cruise at V if the way is long, V down to rest (AR_DOWN: the long
+  //           soft landing). V <= VPEAK at every size, so a long jump is a passage, not a fling
+  //           (host a2 #2: the arrive was 5.6-7.7 px/ms).
+  // Click to rest within JUMP_BUDGET + the depart; a jump too long for that at VPEAK gives up time,
+  // never speed: some of its crossing (the word stays readable >= 300 ms), landing and gather; only a
+  // very long one (an image clicked while most of it is still off to the right, at 2560 px) takes longer.
+  // Measured per frame (ui/a3m/jump.js, speed curves ui/a3m/curves.py): LOG.md, archive round 3 (motion).
+  const CROSS_MS = 330, CROSS_MIN = 270;
+  const VPEAK = 3.35;           // px/ms: the jump's top speed (host: <= 3.5 measured per frame)
+  const JUMP_BUDGET = 1270;     // ms of camera path: click to rest <= ~1.35 s with the depart and the last frame
+  const AR_UP = 170, AR_DOWN = 470, AR_DOWN_MIN = 340, AR_UP_MIN = 130, GATHER_MIN = 200;
+  const Ism = (u) => u * u * u - u * u * u * u / 2;           // integral of smoothstep over 0..u
+  // the travel curve's top speed in units of D / T (for short jumps and other timed moves)
+  const TRAVEL_PEAK = (() => { let m = 0; for (let i = 0; i < 400; i++) m = Math.max(m, (EASE.travel((i + 1) / 400) - EASE.travel(i / 400)) * 400); return m; })();
+  // a timed move on the travel curve whose top speed stays within VPEAK
+  const travelSecs = (D, min = 0.9) => Math.max(min, (Math.abs(D) * TRAVEL_PEAK) / VPEAK / 1000);
+  // velocity segments [T, v0, v1] (smoothstep from v0 to v1 over T ms) -> distance, position at t
+  const segLen = (sg) => sg.reduce((d, [T, a, b]) => d + (T * (a + b)) / 2, 0);
+  function segAt(sg, t) {
+    let x = 0;
+    for (const [T, a, b] of sg) {
+      if (t >= T) { x += (T * (a + b)) / 2; t -= T; continue; }
+      return x + a * t + (b - a) * T * Ism(t / T);
+    }
+    return x;
+  }
   function jumpPath(x0, x1, wordX) {
     const vw = S.g.vw, D = x1 - x0;
     const vr = Math.min(0.8, Math.max(0.35, vw / 2000));      // reading speed, px/ms (0.64 at 1280)
     // where the word should enter the cross: its centre at ~0.8 vw (just inside the right of the view)
-    let dA = Math.max(0, wordX - 0.8 * vw - x0);
-    const Ta = Math.max(240, Math.min(400, dA / 1.6));          // the seam's word is up by ~260 ms
-    dA = Math.max(dA, 0.6 * vr * Ta);                            // never slower than reading pace
-    const dB = vr * CROSS_MS;
-    if (dA + dB > 0.75 * D) return null;                         // a short jump: the plain travel curve
-    const Tc = Math.max(420, Math.min(500, 1080 - Ta - CROSS_MS)), dC = D - dA - dB;
-    const s = (vr * Tc) / dC;                                    // initial slope of the arrive curve
-    const C = bezier([0.25, Math.min(0.9, 0.25 * s), 0.12, 1]);
-    const T = Ta + CROSS_MS + Tc;
-    const at = (t) => {
-      if (t <= Ta) { const u = t / Ta; return dA * (3 * u * u - 2 * u * u * u) + vr * Ta * (u * u * u - u * u); }
-      if (t <= Ta + CROSS_MS) return dA + vr * (t - Ta);
-      return dA + dB + dC * C((t - Ta - CROSS_MS) / Tc);
+    const dA0 = Math.max(0, wordX - 0.8 * vw - x0);
+    let Ta = Math.max(240, Math.min(400, dA0 / 1.6)), Tb = CROSS_MS, Tr = AR_UP, Td = AR_DOWN;
+    if (Math.max(dA0, 0.5 * vr * Ta) + vr * CROSS_MS > 0.75 * D) return null;  // a short jump: the plain travel curve
+    let sg = null, gl = 0;
+    const gather = () => {
+      const dA = Math.max(dA0, 0.5 * vr * Ta);
+      if (dA <= 0.5 * vr * Ta + 0.5) return [[Ta, 0, vr]];
+      // up to Vg and down to vr, half the time each: dA = Ta (1.5 Vg + 0.5 vr) / 2
+      let Vg = ((2 * dA) / Ta - 0.5 * vr) / 1.5;
+      if (Vg <= VPEAK) return [[Ta / 2, 0, Vg], [Ta / 2, Vg, vr]];
+      // a long way to the word: up to VPEAK, cruise, down to vr
+      Vg = VPEAK; const Tu = 150, Tn = 150, dr = (Tu * Vg) / 2 + (Tn * (Vg + vr)) / 2;
+      Ta = Tu + Tn + Math.max(0, (dA - dr) / Vg);
+      return [[Tu, 0, Vg], [Ta - Tu - Tn, Vg, Vg], [Tn, Vg, vr]];
     };
-    return { T, Ta, Tb: CROSS_MS, Tc, ease: (p) => (D ? at(p * T) / D : 1) };
+    const plan = () => {
+      const g = gather(), dC = D - segLen(g) - vr * Tb;
+      gl = g.length;
+      let V = (dC - (Tr * vr) / 2) / ((Tr + Td) / 2), Tk = 0, tr = Tr, td = Td;
+      if (V < vr) { const k = dC / (vr * (Tr + Td / 2)); tr *= k; td *= k; V = vr; }  // a short arrive: less time
+      else if (V > VPEAK) { V = VPEAK; Tk = (dC - (tr * (vr + V)) / 2 - (td * V) / 2) / V; }  // a long one: cruise
+      sg = [...g, [Tb, vr, vr], [tr, vr, V], ...(Tk > 0 ? [[Tk, V, V]] : []), [td, V, 0]];
+      return sg.reduce((t, x) => t + x[0], 0);
+    };
+    // over the budget: give up time in this order (each step re-planned at once)
+    const steps = [
+      () => Tb > 300 && (Tb = Math.max(300, Tb - 15)),
+      () => Td > 380 && ((Td = Math.max(380, Td - 30)), (Tr = Math.max(140, Tr - 10))),
+      () => Ta > GATHER_MIN && dA0 < 0.6 * VPEAK * Ta && (Ta = Math.max(GATHER_MIN, Ta - 20)),
+      () => Tb > CROSS_MIN && (Tb = Math.max(CROSS_MIN, Tb - 15)),
+      () => Td > AR_DOWN_MIN && ((Td = Math.max(AR_DOWN_MIN, Td - 20)), (Tr = Math.max(AR_UP_MIN, Tr - 5))),
+    ];
+    let T = plan();
+    for (let i = 0; i < 60 && T > JUMP_BUDGET; i++) { if (!steps.find((f) => f())) break; T = plan(); }
+    const end = segLen(sg) || 1, path = sg;
+    const peak = Math.max(...sg.map((x) => Math.max(x[1], x[2])));
+    S.jumpPlan = { D: Math.round(D), dA: Math.round(dA0), T: Math.round(T), vr, peak: +peak.toFixed(2), segs: sg.map((x) => [Math.round(x[0]), +x[1].toFixed(2), +x[2].toFixed(2)]) };
+    return { T, Ta: sg.slice(0, gl).reduce((t, x) => t + x[0], 0), Tb, ease: (p) => segAt(path, Math.max(0, p) * T) / end };
   }
 
   async function motionJump(ctx) {
@@ -796,11 +1128,15 @@
     setTimeout(() => leaving.forEach((e) => e.remove()), Math.max(0, LEAVE_MS - (performance.now() - departedAt)) + 30);
     if (tok !== S.jumpTok) { finish(true); return; }
     // 2. the path: gather, cross (the seam's word at reading speed), arrive (jumpPath)
-    const wordEl = seam.el && seam.el.querySelector(".j-seam-word, .j-seam-fork");
+    // what is read in the crossing: the bridge word, the fork's line, the opening of the words ahead,
+    // and if there is none of these (a seed with nothing written yet), the arriving chain's title
+    const wordEl = seam.el && (seam.el.querySelector(".j-seam-word, .j-seam-fork, .j-seam-line") || seam.el.querySelector(".j-seam-title"));
     let wordX = seam.x + S.g.seamW / 2;
     if (wordEl) { const r = wordEl.getBoundingClientRect(); wordX = S.x + (r.left + r.right) / 2 - view.getBoundingClientRect().left; }
     const path = jumpPath(S.x, Math.round(clampX(to)), wordX);
-    const T = path ? path.T : 900, since = performance.now() - departedAt;
+    const D = Math.round(clampX(to)) - S.x;
+    const T = path ? path.T : travelSecs(D) * 1000, since = performance.now() - departedAt;
+    if (!path) S.jumpPlan = { D: Math.round(D), short: true, T: Math.round(T) };
     const crossAt = path ? path.Ta + path.Tb : 450;  // the arrive part begins
     // the seam's word comes up where the old words were, once they have gone (no two texts at once),
     // full before the cross begins
@@ -810,8 +1146,10 @@
     if (img) { lead.el.style.opacity = ""; img.dataset.arrive = "1"; arriveImage(img, { duration: 0.6, delay: Math.max(0, crossAt - 120 - since) / 1000 }); }
     // the words around the arrival settle in as the camera comes to rest (ending with it)
     for (const x of fresh) if (x !== seam && x !== lead && x.el) fade(x.el, 0, 1, 360, Math.max(0, T - 360 - since));
-    S.freshJump = false; settleBridges();
-    const landed = await new Promise((res) => moveTo(to, { dur: T / 1000, ease: path ? path.ease : EASE.travel, done: () => res(true), cancel: () => res(false) }));
+    const landed = await new Promise((res) => {
+      moveTo(to, { dur: T / 1000, ease: path ? path.ease : EASE.travel, done: () => res(true), cancel: () => res(false) });
+      S.freshJump = false; settleBridges();  // the camera is on its way: the bridge is held until it rests
+    });
     finish(!landed);
   }
 
@@ -835,7 +1173,7 @@
       const [sn, fk, avoid] = k.split("|"), read = wordsRead(it);
       p = (async () => {
         const ew = await api(`/api/journey/elsewhere?cid=${it.seg.cid}&nid=${it.node.id}&seen=${sn}&forks=${fk}${read ? `&read=${read}` : ""}${avoid ? `&avoid=${avoid}` : ""}`);
-        const j = await api(`/api/journey/${ew.chain}?from=${ew.node}&dir=fwd&limit=${PAGE}`);
+        const j = await api(arrivalUrl(ew));
         const pic = new Image(); pic.decoding = "async"; pic.src = withToken(`${j.path[0].url}?w=${thumbW()}`);  // into the cache
         return { ew, j };
       })();
@@ -892,7 +1230,9 @@
       const seam = { kind: "seam", seg: ns, node: j.path[0], word: ew.via === "word" ? ew.word : null, fork: ew.via === "fork" };
       const list = [seam, ...itemsFor(ns, j.path, lead)];
       markBridge(list, seam.word);
+      if (!seam.word && !seam.fork) seam.line = seamLine(list);
       S.lastWord = seam.word || "";  // the next click prefers another word (no groove of one word)
+      S.jumpAnnounce = true;  // orient() says "Elsewhere: ..." when the line crosses into it
       S.jumping = false;  // let the new line stream while the camera travels
       S.freshJump = true;  // until motion has set the arriving fades (settleBridges)
       append(list);
@@ -905,7 +1245,7 @@
       S.place = location.pathname; S.urlAt = Date.now();
       S.dir = 1;
       const run = (window.JourneyMotion && window.JourneyMotion.jump) || defaultJump;
-      await run({ from: it, seam, arrival, to: rest(arrival), moveTo, reduced: RM, leaving, items: list, departedAt: depart.t0 });
+      await run({ from: it, seam, arrival, to: restArrive(arrival), moveTo, reduced: RM, leaving, items: list, departedAt: depart.t0 });
       // a jump made from the keyboard: focus goes on with you, to the arriving image (never left on
       // an element that is gone; the clicked image stays in the line behind you)
       if (keyboard) {
@@ -922,7 +1262,7 @@
     if (j < S.hist) target = S.jumps[j] && S.jumps[j].from;
     else if (j > S.hist) target = S.jumps[j - 1] && S.jumps[j - 1].arrival;
     S.hist = j;
-    if (target && S.items.includes(target)) { moveTo(rest(target), { dur: 0.9, ease: EASE.travel }); return; }
+    if (target && S.items.includes(target)) { const x = rest(target); moveTo(x, { dur: travelSecs(x - S.x), ease: EASE.travel }); return; }
     S.jumps = []; S.hist = 0;
     arrive(location.pathname);  // that part of the line was let go: arrive there afresh
   }
@@ -948,12 +1288,13 @@
     endIfDone(seg);
     const first = S.items[0];
     S.x = S.tx = S.arrivedX = rest(first); S.v = 0; S.glide = null;
+    if (missing) announce("That place is not in the archive.");
+    announce(`${seg.chain.title}, ${first.node.depth ? `step ${first.node.depth} of ${Math.max(seg.chain.steps, first.node.depth)}` : "seed"}.`);
     apply(); update();
     motionArrive(first);
     S.place = placePath(seg.cid, first.node.id);
     history.replaceState({ j: S.hist }, "", S.place);
     S.urlAt = Date.now();
-    announceEl.textContent = `${seg.chain.title}, ${first.node.depth ? `step ${first.node.depth}` : "seed"}`;
     if (missing) {
       const note = el("span", { class: "j-missing" }, "That place is not in the archive.");
       hintEl.prepend(note);
@@ -967,6 +1308,7 @@
   function onWheel(e) {
     if (e.ctrlKey) return;  // pinch zoom stays the browser's
     e.preventDefault();
+    touched();
     let d = Math.abs(e.deltaX) > Math.abs(e.deltaY) ? e.deltaX : e.deltaY;
     if (e.deltaMode === 1) d *= 40; else if (e.deltaMode === 2) d *= S.g.vw;
     if (!d) return;
@@ -987,12 +1329,18 @@
   // touch and pen: drag along the dominant axis; swipe left (or up) = forward; tap = click
   let drag = null, suppressClick = 0;
   function onDown(e) {
+    touched();
     if (e.pointerType === "mouse" || !e.isPrimary) return;
     drag = { x: e.clientX, y: e.clientY, t: performance.now(), x0: S.x, axis: null, samples: [[performance.now(), S.x]] };
     dropGlide(); S.tx = S.x; S.v = 0;  // a finger down holds the line where it is
   }
   function onMove(e) {
-    if (!drag || e.pointerId === undefined) return;
+    if (!drag || e.pointerId === undefined) {
+      // a mouse moved over a drifting exhibition screen: someone is there
+      if (D.on && e.pointerType === "mouse" && Math.hypot(e.movementX || 0, e.movementY || 0) > 2) touched();
+      return;
+    }
+    S.inputAt = performance.now();
     const dx = e.clientX - drag.x, dy = e.clientY - drag.y;
     if (!drag.axis) { if (Math.hypot(dx, dy) < 6) return; drag.axis = Math.abs(dx) >= Math.abs(dy) ? "x" : "y"; }
     const d = -(drag.axis === "x" ? dx : dy);
@@ -1030,6 +1378,7 @@
     if (e.altKey || e.ctrlKey || e.metaKey) return;
     const t = e.target;
     if (t && (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName))) return;
+    touched();
     if (t && t.closest && t.closest(".bar, #copy") && (e.key === " " || e.key === "Enter")) return;
     const vw = S.g.vw;
     switch (e.key) {
@@ -1084,6 +1433,7 @@
   function unscroll() { if (view.scrollLeft || view.scrollTop) { view.scrollLeft = 0; view.scrollTop = 0; } }
   function onFocus(e) {
     unscroll();
+    if (!S.quietFocus) touched();
     const b = e.target.closest && e.target.closest(".j-img");
     if (S.quietFocus || !b || !b.matches(":focus-visible")) return;
     const it = elItem.get(b);
@@ -1140,10 +1490,13 @@
     view.addEventListener("scroll", unscroll, { passive: true });
     document.addEventListener("keydown", onKey);
     document.addEventListener("keyup", onKeyUp);
+    document.addEventListener("pointerdown", () => touched(), { capture: true, passive: true });
+    document.addEventListener("wheel", (e) => { if (!view.contains(e.target)) touched(); }, { capture: true, passive: true });  // also outside the line (Copy link, the nav)
     copyBtn.addEventListener("click", copyLink);
     addEventListener("popstate", onPop);
     let rt = 0;
-    addEventListener("resize", () => { clearTimeout(rt); rt = setTimeout(relayout, 150); });
+    addEventListener("resize", () => { touched(); clearTimeout(rt); rt = setTimeout(relayout, 150); });
+    document.addEventListener("visibilitychange", () => { if (document.hidden) stopDrift(); else armIdle(); });
     // The words are measured in their own font: wait for it briefly, measure again if it comes later.
     const fontsIn = document.fonts && document.fonts.status === "loaded";
     if (document.fonts && !fontsIn) {
@@ -1152,7 +1505,9 @@
     }
     S.g = readGeometry();
     await arrive(location.pathname);
+    armIdle();
     window.__journey = S;  // for the test scripts (ui/a1x)
+    window.__drift = D; D.start = startDrift;    // for the drift test (ui/a3x/drift.js)
     window.__journeyStops = stops;  // for the test scripts (ui/a2m: where a coast comes to rest)
   }
   window.initJourney = initJourney;

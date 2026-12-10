@@ -381,6 +381,7 @@ button:disabled { opacity: 0.35; cursor: default; }
   --gap-in: 8vw;
   --gap-out: 4vw;
   --seam-w: max(30vw, 280px);
+  --arrive-keep: 0.45;  /* after a jump: a very wide image keeps its right edge this far (x vw) into the view, so its words can come in (chains.js restArrive) */
   --quiet: #6b6b65;
   position: fixed; inset: 0; z-index: 1;
 }
@@ -416,16 +417,20 @@ button:disabled { opacity: 0.35; cursor: default; }
   overflow-wrap: break-word; hyphens: manual; text-wrap: pretty; user-select: text; cursor: text;
 }
 
-/* the seam between chains: a page-colour gap with the new chain's title, small; the bridge word
-   (one of the words just read) alone in Newsreader italic; or, at a fork, "the line splits here" */
+/* the seam between chains: a page-colour gap with the new chain's title, small, and one thing to read
+   while you cross it: the bridge word (one of the words just read) alone in Newsreader italic; or, at
+   a fork, "another path from step n" (interface voice, the step is the only number); or, when nothing
+   carried you across (no shared word), the opening of the words ahead in the reader's italic,
+   cut with an ellipsis (.j-seam-line, chains.js seamLine) */
 .j-seam { width: var(--seam-w); justify-content: center; }
 .j-seam-in { display: grid; gap: var(--s1); justify-items: start; max-width: calc(var(--seam-w) - 2 * var(--s3)); }
 /* the word (or the fork) is what carried you across, so it stands first; the place is named under it */
-.j-seam-word, .j-seam-fork { order: -1; }
+.j-seam-word, .j-seam-fork, .j-seam-line { order: -1; }
 .j-seam p { margin: 0; }
 .j-seam-title { font: 400 var(--t-s)/1.45 var(--sans); color: var(--quiet); }
 .j-seam-word { font: italic 400 var(--words)/1.2 var(--serif); color: var(--ink); }
-.j-seam-fork { font: 400 var(--t-m)/1.45 var(--sans); color: var(--ink); }
+.j-seam-fork { font: 400 18px/1.45 var(--sans); color: var(--ink); text-wrap: balance; }
+.j-seam-line { font: italic 400 calc(var(--words) * 0.84)/1.35 var(--serif); color: var(--ink); text-wrap: balance; }
 /* the bridge word again, where it stands in the words you arrive at (chains.js wraps it in
    <em class="j-bridge">): the seam's italic, nothing more: same ink, no box, no underline */
 .j-text .j-bridge { font: inherit; font-style: italic; color: inherit; background: none; }
@@ -458,7 +463,7 @@ button:disabled { opacity: 0.35; cursor: default; }
 .j-where { margin: 0; font: 400 13px/1.6 var(--sans); color: var(--quiet); min-width: 0; font-variant-numeric: tabular-nums; }
 .j-where span { display: inline-block; white-space: nowrap; margin-right: 2.2em; }
 .j-where span:last-child { margin-right: 0; }
-.j-copy { pointer-events: auto; font-size: 13px; color: var(--quiet); padding: 6px 0; flex: none; }
+.j-copy { pointer-events: auto; font-size: 13px; color: var(--quiet); padding: 6px 0; flex: none; transition: opacity var(--m-settle) var(--e-cross); }
 .j-copy:hover { color: var(--ink); }
 
 @media (min-width: 1600px) {
@@ -514,8 +519,24 @@ button:disabled { opacity: 0.35; cursor: default; }
   /* a chain's end stands on its own, narrow, so the seam's resting place shows it whole: the end,
      the word, and the new chain's first image at the right edge */
   .j-end { padding-right: var(--s2); }
-  .j-seam-in { max-width: calc(var(--seam-w) - 2 * var(--s1)); }
   .j-end-in { width: 40vw; }
+  /* (archive round 3) the threshold: the end line in the reader's face at reading size, the bridge
+     word larger in italic beside it, the new chain's title quiet under the word. Both hang from the
+     top of the words column of the image before them (--ar from chains.js), not from the screen's
+     middle: you read the end on the line where you read the words. The seam stays 36vw; its text
+     starts at its left (32px after the end's text), so no empty band opens between them.
+     The word is fitted to the seam by its length (--len from chains.js): 32px, down to 20px. */
+  .j-end, .j-seam {
+    align-items: flex-start;
+    padding-top: calc(var(--stack-top) + min(var(--img-h), calc(var(--img-wmax) / var(--ar, 1.75))) + var(--stack-gap));
+  }
+  .j-end-in { font: 400 var(--words)/1.4 var(--serif); gap: var(--s2); }
+  .j-end-in p + p { font: 400 var(--t-s)/1.45 var(--sans); }
+  .j-seam { justify-content: flex-start; }
+  .j-seam-in { max-width: calc(var(--seam-w) - var(--s2)); gap: 6px; }
+  .j-seam-word { font-size: clamp(20px, calc((var(--seam-w) - var(--s2)) / (var(--len, 8) * 0.5)), 32px); line-height: 1.05; margin-top: -1px; }
+  .j-seam-fork { font-size: 16px; }
+  .j-seam-line { font-size: 18px; line-height: 1.35; text-wrap: pretty; }
 }
 /* phone, landscape (and any short screen): the same line, set for 390px of height: the words at
    19px on a 34ch measure (24px gave 4-line columns, three of them), the image under the hint */
@@ -525,6 +546,14 @@ button:disabled { opacity: 0.35; cursor: default; }
   .j-end-in { font-size: 16px; }
   .j-foot { padding-top: var(--s1); padding-bottom: max(var(--s2), env(safe-area-inset-bottom)); }
 }
+/* exhibition drift (chains.js puts class "drifting" on #journey while the line travels by itself,
+   and takes it off with the first input): the instruction and "Copy link" fade, the pointer hides;
+   the orientation line stays, as it is the visible form of what #announce says (no second text).
+   Any input brings them back at once (no transition on the way back in). */
+.journey.drifting .j-hint, .journey.drifting .j-copy { opacity: 0; pointer-events: none; transition-duration: var(--m-hand); }
+.journey.drifting .j-view { cursor: none; }
+@media (prefers-reduced-motion: reduce) { .j-copy { transition: none; } }
+
 /* motion: a tap on an image is answered by the road ahead leaving (chains.js), not by a grey flash */
 .j-img { -webkit-tap-highlight-color: transparent; }
 @media (prefers-reduced-motion: reduce) { .j-hint { transition: none; } }

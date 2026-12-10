@@ -253,8 +253,10 @@ class ArchiveIndex:
                   at_end: bool = False, read: str | None = None, avoid: str | None = None,
                   rng=random) -> dict | None:
         """Where a click (or a chain's end) takes the reader, in the plan's order (2.4):
-        the other path at a fork; else another chain through the rarest word just read;
-        else a chain not visited yet (least recently visited when every chain has been)."""
+        the other path at a fork; else another chain through the rarest word just read, arriving
+        where that word is read (the image described with it, then those words: `node`, `words`,
+        and `branch` when they are off the walked path); else a chain not visited yet (least
+        recently visited when every chain has been)."""
         self.fresh()
         c = self.chains.get(cid)
         n = c.nodes.get(nid) if c and nid else None
@@ -271,11 +273,29 @@ class ArchiveIndex:
         seen_order = {s: i for i, s in enumerate(seen)}  # later = more recent
         unseen = [x for x in self.order if x not in seen_order and x != cid]
 
-        def arrive(chain_id: str, hit: str | None) -> str:
+        def meet(chain_id: str, w: str) -> dict | None:
+            """Where the reader meets w in that chain: the image that was described with it, the
+            words with w next. A description on the walked path is preferred; one on another path is
+            reached through `branch` (the journey's via=), so the word is always in the line ahead.
+            A chain's end leads to the earliest such words (a beginning, as near the seed as the word
+            allows); a click to any of them. None if no visible description there holds w."""
             cc = self.chains[chain_id]
-            if at_end or not hit:
-                return cc.seed
-            return cc.nodes[hit]["parent"] or cc.seed  # the image that was described with the word
+            hits = [h for h in self.post.get(w, {}).get(chain_id, ())
+                    if h in cc.nodes and cc.nodes[h]["parent"] in cc.nodes and w in cc.words.get(h, ())]
+            if not hits:
+                return None
+            on_walk = set(cc.walk)
+            walked = [h for h in hits if h in on_walk]
+            pool = walked or hits
+            if at_end:
+                h = min(pool, key=lambda h: (cc.nodes[h]["depth"], cc.nodes[h]["created_at"]))
+            else:
+                h = rng.choice(pool)
+            par = cc.nodes[h]["parent"]
+            out = {"chain": chain_id, "node": par, "via": "word", "word": w, "lead": "image", "words": h}
+            if cc.next.get(par) != h:
+                out["branch"] = h  # off the walked path: the journey goes on through this child
+            return out
 
         # 2. the rarest content word of the words just read
         words = []
@@ -294,22 +314,24 @@ class ArchiveIndex:
             rare.remove(avoid)
             rare.append(avoid)
         for w in rare:
-            hits = [x for x in self.post.get(w, {}) if x != cid and x not in seen_order]
-            if hits:
-                x = rng.choice(hits)
-                return {"chain": x, "node": arrive(x, rng.choice(self.post[w][x])), "via": "word", "word": w,
-                        "lead": "image"}
+            hits = [x for x in self.post.get(w, {}) if x != cid and x not in seen_order and x in self.chains]
+            rng.shuffle(hits)
+            for x in hits:  # a word is offered only where it can be met (meet); else the next word
+                m = meet(x, w)
+                if m:
+                    return m
         # 3. elsewhere: a chain not visited yet
         if unseen:
             x = rng.choice(unseen)
             return {"chain": x, "node": self._random_step(x, at_end, rng), "via": "random", "lead": "image"}
         # everything has been visited: a word into the least recently visited chain, else that chain
         for w in rare:
-            hits = [x for x in self.post.get(w, {}) if x != cid]
-            if hits:
-                x = min(hits, key=lambda h: seen_order.get(h, -1))
-                return {"chain": x, "node": arrive(x, rng.choice(self.post[w][x])), "via": "word", "word": w,
-                        "lead": "image"}
+            hits = sorted((x for x in self.post.get(w, {}) if x != cid and x in self.chains),
+                          key=lambda h: seen_order.get(h, -1))
+            for x in hits:
+                m = meet(x, w)
+                if m:
+                    return m
         others = [x for x in self.order if x != cid] or self.order
         if not others:
             return None

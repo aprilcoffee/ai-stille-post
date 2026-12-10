@@ -40,8 +40,17 @@
       .j-seam  a page-colour gap between chains: <div class="j-seam"><div class="j-seam-in">
                  <p class="j-seam-title">title</p>
                  <p class="j-seam-word">stairs</p>            (the bridge word, Newsreader italic), or
-                 <p class="j-seam-fork">the line splits here</p>  (a fork)
+                 <p class="j-seam-fork">another path from step 4</p>  (a fork; "from the seed" at 0), or
+                 <p class="j-seam-line">A crying baby with hair buns…</p>  (no word carried you across:
+                    the opening of the words ahead, <= 6 words / 44 characters, Newsreader italic)
                </div></div>
+               There is always one thing to read while you cross (motion crosses it at reading speed);
+               no number but the step of a fork.
+               Phone portrait: the seam's text starts at its left, and the seam and the end before it
+               hang from the top of the words column of the panel coming in at the right (chains.js sets
+               --ar = that image's w/h on both): the end line in Newsreader 20, the word beside it in
+               italic fitted to the 36vw seam by its length (--len on .j-seam-word, 32px down to 20px),
+               the title quiet under the word. A threshold you read on the line you read the words on.
       .j-end   the end of a chain, in the words slot, interface voice:
                <div class="j-end"><div class="j-end-in"><p>This is where <span class="j-title">1999 · III</span> is now.</p>
                  <p>Someone may be describing this image now.</p> (only while being_described)
@@ -52,6 +61,9 @@
       a words panel rests with its text at the same left (phone 16px); phone portrait: see above.
       A seam rests centred, but never with the end panel before it cut off: then the end's text
       rests at the margin, and you see the end, the word and title, and the new chain coming in.
+      After a jump (restArrive, not a key stop): an image so wide that its words would start past the
+      view's edge slides out at the left until the words' first column is whole in view, keeping its
+      right edge at least --arrive-keep (0.45) of the view in, so it is still the reading item.
       Seam widths (--seam-w): max(30vw, 280px); 24vw from 1600 wide; 30vw on a landscape phone;
       36vw on a portrait phone.
     #where   the quiet orientation line, bottom-left: <span>title</span><span>step 12 of 40</span><span>date</span>
@@ -61,9 +73,25 @@
              chains.js adds class "gone" after the first ~200 px of travel. A permalink that leads
              nowhere prepends <span class="j-missing">That place is not in the archive.</span> (its
              own line above the hint, Plex Sans 14, --quiet; no inline style).
-    #announce aria-live: where you are after a jump or at a seam. -#}
+    #announce aria-live: where you are after a jump, at a seam, at a chain's end, and when new words
+             come in at an end you rest at (wording: the "screen readers" section of chains.js).
+             #where is its visible form; no second visible text is added for it.
+    #j-img-how hidden; every .j-img has aria-describedby="j-img-how" (what pressing it does).
+             The image's alt is the words that MADE it (the machine was given only those words);
+             a seed's alt names it as the chain's first image. The words written about it follow in
+             the line as text and are not repeated in the alt.
+    Exhibition drift: chains.js puts class "drifting" on #journey while the line travels by itself;
+             the hint and "Copy link" fade and the pointer hides, #where stays. Any input removes it.
+
+    A reading aid (ARCHIVE.md: "unless one survives as a quiet reading aid"): decided NONE (host,
+    archive round 0 and round 3). There is no ruler and no lock band, and none is to be added. A
+    ruler without its number is still the chain's measured shape drawn beside the words; a lock
+    band hides steps. Both turn reading into inspection. The line itself makes drift and locking
+    felt: the distance travelled since the seed, and a long run of near-identical pictures is a
+    long, slow stretch of road. The only number on the journey is "step n of m". -#}
 <main class="journey" id="journey">
   <p class="visually-hidden" id="announce" aria-live="polite"></p>
+  <p class="visually-hidden" id="j-img-how">Goes elsewhere in the archive.</p>
   <div class="j-view" id="view" role="region" aria-label="The archive, one line through the chains" aria-roledescription="journey">
     <div class="j-track" id="track"></div>
   </div>
