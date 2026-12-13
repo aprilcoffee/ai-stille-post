@@ -185,6 +185,7 @@ cython_debug/
 
 # Ekphrasis Slide runtime data (chains, images, drafts, secret key)
 given_image/data/
+given_image/data-demo/
 
 # macOS
 .DS_Store

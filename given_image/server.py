@@ -8,6 +8,8 @@ Pages
 /admin     add seed images, close/reopen chains, hide nodes, export
 
 Run:  python server.py            (port 5070, or $PORT)
+      DEMO=1 python server.py     the sample chains in ./data-demo instead of the archive in ./data
+Copy: python server.py backup out.db   a consistent copy of the database while it runs
 Seed: python server.py add-seed [--private] path/to/image.jpg [more images...]
       --private: the seed is seen only by the first person given it; the archive and /screen
       start at step 1.
@@ -38,7 +40,10 @@ import generator  # noqa: E402
 from journey import ArchiveIndex  # noqa: E402
 from store import Store, now  # noqa: E402
 
-DATA_DIR = Path(os.environ.get("DATA_DIR", ROOT / "data"))
+# DEMO=1 serves a separate folder of sample chains (for trying out layouts), never the real archive.
+DEMO = os.environ.get("DEMO", "0") not in ("0", "false", "off", "")
+DATA_DIR = Path(os.environ.get("DEMO_DATA_DIR", ROOT / "data-demo") if DEMO
+                else os.environ.get("DATA_DIR", ROOT / "data"))
 ADMIN_TOKEN = os.environ.get("ADMIN_TOKEN", "")
 ARCHIVE_PUBLIC = os.environ.get("ARCHIVE_PUBLIC", "1") not in ("0", "false", "off")
 MAX_PROMPT_CHARS = 1000
@@ -249,8 +254,10 @@ def _thumb(path: str, mtime: float, w: int) -> bytes:
 
 @app.get("/draft/<did>.png")
 def img_draft(did):
-    img, _ = store.draft_paths(participant(), did)
-    if not img.exists() or not did.isalnum():
+    if not did.isalnum():
+        abort(404)
+    img = store.draft_image(participant(), did)
+    if not img.exists():
         abort(404)
     return send_file(img, mimetype="image/png")
 
@@ -406,7 +413,8 @@ def api_admin_status():
                      "branch_on_conflict": store.branch_on_conflict,
                      "archive_public": ARCHIVE_PUBLIC,
                      "scorer": embed_score.name(),
-                     "generator": os.environ.get("GENERATOR", "stability")},
+                     "generator": os.environ.get("GENERATOR", "stability"),
+                     "demo": DEMO, "data_dir": str(DATA_DIR)},
     })
 
 
@@ -425,12 +433,7 @@ def api_admin_new_chains():
             png = to_png(f.read())
         except Exception:
             abort(400, f"Not an image: {f.filename}")
-        chain = store.create_chain(t, png)
-        if request.form.get("seed_private"):
-            with store.lock:
-                chain = store.load_chain(chain["id"])
-                chain["seed_private"] = True
-                store.save_chain(chain)
+        chain = store.create_chain(t, png, private=bool(request.form.get("seed_private")))
         made.append(chain["id"])
     return jsonify({"created": made})
 
@@ -475,11 +478,20 @@ def api_admin_clear_assignments():
 @app.get("/api/admin/export.zip")
 @admin_only
 def api_admin_export():
+    """The archive as files anyone can read: chains/<id>/chain.json and nodes/*.png, plus
+    archive.db (the database itself, which the app can be started from)."""
+    import json
+    import tempfile
     buf = io.BytesIO()
     with zipfile.ZipFile(buf, "w", zipfile.ZIP_STORED) as z:
-        for p in store.chains_dir.rglob("*"):
-            if p.is_file():
-                z.write(p, Path("chains") / p.relative_to(store.chains_dir))
+        for cid, chain in store.export_json().items():
+            z.writestr(f"chains/{cid}/chain.json", json.dumps(chain, indent=2, ensure_ascii=False))
+        for p in store.chains_dir.rglob("*.png"):
+            z.write(p, Path("chains") / p.relative_to(store.chains_dir))
+        with tempfile.TemporaryDirectory() as td:
+            db = Path(td) / "archive.db"
+            store.backup(db)
+            z.write(db, "archive.db")
     buf.seek(0)
     return send_file(buf, mimetype="application/zip", as_attachment=True,
                      download_name="the-given-image-archive.zip")
@@ -501,12 +513,7 @@ def api_error(e):
 def cli_add_seed(args: list[str]) -> None:
     private = "--private" in args
     for p in (a for a in args if a != "--private"):
-        chain = store.create_chain(Path(p).stem, to_png(Path(p).read_bytes()))
-        if private:
-            with store.lock:
-                chain = store.load_chain(chain["id"])
-                chain["seed_private"] = True
-                store.save_chain(chain)
+        chain = store.create_chain(Path(p).stem, to_png(Path(p).read_bytes()), private=private)
         print(f"created chain {chain['id']} ({chain['title']}) from {p}"
               + (" (private seed)" if private else ""))
 
@@ -514,6 +521,10 @@ def cli_add_seed(args: list[str]) -> None:
 if __name__ == "__main__":
     if len(sys.argv) > 1 and sys.argv[1] == "add-seed":
         cli_add_seed(sys.argv[2:])
+        sys.exit(0)
+    if len(sys.argv) > 2 and sys.argv[1] == "backup":
+        store.backup(Path(sys.argv[2]))
+        print(f"database copied to {sys.argv[2]} (images are in {DATA_DIR}/chains and {DATA_DIR}/drafts)")
         sys.exit(0)
     embed_score.preload_in_background()
     import threading

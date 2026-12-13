@@ -65,6 +65,7 @@ async function loadStatus() {
   const st = s.settings;
   const held = s.assignments.length;
   document.getElementById("status-summary").replaceChildren(
+    st.demo ? el("p", { class: "error", style: "margin-top:0" }, `Demo data (DEMO=1): ${st.data_dir}. Not the real archive.`) : "",
     el("p", { style: "margin-top:0" }, `${held} ${held === 1 ? "image is" : "images are"} being described right now.`),
     el("p", { class: "note" },
       `Images from ${st.generator}. Scores from ${st.scorer}. An image is held for ${st.lease_minutes} minutes, `

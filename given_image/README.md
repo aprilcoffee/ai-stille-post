@@ -80,7 +80,9 @@ cache, or downloaded on first use). The terminal prints `[score] loaded ...`, or
 | `ADMIN_TOKEN` | — | **Set this on a public server.** Admin is then at `/admin?token=...`. Without it, admin only works from the same machine. |
 | `SECRET_KEY` | generated | Signs the anonymous participant cookie. Generated once into `data/.secret_key` if unset. |
 | `PORT` | `5070` | |
-| `DATA_DIR` | `./data` | Where chains, images and drafts are stored. |
+| `DATA_DIR` | `./data` | Where the database and the images are stored. |
+| `DEMO` | `0` | `1` serves the sample chains in `DEMO_DATA_DIR` instead of the archive, to try out layouts. The real archive is never touched; `/admin` says when demo data is on. |
+| `DEMO_DATA_DIR` | `./data-demo` | The sample data folder. Any data folder works here, including an old one of JSON files (it is imported on first start). |
 | `ARCHIVE_PUBLIC` | `1` | `0` hides `/chains` and `/screen` from the public (admin can still see them with the token). With `1`, participants can read earlier descriptions in `/chains` before writing their own. |
 | `LEASE_MINUTES` | `30` | How long a given image is held for one participant. |
 | `MAX_DRAFTS` | `8` | Generations per participant per given image. |
@@ -96,26 +98,44 @@ cache, or downloaded on first use). The terminal prints `[score] loaded ...`, or
 
 ```
 data/
-  chains/<chain_id>/
-    chain.json          # title, status, and every step: parent, description, SigLIP scores, time
-    nodes/<node_id>.png
-  drafts/<participant>/ # every generated draft, including ones not passed on
-  assignments.json      # who currently holds which image
+  archive.db            # SQLite: chains, steps, every draft, who holds which image
+  chains/<chain_id>/nodes/<node_id>.png   # the image of each step
+  drafts/<participant>/<draft_id>.png     # every image made, passed on or not
+  thumbs/               # smaller copies, made on demand (safe to delete)
 ```
 
-Everything is plain JSON and PNG, so the archive stays readable without the app.
+The database has four tables: `chains`, `nodes` (each step: its parent, the
+words that made it, SigLIP scores, author, time, hidden or not), `drafts` (every
+try, linked to the image it was made from and, once passed on, to the step it
+became) and `assignments` (who holds which image until when). SQLite is part of
+Python: there is no database server to install or run.
+
+"Download the archive" in `/admin` gives a zip anyone can read without the app:
+`chains/<id>/chain.json` and the images, plus `archive.db` itself.
+
+A data folder from an earlier version (`chains/*/chain.json`) is imported into
+`archive.db` the first time the app starts on it; the old files are kept,
+renamed `chain.imported.json`.
+
 Participants are anonymous: a random id in a cookie, never shown publicly.
 
-## Running publicly
+## Moving to a server
 
-Run one server process (state is kept in files with a process-wide lock), for example:
+1. Stop the app (or take a consistent copy while it runs:
+   `python server.py backup archive-copy.db`, then copy the image folders).
+2. Copy the whole `data/` folder to the server.
+3. Start the app there with `DATA_DIR` pointing at it. Nothing else moves:
+   everything the archive is lives in that folder.
+
+Run one server process, for example:
 
 ```bash
 pip install gunicorn
 gunicorn -w 1 --threads 8 -b 0.0.0.0:5070 server:app
 ```
 
-Put it behind HTTPS (e.g. Caddy or nginx), set `ADMIN_TOKEN`, and back up `data/`.
+Put it behind HTTPS (e.g. Caddy or nginx), set `ADMIN_TOKEN` and `SECRET_KEY`,
+and back up `data/` (a nightly `python server.py backup` plus the image folders).
 
 ## Design
 

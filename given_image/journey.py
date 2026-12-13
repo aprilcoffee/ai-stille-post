@@ -11,7 +11,6 @@ person wrote, never a similarity.
 """
 from __future__ import annotations
 
-import os
 import random
 import re
 import time
@@ -86,30 +85,19 @@ class ArchiveIndex:
 
     # ------------------------------------------------------------------ build
     def fresh(self) -> "ArchiveIndex":
-        """Make sure the index reflects the chain files (at most one check every REFRESH s)."""
+        """Make sure the index reflects the database (at most one check every REFRESH s)."""
         t = time.monotonic()
         if t - self.checked < REFRESH and self.chains:
             return self
         with self.lock:
             if time.monotonic() - self.checked < REFRESH and self.chains:
                 return self
-            seen = set()
-            try:
-                entries = list(os.scandir(self.store.chains_dir))
-            except FileNotFoundError:
-                entries = []
-            for d in entries:
-                if not d.is_dir():
-                    continue
-                p = Path(d.path) / "chain.json"
-                try:
-                    m = p.stat().st_mtime
-                except FileNotFoundError:
-                    continue
-                seen.add(d.name)
-                old = self.chains.get(d.name)
+            versions = self.store.chain_versions()
+            seen = set(versions)
+            for cid, m in versions.items():
+                old = self.chains.get(cid)
                 if old is None or old.mtime != m:
-                    self._load(d.name, m)
+                    self._load(cid, m)
             for cid in [c for c in self.chains if c not in seen]:
                 self._drop_words(self.chains.pop(cid))
             self.order = sorted(self.chains, key=lambda c: self.chains[c].created_at)
