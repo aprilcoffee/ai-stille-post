@@ -7,9 +7,9 @@
 {% block body_class %}slide line{% endblock %}
 {% block header %}{% endblock %}
 {% block body %}
-{#- All chains, as one slide going down (static/slide.css "all chains", static/chains.js).
+{#- All chains, as one line going down (static/slide.css "all chains", static/chains.js).
     The page scrolls down for ever. Images and the words that made them alternate left and right,
-    and a red chute runs through every image. A chain's end leads on to another chain (through a
+    and a thin red line runs through every image. A chain's end leads on to another chain (through a
     word of the last words read, else somewhere not seen yet); clicking an image changes chain
     there: what came after it goes, and another chain (or another path of the same one) carries
     on from that picture. Starts somewhere at random, or at /chains/<chain>/<step> (the address
@@ -19,12 +19,12 @@
   <p id="where" aria-hidden="true"></p>
   <div class="right">
     <button class="copy" id="copy" type="button" aria-label="Copy a link to this place" title="Copy a link to this place"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M10 14a4 4 0 0 0 5.66 0l3-3a4 4 0 0 0-5.66-5.66l-1 1"/><path d="M14 10a4 4 0 0 0-5.66 0l-3 3a4 4 0 0 0 5.66 5.66l1-1"/></svg></button>
-    <button class="die" id="die" type="button" aria-label="Start somewhere else" title="Start somewhere else"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="18" height="18"/><circle cx="8" cy="8" r="1" fill="currentColor"/><circle cx="16" cy="16" r="1" fill="currentColor"/><circle cx="12" cy="12" r="1" fill="currentColor"/></svg></button>
+    <button class="random" id="random" type="button" aria-label="Start somewhere else" title="Start somewhere else"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7h4l10 10h4M3 17h4l10-10h4M18 4l3 3-3 3M18 14l3 3-3 3"/></svg></button>
   </div>
 </header>
 <p class="visually-hidden" id="announce" aria-live="polite"></p>
-<main id="line" aria-label="All chains, one slide going down">
-  <svg id="chute" class="chute" aria-hidden="true"><path class="edge"/><path class="bed"/><path class="shine"/></svg>
+<main id="line" aria-label="All chains, one line going down">
+  <svg id="chute" class="chute" aria-hidden="true"><path class="bed"/></svg>
 </main>
 <p class="l-hint" id="hint">Scroll down. Click an image to change chain.</p>
 {% endblock %}

@@ -6,26 +6,25 @@
 {% block body_class %}slide take{% endblock %}
 {% block header %}{% endblock %}
 {% block body %}
-{#- Taking part, as a slide (static/slide.css). Left (on a phone: above) the chute: the image you were
-    given is a print high on the slope and stays there the whole time; the image your words make
-    comes down the slope and lands below it. Right (below) a ladder and your words: you climb by
-    writing, one rung for each line. The beats are classes on #app:
+{#- Taking part (static/slide.css). Left (on a phone: above) the image you were given, which stays
+    the whole time; the image your words make appears below it, on one thin red line that runs down
+    from the given image. Right (below) your words. The beats are classes on #app:
       looking  an image is given, nothing written yet
       telling  there are words
       making   the words are locked and read, an image is being made (20-60 s)
-      seeing   the made image has landed; tries as thumbnails with their numbers; try again or pass it on
-      passing  the chosen image is leaving down the slope
+      seeing   the made image is shown; tries as thumbnails with their numbers; try again or pass it on
+      passing  the chosen image is fading out
       done     it has gone; the given image and the words stay
     You write once: after the first image the words are locked (the server holds them too), and
     "try again" makes another image from the same words. -#}
 <main id="app" class="looking" hidden>
   <p class="visually-hidden" id="announce" aria-live="polite"></p>
   <figure id="pic" aria-label="The images">
-    <svg id="rail" class="chute" aria-hidden="true"><path class="edge"/><path class="bed"/><path class="shine"/></svg>
+    <svg id="rail" class="chute" aria-hidden="true"><path class="bed"/></svg>
     <div class="slot" id="gs"><div class="fit">
       <div class="print"><img id="given" alt="The image you were given"></div>
       <span class="label">Given</span>
-      <button id="btn-skip" class="skip" type="button" aria-label="Show me a different image" title="Show me a different image"><svg class="i" viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18"/><circle cx="8" cy="8" r="1" fill="currentColor"/><circle cx="16" cy="16" r="1" fill="currentColor"/><circle cx="12" cy="12" r="1" fill="currentColor"/></svg></button>
+      <button id="btn-skip" class="skip" type="button" aria-label="Show me a different image" title="Show me a different image"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7h4l10 10h4M3 17h4l10-10h4M18 4l3 3-3 3M18 14l3 3-3 3"/></svg></button>
     </div></div>
     <div class="slot" id="ms"><div class="fit">
       <div class="print">
@@ -52,7 +51,6 @@
     <p id="status" role="status"></p>
     <div id="bar"></div>
   </section>
-  <div id="mirror" class="type" aria-hidden="true"></div>
 </main>
 <section id="none" hidden>
   <h1>No image is waiting.</h1>

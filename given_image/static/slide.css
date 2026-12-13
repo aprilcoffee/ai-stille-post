@@ -1,12 +1,10 @@
 /* Ekphrasis Slide: taking part (/, body.take) and all chains (/chains, body.line).
    Admin and /screen keep style.css.
 
-   One idea runs through both pages, kept quiet: a single red line, a slope. On / it runs from the
-   given image down to the one made from your words, and on past the page; in /chains it runs down
-   through every image. Everything else is black on off-white paper, square, straight and still.
-   The human words are typed. The machine's number is set in red and is shown only when real.
-   Motion only answers an action: a made image comes down the line, a passed one goes on down it.
-   Under reduced motion nothing moves. */
+   One thin red line runs through both pages: on / from the given image down to the one made from
+   your words, in /chains down through every image. Everything else is black on off-white paper,
+   square, straight and still. The human words are typed. The machine's number is set in red and
+   is shown only when real. Motion is a fade, only in answer to an action; none under reduced motion. */
 
 :root {
   --paper: #ECEAE5; --ink: #111; --red: #D7140C; --grey: #77746D; --rule: rgba(17,17,17,.16);
@@ -14,7 +12,6 @@
   --shout: "Anton", Impact, sans-serif;
   --ui: "Archivo Narrow", "Arial Narrow", sans-serif;
   --ease: cubic-bezier(.2, 0, 0, 1);
-  --fall: cubic-bezier(.5, 0, .9, .5);
   --grain: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='240' height='240'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.9' numOctaves='2' stitchTiles='stitch'/%3E%3CfeColorMatrix values='0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 .5 0'/%3E%3C/filter%3E%3Crect width='240' height='240' filter='url(%23n)' opacity='.12'/%3E%3C/svg%3E");
 }
 * { box-sizing: border-box; margin: 0; padding: 0; }
@@ -27,14 +24,11 @@ svg.i { width: 24px; height: 24px; fill: none; stroke: currentColor; stroke-widt
 .icon-link:hover { color: var(--red); }
 :focus-visible { outline: 2px solid var(--red); outline-offset: 3px; }
 
-/* the line: drawn by script as one path; only the red stroke is shown */
-.chute path { fill: none; stroke-linejoin: round; stroke-linecap: round; }
-.chute .edge, .chute .shine { display: none; }
-.chute .bed { stroke: var(--red); stroke-width: 2px; }
+/* the red line: drawn by script as one path */
+.chute path { fill: none; stroke: var(--red); stroke-width: 2px; stroke-linejoin: round; stroke-linecap: round; }
 
 /* a print: the image, square-cornered, flat on the page */
 .print { position: absolute; inset: 0; overflow: hidden; background: #1a1a1a; }
-.tape { display: none; }
 .stamp { color: var(--red); font: 400 22px/1 var(--shout); font-variant-numeric: tabular-nums; background: var(--paper); padding: 4px 6px 3px; }
 
 /* ================================================================== taking part (/) */
@@ -65,12 +59,11 @@ html:has(body.take) { height: 100%; }
 .skip svg.i { width: 20px; height: 20px; }
 .making .skip, .seeing .skip, .passing .skip, .done .skip { display: none; }
 
-/* the made image comes down the line and settles; passed on (or tried again) it goes on down the line */
-#made { visibility: hidden; transform: translate(calc(var(--fx) * -1), calc(var(--fy) * -1)); }
-#made.rest { visibility: visible; transform: none; }
-#made.in { visibility: visible; transform: none; animation: land .8s var(--ease) both; }
-#made.out { visibility: visible; transform: translate(calc(var(--fx) * 1.3), calc(var(--fy) * 1.3)); opacity: 0; transition: transform .7s var(--fall), opacity .7s var(--fall); }
-@keyframes land { from { transform: translate(calc(var(--fx) * -.35), calc(var(--fy) * -.35)); opacity: 0; } to { transform: none; opacity: 1; } }
+/* the made image fades in when it is ready, and out when it is passed on or another try replaces it */
+#made { visibility: hidden; }
+#made.rest { visibility: visible; }
+#made.in { visibility: visible; animation: fade .6s var(--ease) both; }
+#made.out { visibility: visible; opacity: 0; transition: opacity .4s var(--ease); }
 
 /* the machine's reading on the made print: the tries, and the number */
 #reading { position: absolute; inset: 0; z-index: 2; pointer-events: none; }
@@ -91,7 +84,7 @@ html:has(body.take) { height: 100%; }
 #tries button.new { animation: fade .5s both; }
 @keyframes fade { from { opacity: 0; } to { opacity: 1; } }
 
-/* the words: typed on the paper. The type size never changes with their length. */
+/* the words, typed. The type size never changes with their length. */
 #words { --head: 64px; position: relative; display: flex; flex-direction: column; min-height: 0; padding: 0 36px 0 40px; border-left: 1px solid var(--rule); }
 #words header { flex: none; height: var(--head); display: flex; justify-content: space-between; align-items: center; }
 #box { position: relative; flex: 1; min-height: 0; margin-top: 10px; }
@@ -104,7 +97,6 @@ html:has(body.take) { height: 100%; }
 #read { display: none; }
 .making #read span { color: rgba(17,17,17,.3); transition: color .2s; }
 .making #read span.r { color: var(--ink); }
-#mirror { position: absolute; visibility: hidden; pointer-events: none; left: -9999px; top: 0; }
 #status { font: 500 14px/1.3 var(--ui); min-height: 0; }
 #status.error { color: var(--red); font-weight: 700; padding: 6px 0; }
 
@@ -152,9 +144,9 @@ body.line { overflow-x: clip; }
 .line-head .right { display: flex; align-items: center; gap: 6px; }
 #where { font: 500 13px/1 var(--ui); color: var(--grey); max-width: 46vw; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 #where:empty { display: none; }
-.die, .copy { border: 0; background: transparent; color: var(--ink); width: 40px; height: 40px; display: grid; place-items: center; cursor: pointer; transition: color .15s; }
-.die:hover, .copy:hover { color: var(--red); }
-.copy svg.i, .die svg.i { width: 22px; height: 22px; }
+.random, .copy { border: 0; background: transparent; color: var(--ink); width: 40px; height: 40px; display: grid; place-items: center; cursor: pointer; transition: color .15s; }
+.random:hover, .copy:hover { color: var(--red); }
+.copy svg.i, .random svg.i { width: 22px; height: 22px; }
 .copy.done { color: var(--red); }
 
 #line { position: relative; width: min(1100px, 100%); margin: 0 auto; padding: 110px 24px 50vh; }
@@ -188,7 +180,7 @@ body.line { overflow-x: clip; }
 .l-missing { display: block; color: var(--red); font-weight: 700; }
 .l-empty { margin: 30vh auto; text-align: center; font: 400 22px/1.3 var(--type); }
 body.drifting { cursor: none; }
-body.drifting .l-hint, body.drifting .copy, body.drifting .die { opacity: 0; }
+body.drifting .l-hint, body.drifting .copy, body.drifting .random { opacity: 0; }
 @media (max-width: 700px) {
   #line { padding: 80px 16px 50vh; }
   .l-img { width: 74%; } .l-img.r { margin-left: 26%; }

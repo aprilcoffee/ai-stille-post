@@ -1,4 +1,4 @@
-// Taking part, as a slide (templates/participate.html, static/slide.css).
+// Taking part (templates/participate.html, static/slide.css).
 //
 // The server holds everything that matters: the image given to this person (a lease), and the
 // images made for it (drafts, newest first in /api/given). The page keeps only what must survive
@@ -12,7 +12,7 @@
 
 const $ = (id) => document.getElementById(id);
 const app = $("app"), given = $("given"), made = $("made"), prompt = $("prompt"), read = $("read");
-const bar = $("bar"), mirror = $("mirror");
+const bar = $("bar");
 const REDUCE = matchMedia("(prefers-reduced-motion: reduce)").matches;
 
 let data = null;        // the last /api/given payload
@@ -73,7 +73,6 @@ function setBeat(b) {
   read.style.display = writing ? "none" : "block";
   $("ph").hidden = b !== "looking";
   drawBar();
-  climb();
   requestAnimationFrame(rail);
 }
 
@@ -98,19 +97,7 @@ function drawBar() {
   on("btn-make", make); on("btn-again", tryAgain); on("btn-pass", passOn); on("btn-another", another);
 }
 
-// ------------------------------------------------------------------ the ladder: one red rung per line written
-function climb() {
-  const words = $("words");
-  if (beat !== "telling") { words.style.setProperty("--climb", "0px"); return; }
-  const lh = parseFloat(getComputedStyle(prompt).lineHeight) || 40;
-  mirror.style.width = prompt.clientWidth + "px";
-  mirror.textContent = prompt.value + "​";
-  const lines = prompt.value.trim() ? Math.round(mirror.scrollHeight / lh) : 0;
-  const top = words.querySelector("header").offsetHeight + lh * 0.32;
-  words.style.setProperty("--climb", lines ? Math.round(top + lines * lh + 1) + "px" : "0px");
-}
-
-// ------------------------------------------------------------------ the chute: one straight slope through both prints, then the run-out
+// ------------------------------------------------------------------ the red line: one straight slope through both prints, then on past the page
 function fitTo(slot, img) {               // size a print to its image (aspect ratio), so nothing is cropped
   if (img.naturalWidth) $(slot).style.setProperty("--ar", (img.naturalWidth / img.naturalHeight).toFixed(4));
 }
@@ -126,14 +113,9 @@ function rail() {
   const sx = gx - dx * H, sy = gy - dy * H;
   const ey = Math.max(my + 20, H * 0.9), ex = mx + dx * (ey - my) / (dy || 1);
   const d = `M ${sx} ${sy} L ${ex} ${ey} Q ${ex + dx * H * 0.25} ${H * 0.99}, ${W * 1.4} ${H * 0.99}`;
-  $("rail").style.setProperty("--w", Math.round(Math.min(W * 0.78, 640)) + "px");
   for (const p of $("rail").querySelectorAll("path")) p.setAttribute("d", d);
-  const k = Math.max(m.height, g.height) * 1.15;
-  app.style.setProperty("--fx", Math.round(dx * k) + "px");
-  app.style.setProperty("--fy", Math.round(dy * k) + "px");
-  app.style.setProperty("--tilt", ((Math.atan2(dy, dx) * 180) / Math.PI - 90) * -0.12 + "deg");
 }
-new ResizeObserver(() => { rail(); climb(); }).observe($("pic"));
+new ResizeObserver(rail).observe($("pic"));
 new ResizeObserver(rail).observe($("ms"));
 
 // ------------------------------------------------------------------ the words being read while the image is made
@@ -161,18 +143,17 @@ function startReading(text) {
 }
 
 // ------------------------------------------------------------------ the made print, the tries, the stamp
-function leave() {  // the landed image settles first, so the slide away starts from where it is
+function leave() {  // the shown image fades out (passed on, or making way for another try)
   return new Promise((res) => {
     if (!made.classList.contains("in") && !made.classList.contains("rest")) { res(); return; }
     made.className = "rest"; void made.offsetWidth; made.className = "out";
-    setTimeout(res, REDUCE ? 0 : 760);
+    setTimeout(res, REDUCE ? 0 : 420);
   });
 }
 function landing(animate) {
   made.className = "";
   if (!animate || REDUCE) { made.className = "rest"; return; }
   void made.offsetWidth; made.className = "in";
-  const ms = $("ms"); ms.classList.remove("bump"); void ms.offsetWidth; ms.classList.add("bump");
 }
 function showDraft(id, { animate = false, fresh = false } = {}) {
   const d = draft(id);
@@ -237,7 +218,7 @@ function render(next, { arrived = false } = {}) {
   if (all.length) {
     const words = lockedWords();
     buildRead(words); tokens.forEach((t) => t.classList.add("r"));
-    if (prompt.value !== words) { prompt.value = words; climb(); }
+    if (prompt.value !== words) prompt.value = words;
     if (stillMaking) { setBeat("making"); startReading(words); poll(); return; }
     const kept = store.get(`es_shown_${givenUrl}`);
     const id = arrived ? data.drafts[0].id : (draft(chosen) ? chosen : draft(kept) ? kept : data.drafts[0].id);
@@ -353,14 +334,13 @@ prompt.addEventListener("input", () => {
   const has = prompt.value.trim().length > 0;
   if (has && beat === "looking") setBeat("telling");
   else if (!has && beat === "telling") setBeat("looking");
-  else climb();
   read.scrollTop = prompt.scrollTop;
 });
 prompt.addEventListener("keydown", (e) => {
   // Enter makes the image; Shift+Enter is a new line
   if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); if (beat === "telling") make(); }
 });
-addEventListener("resize", () => { rail(); climb(); });
+addEventListener("resize", rail);
 
 // ------------------------------------------------------------------ start
 (function start() {

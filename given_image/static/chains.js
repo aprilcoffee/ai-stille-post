@@ -1,4 +1,4 @@
-// All chains, as one slide going down (templates/chains.html, static/slide.css).
+// All chains, as one line going down (templates/chains.html, static/slide.css).
 //
 // Data: the journey API (server.py, journey.py).
 //   /api/archive/random                       -> {chain, node}: where to start
@@ -50,11 +50,10 @@
         html += `<p class="l-words ${side ? "r" : "l"}">${words(s.prompt, i <= 1 ? word : null)}</p>`;
         side ^= 1;
       }
-      const rot = (((s.depth * 37 + chain.id.charCodeAt(0) * 13) % 7) - 3) * 0.6;
       const alt = s.prompt ? s.prompt : `The first image of ${chain.title}`;
       const label = `${alt}. Step ${s.depth} of ${chain.steps} in ${chain.title}. Opens another chain from here.`;
       html += `<div class="l-img ${side ? "r" : "l"}" data-cid="${esc(chain.id)}" data-nid="${esc(s.id)}" data-step="${s.depth}" data-steps="${chain.steps}" data-title="${esc(chain.title)}">` +
-        `<button type="button" style="--rot:${rot}deg" aria-label="${esc(label)}"><img src="${esc(s.url)}" alt="" loading="lazy" style="--ar:${s.w || 4} / ${s.h || 3}">` +
+        `<button type="button" aria-label="${esc(label)}"><img src="${esc(s.url)}" alt="" loading="lazy" style="--ar:${s.w || 4} / ${s.h || 3}">` +
         `<span class="swap">Change chain</span>` +
         (s.score != null ? `<span class="stamp" aria-hidden="true">${s.score.toFixed(2)}</span>` : "") +
         `</button></div>`;
@@ -156,7 +155,7 @@
     }
   }
 
-  // ------------------------------------------------------------------ the chute through every image
+  // ------------------------------------------------------------------ the red line through every image
   let drawQueued = false;
   function drawChute() {
     if (drawQueued) return;
@@ -169,7 +168,6 @@
         return [r.left - box.left + r.width / 2, r.top - box.top + r.height / 2];
       });
       chute.style.height = line.scrollHeight + "px";
-      chute.style.setProperty("--w", Math.round(Math.min(box.width * 0.13, 120)) + "px");
       let d = "";
       if (pts.length > 1) {
         d = `M ${pts[0][0]} ${pts[0][1]}`;
@@ -220,7 +218,7 @@
   }, { passive: true });
   addEventListener("resize", drawChute);
 
-  document.getElementById("die").onclick = () => restart();
+  document.getElementById("random").onclick = () => restart();
   document.getElementById("copy").onclick = async (e) => {
     const b = e.currentTarget;
     try { await navigator.clipboard.writeText(location.href); b.classList.add("done"); say("Link copied."); setTimeout(() => b.classList.remove("done"), 2000); }
