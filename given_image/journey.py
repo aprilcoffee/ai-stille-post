@@ -145,7 +145,8 @@ class ArchiveIndex:
         # with the words someone wrote about an image the reader does not see
         c.private = bool(raw.get("seed_private"))
         c.nodes = {nid: {"id": nid, "parent": n.get("parent"), "depth": n.get("depth", 0),
-                         "prompt": n.get("prompt"), "created_at": n.get("created_at", 0)}
+                         "prompt": n.get("prompt"), "created_at": n.get("created_at", 0),
+                         "scores": n.get("scores")}
                    for nid, n in vis.items()}
         c.kids = {nid: [] for nid in c.nodes}
         for n in sorted(c.nodes.values(), key=lambda n: n["created_at"]):
@@ -217,9 +218,17 @@ class ArchiveIndex:
         par = n["parent"]
         return {"id": nid, "depth": n["depth"], "prompt": n["prompt"],
                 "url": f"/img/{c.id}/{nid}.png", "w": w, "h": h, "created_at": n["created_at"],
+                "score": self.score(n),
                 "fork": len(kids), "end": not kids,
                 "paths": len(c.kids[par]) if par in c.kids else 1,
                 "being_described": (not kids) and (c.id, nid) in live}
+
+    @staticmethod
+    def score(n: dict) -> float | None:
+        """The machine's reading of a step (image-to-image similarity), if it was measured."""
+        sc = n.get("scores") or {}
+        v = sc.get("similarity")
+        return None if sc.get("fake") or not isinstance(v, (int, float)) else round(float(v), 4)
 
     def meta(self, c: ChainIx, steps: int) -> dict:
         # rev: the chain file's mtime as the index last read it; a reader waiting at the chain's end

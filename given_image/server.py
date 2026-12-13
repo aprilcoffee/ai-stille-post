@@ -280,6 +280,11 @@ def api_generate():
     x = store.given_for(pid)
     if not x:
         abort(409, "There is no image to describe right now.")
+    # You write once: after the first image, every other image for this given image is made from
+    # the same words (participate.js locks them too). The oldest draft holds them.
+    earlier = store.drafts_for(pid, x)
+    if earlier and earlier[-1].get("prompt"):
+        prompt = earlier[-1]["prompt"]
     if x["drafts"] >= store.max_drafts:
         abort(429, f"You have used all {store.max_drafts} generations for this image. "
                    "Submit one of your drafts.")
