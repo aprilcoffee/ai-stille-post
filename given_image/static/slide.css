@@ -37,21 +37,19 @@ html:has(body.take) { height: 100%; }
 #app { position: fixed; inset: 0 auto auto 0; width: 100vw; height: 100dvh; overflow: hidden; display: grid; grid-template-columns: 54fr 46fr; }
 
 #pic { position: relative; display: flex; flex-direction: column; gap: 28px; padding: 40px 16px 56px 32px; min-height: 0; }
-#rail { position: absolute; z-index: 0; inset: 0; width: 100%; height: 100%; pointer-events: none; overflow: hidden; }
 .slot { position: relative; z-index: 1; min-height: 0; width: 72%; flex: 1 1 0; transition: flex-grow .8s var(--ease); }
 /* each print keeps its image's proportions: the whole given image is always seen, never cropped */
 .slot { container-type: size; display: flex; align-items: center; }
 .fit { position: relative; flex: none; width: min(100cqw, 100cqh * var(--ar, 1.3333)); height: min(100cqh, 100cqw / var(--ar, 1.3333)); }
-#gs .fit { margin-right: auto; } #ms .fit { margin-left: auto; }
-#gs { align-self: flex-start; }
-#ms { align-self: flex-end; flex-grow: 0; }
+#gs .fit, #ms .fit { margin-right: auto; }   /* both prints on one left edge: straight, nothing staggered */
+#ms { flex-grow: 0; }
 .making #ms, .seeing #ms, .passing #ms { flex-grow: 1; }
 .making #ms .print::after { content: ""; position: absolute; left: 0; bottom: 0; height: 2px; width: 30%; background: var(--red); animation: scan 1.6s var(--ease) infinite; }
 @keyframes scan { from { transform: translateX(-100%); } to { transform: translateX(340%); } }
 #given, #made { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; display: block; }
 #given { opacity: 0; transition: opacity .4s; } #given.ready { opacity: 1; }
 .label { position: absolute; z-index: 3; left: 0; top: -20px; color: var(--grey); font: 700 11px/1 var(--ui); text-transform: uppercase; letter-spacing: .14em; }
-#ms .label { color: var(--red); left: auto; right: 0; display: none; }
+#ms .label { color: var(--red); display: none; }
 .seeing #ms .label { display: block; }
 .skip { position: absolute; z-index: 3; right: 0; top: -34px; width: 32px; height: 32px; display: grid; place-items: center; border: 0; cursor: pointer;
   background: transparent; color: var(--grey); transition: color .15s; }

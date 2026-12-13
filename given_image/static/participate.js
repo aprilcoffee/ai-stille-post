@@ -73,7 +73,6 @@ function setBeat(b) {
   read.style.display = writing ? "none" : "block";
   $("ph").hidden = b !== "looking";
   drawBar();
-  requestAnimationFrame(rail);
 }
 
 function drawBar() {
@@ -97,26 +96,11 @@ function drawBar() {
   on("btn-make", make); on("btn-again", tryAgain); on("btn-pass", passOn); on("btn-another", another);
 }
 
-// ------------------------------------------------------------------ the red line: one straight slope through both prints, then on past the page
+// ------------------------------------------------------------------ the prints
 function fitTo(slot, img) {               // size a print to its image (aspect ratio), so nothing is cropped
   if (img.naturalWidth) $(slot).style.setProperty("--ar", (img.naturalWidth / img.naturalHeight).toFixed(4));
 }
-function rail() {
-  const pic = $("pic").getBoundingClientRect(), g = $("gs").firstElementChild.getBoundingClientRect(), m = $("ms").firstElementChild.getBoundingClientRect();
-  const W = pic.width, H = pic.height;
-  if (!W || !H) return;
-  const gx = g.left - pic.left + g.width / 2, gy = g.top - pic.top + g.height / 2;
-  const has = m.height > 30;
-  const mx = has ? m.left - pic.left + m.width / 2 : W * 0.78, my = has ? m.top - pic.top + m.height / 2 : H * 1.05;
-  let dx = mx - gx, dy = my - gy;
-  const L = Math.hypot(dx, dy) || 1; dx /= L; dy /= L;
-  const sx = gx - dx * H, sy = gy - dy * H;
-  const ey = Math.max(my + 20, H * 0.9), ex = mx + dx * (ey - my) / (dy || 1);
-  const d = `M ${sx} ${sy} L ${ex} ${ey} Q ${ex + dx * H * 0.25} ${H * 0.99}, ${W * 1.4} ${H * 0.99}`;
-  for (const p of $("rail").querySelectorAll("path")) p.setAttribute("d", d);
-}
-new ResizeObserver(rail).observe($("pic"));
-new ResizeObserver(rail).observe($("ms"));
+
 
 // ------------------------------------------------------------------ the words being read while the image is made
 let tokens = [], ri = 0, nextAt = 0, raf = 0;
@@ -206,7 +190,7 @@ function render(next, { arrived = false } = {}) {
   if (data.given.url !== givenUrl) {             // a new image is given (first load, skip, lease ran out)
     givenUrl = data.given.url;
     given.classList.remove("ready");
-    given.onload = () => { fitTo("gs", given); given.classList.add("ready"); rail(); };
+    given.onload = () => { fitTo("gs", given); given.classList.add("ready"); };
     given.src = givenUrl;
     made.className = ""; made.removeAttribute("src"); chosen = null;
     prompt.value = "";
@@ -340,7 +324,6 @@ prompt.addEventListener("keydown", (e) => {
   // Enter makes the image; Shift+Enter is a new line
   if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); if (beat === "telling") make(); }
 });
-addEventListener("resize", rail);
 
 // ------------------------------------------------------------------ start
 (function start() {
@@ -349,7 +332,7 @@ addEventListener("resize", rail);
     // just passed on (and reloaded): the hand-over stays until another image is asked for
     givenUrl = done.given;
     app.hidden = false;
-    given.onload = () => { fitTo("gs", given); given.classList.add("ready"); rail(); };
+    given.onload = () => { fitTo("gs", given); given.classList.add("ready"); };
     given.src = done.given;
     buildRead(done.words || ""); tokens.forEach((t) => t.classList.add("r"));
     setBeat("done");
