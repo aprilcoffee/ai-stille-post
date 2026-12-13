@@ -55,7 +55,7 @@
       const label = `${alt}. Step ${s.depth} of ${chain.steps} in ${chain.title}. Opens another chain from here.`;
       html += `<div class="l-img ${side ? "r" : "l"}" data-cid="${esc(chain.id)}" data-nid="${esc(s.id)}" data-step="${s.depth}" data-steps="${chain.steps}" data-title="${esc(chain.title)}">` +
         `<button type="button" style="--rot:${rot}deg" aria-label="${esc(label)}"><img src="${esc(s.url)}" alt="" loading="lazy" style="--ar:${s.w || 4} / ${s.h || 3}">` +
-        `<span class="tape"></span><span class="swap">Change chain</span>` +
+        `<span class="swap">Change chain</span>` +
         (s.score != null ? `<span class="stamp" aria-hidden="true">${s.score.toFixed(2)}</span>` : "") +
         `</button></div>`;
     });

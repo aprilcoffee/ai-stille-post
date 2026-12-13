@@ -16,8 +16,8 @@ no groups: anyone can join at any time.
 
 | Page | Who | What |
 |---|---|---|
-| `/` | participants | The given image at the top of a red slide, a place to write beside it. The words are written once: after the first image is made they are locked, and "try again" makes a new image from the same words. Each try lands on the slide under the given image with its SigLIP 2 resemblance as a stamp; earlier tries stay as small prints to choose from. "Pass on" sends the chosen image down the slide into the chain. New images take the given image's format. |
-| `/chains` | public, linked from `/` | One long page that scrolls downward and never ends: words, then the image made from them, then the next words, along a red slide. At a chain's end it jumps to another chain through a fork, a shared word, or at random. Click any image to change chain there. The address always points at the image you are on, so it can be shared; the dice starts somewhere at random; `?drift=1` scrolls by itself. |
+| `/` | participants | The given image at the top of a red line, a place to write beside it. The words are written once: after the first image is made they are locked, and "try again" makes a new image from the same words. Each try comes down the line to rest under the given image with its SigLIP 2 resemblance; earlier tries stay as small prints to choose from. "Pass on" sends the chosen image on down the line into the chain. New images take the given image's format. |
+| `/chains` | public, linked from `/` | One long page that scrolls downward and never ends: words, then the image made from them, then the next words, along a thin red line. At a chain's end it jumps to another chain through a fork, a shared word, or at random. Click any image to change chain there. The address always points at the image you are on, so it can be shared; the dice starts somewhere at random; `?drift=1` scrolls by itself. |
 | `/screen` | installation | Full-screen slideshow: each chain from seed to newest end, image and description. `?seconds=8` sets the time per image, `?chain=<id>` shows one chain. |
 | `/admin` | you | Start chains from seed images, close/reopen chains, hide unwanted images, release held images, download the archive. |
 
@@ -119,16 +119,15 @@ Put it behind HTTPS (e.g. Caddy or nginx), set `ADMIN_TOKEN`, and back up `data/
 
 ## Design
 
-A photocopied zine on a playground: off-white paper with grain, black ink, and
-one red, the slide. Three voices, three typefaces: what people write in
-Courier Prime, shouts and labels in Anton, the interface, kept small, in
-Archivo Narrow. Buttons are icons where they can be. The type size never
-changes with the length of the words. A ladder beside the words gains a red
-rung for every line written. Images are taped prints and are never cropped.
-The SigLIP score is a red rubber stamp and is only shown when it is real.
+Black on off-white paper, square and straight, with one red: a thin line, the
+slope, running from the given image down to the one made from the words, and
+in `/chains` down through every image. What people write is set in Courier
+Prime; the interface, kept small, in Archivo Narrow. Buttons are icons where
+they can be. The type size never changes with the length of the words. Images
+are never cropped. The SigLIP score is set in red and only shown when it is real.
 `/screen` and `/admin` keep the earlier plain look (`static/style.css`).
 
 Animation uses [Motion](https://motion.dev), vendored in `static/vendor/`, only
-in answer to an action (a new image sliding down to land, the chosen image sliding on into the chain).
+in answer to an action (a new image coming down the line, the chosen image going on down it).
 If the font service can't be reached, or the visitor prefers reduced motion,
 the pages work the same with fallback fonts and without animation.
