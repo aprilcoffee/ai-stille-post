@@ -1,4 +1,4 @@
-# The Given Image
+# Ekphrasis Slide
 
 A public, asynchronous web app built around one repeated act: **describing what you see**.
 
@@ -16,8 +16,8 @@ no groups: anyone can join at any time.
 
 | Page | Who | What |
 |---|---|---|
-| `/` | participants | One image and a place to write. After generating, the page shows the given image with the words on the left, and the new image with its SigLIP 2 rating and "Pass it on" on the right. The participant passes it on or tries again. New images take the given image's format. |
-| `/chains` | public, linked from `/` | All chains at once, one row each, from seed to newest end (splits stacked). Switch between an overview and a view with every description; click an image to see it large with its scores. Updates live. |
+| `/` | participants | The given image at the top of a red line, a place to write beside it. The words are written once: after the first image is made they are locked, and "try again" makes a new image from the same words. Each try appears under the given image with its SigLIP 2 resemblance; earlier tries stay as small prints to choose from. "Pass on" sends the chosen image into the chain. New images take the given image's format. |
+| `/chains` | public, linked from `/` | A map of the whole archive. Every image passed on is a point in 3D, placed by how the machine (SigLIP 2) sees it: images it finds alike are near each other, and each chain is a thin line from step to step, so how far a chain drifted is a distance you can see. Drag to turn, scroll or pinch to zoom. Click a point to read its chain beside the map, straight down: step number, the words, the image those words made, the machine's score. Open circles show where the machine places the words themselves. The address follows what you read (`/chains/<chain>/<step>`); the shuffle button opens a chain at random; `?drift=1` turns the map slowly by itself. |
 | `/screen` | installation | Full-screen slideshow: each chain from seed to newest end, image and description. `?seconds=8` sets the time per image, `?chain=<id>` shows one chain. |
 | `/admin` | you | Start chains from seed images, close/reopen chains, hide unwanted images, release held images, download the archive. |
 
@@ -32,6 +32,12 @@ no groups: anyone can join at any time.
   one anyway. Both then submit onto the same image and the chain **splits into a
   tree**. The archive shows splits as stacked branches. Set
   `BRANCH_ON_CONFLICT=0` to keep chains strictly linear (people then wait).
+- **Private seeds.** A chain's seed can be kept private (a personal photo, for
+  example): only the first person given it ever sees it. The archive and `/screen`
+  start that chain at step 1, with the words someone wrote about an image the
+  reader never sees, and the server answers 404 to anyone else asking for the
+  seed image. Set it with `python server.py add-seed --private photo.jpg`, the
+  checkbox when uploading in `/admin`, or "Keep seed private" on an existing chain.
 - **Generations.** Each participant can generate up to 8 drafts per given image
   (`MAX_DRAFTS`), which caps API cost, then passes one on.
 - **Machine reading (SigLIP 2).** Every generation is scored by a multimodal
@@ -74,56 +80,85 @@ cache, or downloaded on first use). The terminal prints `[score] loaded ...`, or
 | `ADMIN_TOKEN` | — | **Set this on a public server.** Admin is then at `/admin?token=...`. Without it, admin only works from the same machine. |
 | `SECRET_KEY` | generated | Signs the anonymous participant cookie. Generated once into `data/.secret_key` if unset. |
 | `PORT` | `5070` | |
-| `DATA_DIR` | `./data` | Where chains, images and drafts are stored. |
+| `DATA_DIR` | `./data` | Where the database and the images are stored. |
+| `DEMO` | `0` | `1` serves the sample chains in `DEMO_DATA_DIR` instead of the archive, to try out layouts. The real archive is never touched; `/admin` says when demo data is on. |
+| `DEMO_DATA_DIR` | `./data-demo` | The sample data folder. Any data folder works here, including an old one of JSON files (it is imported on first start). |
 | `ARCHIVE_PUBLIC` | `1` | `0` hides `/chains` and `/screen` from the public (admin can still see them with the token). With `1`, participants can read earlier descriptions in `/chains` before writing their own. |
 | `LEASE_MINUTES` | `30` | How long a given image is held for one participant. |
 | `MAX_DRAFTS` | `8` | Generations per participant per given image. |
 | `BRANCH_ON_CONFLICT` | `1` | `0` = never split chains. |
 | `GENERATOR` | `stability` | `fake` for placeholder images. |
+| `FAKE_POOL` | — | With `GENERATOR=fake`: a folder of PNGs to return instead of placeholders (for demos). |
 | `STABILITY_MODEL` | `sd3.5-flash` | |
 | `SCORER` | `siglip2` | `off` to skip scoring, `fake` for made-up scores while testing. |
 | `EMBED_MODEL` | `google/siglip2-base-patch16-224` | Any SigLIP / SigLIP 2 checkpoint name or local folder, e.g. `google/siglip2-so400m-patch14-384` for a larger model. |
 | `EMBED_DEVICE` | auto | `cuda`, `mps` or `cpu`. |
 
+## The map
+
+Each step's image, and the words that made it, are embedded with the same SigLIP 2
+model that scores them (table `embeddings`). The map is a principal-component
+projection of all image embeddings to three axes, rebuilt when the archive changes
+(`atlas.py`). New steps are embedded in the background after they are passed on;
+`python server.py embed` embeds everything not yet on the map (for an imported
+archive, or after changing `EMBED_MODEL`). Without the model (`SCORER=fake` or `off`)
+nothing is measured and the map says so, laying chains out by order and depth only.
+Private seeds are never on the map.
+
 ## Data on disk
 
 ```
 data/
-  chains/<chain_id>/
-    chain.json          # title, status, and every step: parent, description, SigLIP scores, time
-    nodes/<node_id>.png
-  drafts/<participant>/ # every generated draft, including ones not passed on
-  assignments.json      # who currently holds which image
+  archive.db            # SQLite: chains, steps, every draft, who holds which image, map embeddings
+  chains/<chain_id>/nodes/<node_id>.png   # the image of each step
+  drafts/<participant>/<draft_id>.png     # every image made, passed on or not
+  thumbs/               # smaller copies, made on demand (safe to delete)
 ```
 
-Everything is plain JSON and PNG, so the archive stays readable without the app.
+The database has five tables: `embeddings` (for the map), `chains`, `nodes` (each step: its parent, the
+words that made it, SigLIP scores, author, time, hidden or not), `drafts` (every
+try, linked to the image it was made from and, once passed on, to the step it
+became) and `assignments` (who holds which image until when). SQLite is part of
+Python: there is no database server to install or run.
+
+"Download the archive" in `/admin` gives a zip anyone can read without the app:
+`chains/<id>/chain.json` and the images, plus `archive.db` itself.
+
+A data folder from an earlier version (`chains/*/chain.json`) is imported into
+`archive.db` the first time the app starts on it; the old files are kept,
+renamed `chain.imported.json`.
+
 Participants are anonymous: a random id in a cookie, never shown publicly.
 
-## Running publicly
+## Moving to a server
 
-Run one server process (state is kept in files with a process-wide lock), for example:
+1. Stop the app (or take a consistent copy while it runs:
+   `python server.py backup archive-copy.db`, then copy the image folders).
+2. Copy the whole `data/` folder to the server.
+3. Start the app there with `DATA_DIR` pointing at it. Nothing else moves:
+   everything the archive is lives in that folder.
+
+Run one server process, for example:
 
 ```bash
 pip install gunicorn
 gunicorn -w 1 --threads 8 -b 0.0.0.0:5070 server:app
 ```
 
-Put it behind HTTPS (e.g. Caddy or nginx), set `ADMIN_TOKEN`, and back up `data/`.
+Put it behind HTTPS (e.g. Caddy or nginx), set `ADMIN_TOKEN` and `SECRET_KEY`,
+and back up `data/` (a nightly `python server.py backup` plus the image folders).
 
 ## Design
 
-Three voices, three typefaces: what people write is set in Newsreader (serif),
-what the machine reads or does in IBM Plex Mono, and the interface, kept small,
-in IBM Plex Sans. One colour, ultramarine, is reserved for the machine and only
-ever marks a SigLIP score. Corners are square and buttons are plain blocks, so
-the pages read as a record rather than a product.
+Black on off-white paper, square and straight, with one red: a thin line, the
+slope, running from the given image down to the one made from the words, and
+in `/chains` down through every image. What people write is set in Courier
+Prime; the interface, kept small, in Archivo Narrow. Buttons are icons where
+they can be. The type size never changes with the length of the words. Images
+are never cropped. The SigLIP score is set in red and only shown when it is real.
+`/screen` and `/admin` keep the earlier plain look (`static/style.css`).
 
-In `/chains` the default view reads each row as the act happened: an image, the
-words someone wrote about it, the image made from those words. The words sit
-on the line between two images, as large as the images allow. "Images only"
-hides them. `/screen` shows the words first, then the image made from them.
-
-Animation uses [Motion](https://motion.dev), vendored in `static/vendor/`, only
-in answer to an action (a new image appearing, the image passing into the chain).
-If the font service can't be reached, or the visitor prefers reduced motion,
-the pages work the same with fallback fonts and without animation.
+Motion is plain CSS, a fade, and only in answer to an action (a new image
+appearing, the chosen image passed on). If the font service can't be reached,
+or the visitor prefers reduced motion, the pages work the same with fallback
+fonts and without animation.

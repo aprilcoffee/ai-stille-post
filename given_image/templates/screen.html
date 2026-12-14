@@ -2,13 +2,13 @@
 {% block body_class %}screen{% endblock %}
 {% block header %}{% endblock %}
 {% block body %}
+<!-- One image at a time, as large as the screen allows (contain, never cropped), on black.
+     The words are their own layer, centred, never beside the image. Before the first image
+     there is only black: no frame stands for an image. -->
 <div class="screen-stage">
-  <img id="s-img" alt="">
-  <div class="screen-text">
-    <div class="step-no" id="s-label"></div>
-    <div class="prompt" id="s-prompt"></div>
-    <div class="where" id="s-where"></div>
-  </div>
+  <img id="s-img" class="fade" alt="">
+  <div class="screen-words"><p class="prompt fade" id="s-prompt"></p></div>
+  <p class="screen-where"><span id="s-label"></span><span id="s-where"></span></p>
 </div>
 {% endblock %}
 {% block scripts %}<script src="/static/screen.js"></script>{% endblock %}

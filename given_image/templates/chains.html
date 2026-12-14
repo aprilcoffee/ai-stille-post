@@ -1,22 +1,40 @@
 {% extends "base.html" %}
-{% block title %}All chains · The Given Image{% endblock %}
-{% block nav %}<a href="/">Describe an image</a><a href="/chains" aria-current="page">All chains</a>{% endblock %}
-{% block body %}
-<main class="chains-page">
-  <div class="chains-intro">
-    <p>Each row starts from a seed image. Between two images stand the words one person wrote about the first; the second was made from those words alone. Where two people were given the same image, the row splits.</p>
-    <div class="chains-tools">
-      <span id="count"></span>
-      <span class="toggle" role="group" aria-label="View">
-        <button type="button" data-size="read" aria-pressed="true">Words and images</button>
-        <button type="button" data-size="compact" aria-pressed="false">Images only</button>
-      </span>
-    </div>
-  </div>
-  <div id="chains"></div>
-  <p class="note" id="empty"></p>
-</main>
-<dialog class="detail" id="detail"></dialog>
+{% block title %}Ekphrasis Slide: all chains{% endblock %}
+{% block head %}
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Anton&family=Courier+Prime:wght@400;700&family=Archivo+Narrow:wght@500;700&display=swap">
+  <link rel="stylesheet" href="/static/slide.css">
 {% endblock %}
-{% block scripts %}<script src="/static/chains.js"></script>
-<script>initChains();</script>{% endblock %}
+{% block body_class %}slide atlas{% endblock %}
+{% block header %}{% endblock %}
+{% block body %}
+{#- All chains, as a map (static/chains.js, atlas.py). Every image passed on is a point, placed in 3D
+    by how the machine (SigLIP) sees it: images it finds alike are near each other. A chain is a
+    thin line from step to step, so how far a chain drifted is a distance on the map. Drag to turn,
+    scroll or pinch to zoom, click a point to read its chain: the list beside the map gives each
+    step's number, the words, and the image those words made, straight down. The address follows
+    the step you are reading (/chains/<chain>/<step>). ?drift=1 turns the map slowly by itself. -#}
+<header class="map-head">
+  <a class="tag" href="/">Ekphrasis Slide</a>
+  <div class="right">
+    <button class="copy" id="copy" type="button" aria-label="Copy a link to this place" title="Copy a link to this place"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M10 14a4 4 0 0 0 5.66 0l3-3a4 4 0 0 0-5.66-5.66l-1 1"/><path d="M14 10a4 4 0 0 0-5.66 0l-3 3a4 4 0 0 0 5.66 5.66l1-1"/></svg></button>
+    <button class="random" id="random" type="button" aria-label="Read a chain at random" title="Read a chain at random"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7h4l10 10h4M3 17h4l10-10h4M18 4l3 3-3 3M18 14l3 3-3 3"/></svg></button>
+  </div>
+</header>
+<p class="visually-hidden" id="announce" aria-live="polite"></p>
+<main id="stage">
+  <canvas id="map" role="img" aria-label="A map of every image in the archive, placed by how the machine sees it. Use the random button to read a chain."></canvas>
+  <div id="tip" aria-hidden="true" hidden><img alt=""><span></span></div>
+  <p class="map-key" id="key">Each point is an image, placed by how the machine sees it. Lines are chains.<br><span class="how">Drag to turn. Scroll to zoom. Click a point to read its chain.</span><span class="sel"><br>Red: the chain you are reading. Open circles: where the machine places the words that made each image.</span></p>
+</main>
+<aside id="reader" hidden aria-labelledby="read-title">
+  <header>
+    <div>
+      <h1 id="read-title"></h1>
+      <p id="read-meta"></p>
+    </div>
+    <button class="close" id="close" type="button" aria-label="Close" title="Close"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 5l14 14M19 5L5 19"/></svg></button>
+  </header>
+  <ol id="steps"></ol>
+</aside>
+{% endblock %}
+{% block scripts %}<script src="/static/chains.js"></script>{% endblock %}

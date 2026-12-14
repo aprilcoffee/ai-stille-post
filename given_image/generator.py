@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import io
 import os
+from pathlib import Path
 import textwrap
 import zlib
 
@@ -44,6 +45,13 @@ def _stability(prompt: str, aspect_ratio: str) -> bytes:
 
 
 def _fake(prompt: str, aspect_ratio: str) -> bytes:
+    # FAKE_POOL: a folder of PNGs to hand back instead of a coloured card,
+    # so a demo looks like the work. Chosen by the words, so it is repeatable.
+    pool = os.environ.get("FAKE_POOL")
+    if pool:
+        files = sorted(Path(pool).glob("*.png"))
+        if files:
+            return files[zlib.crc32(prompt.encode()) % len(files)].read_bytes()
     w, h = (int(x) for x in aspect_ratio.split(":"))
     scale = 512 / max(w, h)
     size = (round(w * scale), round(h * scale))
