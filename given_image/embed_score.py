@@ -120,3 +120,30 @@ def score(prompt: str, generated_png: bytes, given_png: bytes | None,
             _seed_embs[seed_key] = seed_emb
         result["to_seed"] = round(float(emb[0] @ seed_emb.to(emb.device)), 4)
     return result
+
+
+def embed(pngs: list[bytes], texts: list[str]) -> tuple[list[list[float]], list[list[float]]] | None:
+    """Normalised SigLIP embeddings for images and for texts (in the model's shared space),
+    or None when there is no real model (off or fake). Used for the map in /chains."""
+    if not enabled() or MODE == "fake":
+        return None
+    _load()
+    if _model is None:
+        return None
+    import torch
+    from PIL import Image
+
+    def norm(e):
+        e = getattr(e, "pooler_output", e)
+        return (e / e.norm(dim=-1, keepdim=True)).float().cpu().tolist()
+
+    img_out, txt_out = [], []
+    with torch.no_grad():
+        for i in range(0, len(pngs), 16):
+            ims = [Image.open(io.BytesIO(b)).convert("RGB") for b in pngs[i:i + 16]]
+            img_out += norm(_model.get_image_features(**_processor(images=ims, return_tensors="pt").to(_device)))
+        for i in range(0, len(texts), 32):
+            t = _processor(text=texts[i:i + 32], padding="max_length", max_length=64,
+                           truncation=True, return_tensors="pt").to(_device)
+            txt_out += norm(_model.get_text_features(**t))
+    return img_out, txt_out

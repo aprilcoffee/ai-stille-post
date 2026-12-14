@@ -1,254 +1,331 @@
-// All chains, as one line going down (templates/chains.html, static/slide.css).
+// All chains, as a map (templates/chains.html, static/slide.css, atlas.py).
 //
-// Data: the journey API (server.py, journey.py).
-//   /api/archive/random                       -> {chain, node}: where to start
-//   /api/journey/<cid>?from=&limit=&via=      -> {chain: {id, title, status, steps}, more, path: [step]}
-//        step: {id, depth, prompt, url, w, h, score, end, fork, being_described}
-//        prompt = the words that MADE this step's image; the path starts at `from` itself
-//   /api/journey/elsewhere?cid=&nid=&seen=&forks=&at=end&avoid=
-//        -> {chain, node, via: fork|word|random, word?, fork?, lead: image|words, branch?}
-// The line is rendered top to bottom: [words that made it] image, [words] image, ...
-// Private seeds are never in a path (the server starts those chains at their first words).
+// Data:
+//   /api/map                 -> {measured, model, chains: [{id, title, status, nodes: [node]}]}
+//        node: [id, depth, parent index in this chain (-1: none shown), x, y, z, tx, ty, tz]
+//        x y z: the image's place (SigLIP image embedding, projected to 3 axes, about -1..1)
+//        tx ty tz: the place of the words that made it (same axes), or null
+//   /api/map/chain/<cid>     -> {id, title, status, steps, private_seed, items: [step in reading order]}
+// Drawn on a 2D canvas with a small perspective projection: no library. Nothing moves by itself
+// (except ?drift=1); turning follows the hand. Private seeds are never in the data.
 (function () {
-  const line = document.getElementById("line");
-  const chute = document.getElementById("chute");
-  const where = document.getElementById("where");
-  const hint = document.getElementById("hint");
+  const $ = (id) => document.getElementById(id);
+  const canvas = $("map"), ctx = canvas.getContext("2d");
+  const tip = $("tip"), read = $("reader"), stepsEl = $("steps");
   const REDUCE = matchMedia("(prefers-reduced-motion: reduce)").matches;
-  const PAGE = 12;          // steps asked for at a time
-  const KEEP = 160;         // elements kept on the page; older ones above are let go
-  const seen = [];          // chain ids visited, oldest first (elsewhere prefers chains not seen)
-  const forks = new Set();  // forks whose other path has been taken
-  let side = 0;             // 0 left, 1 right: the next element's side
-  let tail = null;          // {cid, last, more, chain, word}: where the line goes on from
-  let loading = false;
-  let gen = 0;              // bumped on every restart / change of chain, so late answers are dropped
+  const INK = "17,17,17", RED = "#D7140C";
 
-  const say = (msg) => { const a = document.getElementById("announce"); a.textContent = ""; setTimeout(() => { a.textContent = msg; }, 50); };
+  let chains = [];          // from /api/map
+  let pts = [];             // flat: {c (chain index), i (node index), x, y, z, tx, ty, tz, sx, sy, sz, f}
+  let byNode = new Map();   // node id -> pt
+  let sel = null;           // selected chain index
+  let focus = null;         // focused node id
+  let hover = null;         // hovered pt
+  let detail = null;        // /api/map/chain payload of the selected chain
+  const view = { yaw: -0.6, pitch: 0.35, zoom: 1, tx: 0, ty: 0, tz: 0 };   // t*: the point looked at
+  let W = 0, H = 0, DPR = 1, dirty = true;
+  const thumbs = new Map(); // url -> Image
+
+  const say = (msg) => { const a = $("announce"); a.textContent = ""; setTimeout(() => { a.textContent = msg; }, 50); };
   const esc = (t) => String(t).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
-  function words(text, word) {   // the bridge word, where it stands, is marked
-    let html = esc(text);
-    if (word) {
-      const re = new RegExp(`\\b(${word.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")})\\b`, "i");
-      html = html.replace(re, "<em>$1</em>");
+  const thumbUrl = (cid, nid, w = 160) => `/img/${cid}/${nid}.png?w=${w}`;
+  function thumb(url) {
+    let im = thumbs.get(url);
+    if (!im) { im = new Image(); im.onload = () => { dirty = true; }; im.src = url; thumbs.set(url, im); }
+    return im.complete && im.naturalWidth ? im : null;
+  }
+
+  // ------------------------------------------------------------------ projection
+  function resize() {
+    DPR = Math.min(devicePixelRatio || 1, 2);
+    const r = canvas.getBoundingClientRect();
+    W = r.width; H = r.height;
+    canvas.width = Math.round(W * DPR); canvas.height = Math.round(H * DPR);
+    dirty = true;
+  }
+  function project() {
+    const cy = Math.cos(view.yaw), sy = Math.sin(view.yaw), cp = Math.cos(view.pitch), sp = Math.sin(view.pitch);
+    const s = Math.min(W, H) * 0.36 * view.zoom, D = 3.2;
+    const ox = W / 2, oy = H / 2;
+    const one = (x, y, z) => {
+      x -= view.tx; y -= view.ty; z -= view.tz;
+      const x1 = x * cy - z * sy, z1 = x * sy + z * cy;
+      const y1 = y * cp - z1 * sp, z2 = y * sp + z1 * cp;
+      const f = D / (D + z2);
+      return [ox + x1 * s * f, oy - y1 * s * f, z2, f];
+    };
+    for (const p of pts) {
+      [p.sx, p.sy, p.sz, p.f] = one(p.x, p.y, p.z);
+      if (p.tx != null) [p.wx, p.wy] = one(p.tx, p.ty, p.tz);
     }
-    return html;
-  }
-  function add(html) {
-    const t = document.createElement("template");
-    t.innerHTML = html.trim();
-    const els = [...t.content.children];
-    for (const e of els) { if (!REDUCE) e.classList.add("l-new"); line.append(e); }
-    return els;
   }
 
-  // ------------------------------------------------------------------ rendering a run of steps
-  function stepsHtml(chain, path, { lead = "image", word = null } = {}) {
-    let html = "";
-    path.forEach((s, i) => {
-      if (s.prompt) {   // the words that made it, then the image (a seed has none)
-        html += `<p class="l-words ${side ? "r" : "l"}">${words(s.prompt, i <= 1 ? word : null)}</p>`;
-        side ^= 1;
+  // ------------------------------------------------------------------ drawing
+  function draw() {
+    dirty = false;
+    ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
+    ctx.clearRect(0, 0, W, H);
+    if (!pts.length) return;
+    project();
+    // every chain: a faint line from step to step, far lines fainter
+    ctx.lineWidth = 1;
+    for (let c = 0; c < chains.length; c++) {
+      if (c === sel) continue;
+      ctx.beginPath();
+      for (const p of chains[c].pts) {
+        if (p.parent) { ctx.moveTo(p.parent.sx, p.parent.sy); ctx.lineTo(p.sx, p.sy); }
       }
-      const alt = s.prompt ? s.prompt : `The first image of ${chain.title}`;
-      const label = `${alt}. Step ${s.depth} of ${chain.steps} in ${chain.title}. Opens another chain from here.`;
-      html += `<div class="l-img ${side ? "r" : "l"}" data-cid="${esc(chain.id)}" data-nid="${esc(s.id)}" data-step="${s.depth}" data-steps="${chain.steps}" data-title="${esc(chain.title)}">` +
-        `<button type="button" aria-label="${esc(label)}"><img src="${esc(s.url)}" alt="" loading="lazy" style="--ar:${s.w || 4} / ${s.h || 3}">` +
-        `<span class="swap">Change chain</span>` +
-        (s.score != null ? `<span class="stamp" aria-hidden="true">${s.score.toFixed(2)}</span>` : "") +
-        `</button></div>`;
-    });
-    return html;
+      ctx.strokeStyle = `rgba(${INK},${sel === null ? 0.16 : 0.07})`;
+      ctx.stroke();
+    }
+    // every image: a dot, smaller and fainter further away
+    for (const p of pts) {
+      if (p.c === sel) continue;
+      const a = Math.max(0.12, Math.min(0.75, 0.55 * p.f)) * (sel === null ? 1 : 0.45);
+      const r = Math.max(1, 2.1 * p.f);
+      ctx.fillStyle = `rgba(${INK},${a})`;
+      ctx.fillRect(p.sx - r / 2, p.sy - r / 2, r, r);
+    }
+    if (sel !== null) drawChain(chains[sel]);
+    if (hover) {
+      ctx.strokeStyle = RED; ctx.lineWidth = 1.5;
+      ctx.strokeRect(hover.sx - 6, hover.sy - 6, 12, 12);
+    }
   }
-  function endHtml(chain, last) {
-    let p = `<p>This is where ${esc(chain.title)} is now.</p>`;
-    if (chain.status === "closed") p += "<p>This chain was closed here.</p>";
-    else if (last && last.being_described) p += "<p>Someone may be describing this image now.</p>";
-    return `<div class="l-end">${p}</div>`;
-  }
-  function jumpHtml(to, why) {
-    if (to.via === "fork") return `<p class="l-jump">${why === "click" ? "You took" : "Here is"} another path of this chain, from step ${to.forkDepth ?? ""}.</p>`.replace(" from step .", ".");
-    if (to.via === "word") return `<p class="l-jump">${why === "click" ? "You changed chain." : "End of the chain."} It goes on with <b>“${esc(to.word)}”</b></p>`;
-    return `<p class="l-jump">${why === "click" ? "You changed chain." : "End of the chain."} It goes on somewhere else.</p>`;
-  }
-
-  // ------------------------------------------------------------------ going places
-  async function begin(cid, nid, { via = null, lead = "image", word = null, note = "" } = {}) {
-    const my = ++gen;
-    loading = true;
-    try {
-      const q = new URLSearchParams({ from: nid || "", limit: PAGE });
-      if (via) q.set("via", via);
-      const r = await api(`/api/journey/${encodeURIComponent(cid)}?${q}`);
-      if (my !== gen) return;
-      if (!seen.includes(r.chain.id)) seen.push(r.chain.id);
-      if (seen.length > 900) seen.splice(0, seen.length - 900);
-      let html = note;
-      html += `<p class="l-chain ${side ? "r" : ""}">${esc(r.chain.title)}</p>`;
-      html += stepsHtml(r.chain, r.path, { lead, word });
-      add(html);
-      tail = { cid: r.chain.id, last: r.path[r.path.length - 1], more: r.more, chain: r.chain, word };
-      say(`${r.chain.title}, step ${r.path[0].depth} of ${r.chain.steps}.`);
-    } finally { if (my === gen) loading = false; }
-    afterAdd();
-  }
-
-  async function more() {
-    if (loading || !tail) return;
-    const my = gen;
-    loading = true;
-    try {
-      if (tail.more) {
-        const r = await api(`/api/journey/${encodeURIComponent(tail.cid)}?${new URLSearchParams({ from: tail.last.id, limit: PAGE + 1 })}`);
-        if (my !== gen) return;
-        const path = r.path.slice(1);
-        if (path.length) add(stepsHtml(r.chain, path));
-        tail = { ...tail, last: path.length ? path[path.length - 1] : tail.last, more: r.more && path.length > 0, chain: r.chain };
+  function drawChain(ch) {
+    // where the words were: a small open circle joined to the image they made
+    ctx.lineWidth = 1;
+    ctx.setLineDash([2, 3]);
+    ctx.strokeStyle = "rgba(215,20,12,.55)";
+    ctx.beginPath();
+    for (const p of ch.pts) if (p.wx != null) { ctx.moveTo(p.wx, p.wy); ctx.lineTo(p.sx, p.sy); }
+    ctx.stroke();
+    ctx.setLineDash([]);
+    for (const p of ch.pts) if (p.wx != null) { ctx.beginPath(); ctx.arc(p.wx, p.wy, 2.5, 0, 7); ctx.stroke(); }
+    // the chain itself: one red line
+    ctx.strokeStyle = RED; ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    for (const p of ch.pts) if (p.parent) { ctx.moveTo(p.parent.sx, p.parent.sy); ctx.lineTo(p.sx, p.sy); }
+    ctx.stroke();
+    // its images, small, nearest drawn last
+    const order = ch.pts.slice().sort((a, b) => b.sz - a.sz);
+    for (const p of order) {
+      const s = Math.round(Math.max(16, Math.min(44, 30 * p.f * Math.sqrt(view.zoom))));
+      const im = thumb(thumbUrl(ch.id, p.id));
+      if (im) {
+        const r = im.naturalWidth / im.naturalHeight, w = r >= 1 ? s : s * r, h = r >= 1 ? s / r : s;
+        ctx.drawImage(im, p.sx - w / 2, p.sy - h / 2, w, h);
+        if (p.id === focus) { ctx.strokeStyle = RED; ctx.lineWidth = 2; ctx.strokeRect(p.sx - w / 2 - 3, p.sy - h / 2 - 3, w + 6, h + 6); }
       } else {
-        const end = endHtml(tail.chain, tail.last);
-        const q = new URLSearchParams({ cid: tail.cid, nid: tail.last.id, seen: seen.slice(-300).join(","), forks: [...forks].join(","), at: "end" });
-        if (tail.word) q.set("avoid", tail.word);
-        const to = await api(`/api/journey/elsewhere?${q}`);
-        if (my !== gen) return;
-        add(end);
-        loading = false;
-        await go(to, "end");
-        return;
+        ctx.fillStyle = RED; ctx.fillRect(p.sx - 2, p.sy - 2, 4, 4);
       }
+    }
+  }
+  function loop() {
+    if (drift && !REDUCE) { view.yaw += 0.0012; dirty = true; }
+    if (glide) glide();
+    if (dirty) draw();
+    requestAnimationFrame(loop);
+  }
+
+  // the view eases to a new point to look at (a cut under reduced motion)
+  let glide = null;
+  function lookAt(x, y, z, zoom = view.zoom) {
+    if (REDUCE) { view.tx = x; view.ty = y; view.tz = z; view.zoom = zoom; dirty = true; return; }
+    const from = { tx: view.tx, ty: view.ty, tz: view.tz, zoom: view.zoom }, t0 = performance.now(), T = 700;
+    glide = () => {
+      const k = Math.min(1, (performance.now() - t0) / T), e = 1 - Math.pow(1 - k, 3);
+      view.tx = from.tx + (x - from.tx) * e; view.ty = from.ty + (y - from.ty) * e; view.tz = from.tz + (z - from.tz) * e;
+      view.zoom = from.zoom * Math.pow(zoom / from.zoom, e);
+      dirty = true;
+      if (k >= 1) glide = null;
+    };
+  }
+
+  // ------------------------------------------------------------------ reading a chain
+  async function select(ci, nid = null, { look = true } = {}) {
+    sel = ci; focus = nid; dirty = true;
+    const ch = chains[ci];
+    if (look) {
+      // the chain's middle, zoomed so the whole chain fills most of the view
+      const ps = ch.pts, n = ps.length || 1;
+      const mx = ps.reduce((s, q) => s + q.x, 0) / n, my = ps.reduce((s, q) => s + q.y, 0) / n, mz = ps.reduce((s, q) => s + q.z, 0) / n;
+      const rad = Math.max(0.08, ...ps.map((q) => Math.hypot(q.x - mx, q.y - my, q.z - mz)));
+      lookAt(mx, my, mz, clampZoom(0.85 / rad));
+    }
+    read.hidden = false;
+    document.body.classList.add("reading");
+    resize();
+    $("read-title").textContent = ch.title;
+    $("read-meta").textContent = "";
+    stepsEl.innerHTML = "";
+    place();
+    try {
+      const d = await fetch(`/api/map/chain/${encodeURIComponent(ch.id)}`).then((r) => r.ok ? r.json() : Promise.reject(new Error(r.status)));
+      if (sel !== ci) return;
+      detail = d;
+      $("read-meta").textContent = `${d.steps} ${d.steps === 1 ? "step" : "steps"}${d.status === "closed" ? ", closed" : ""}` +
+        (d.private_seed ? ". The first image is private: the chain starts with words about it." : "");
+      stepsEl.innerHTML = d.items.map(rowHtml).join("");
+      say(`${d.title}, ${d.steps} steps.`);
+      if (nid) markFocus(nid, true);
     } catch (e) {
-      if (my === gen) add(`<p class="l-end">${esc(e.message)}</p>`);
-      tail = null;
-    } finally { if (my === gen) loading = false; }
-    afterAdd();
+      $("read-meta").textContent = "This chain could not be read.";
+    }
   }
-
-  async function go(to, why) {
-    if (to.via === "fork") forks.add(to.fork);
-    const forkEl = to.via === "fork" ? line.querySelector(`.l-img[data-nid="${CSS.escape(to.fork)}"]`) : null;
-    to.forkDepth = forkEl ? forkEl.dataset.step : null;
-    await begin(to.chain, to.node, { via: to.branch || null, lead: to.lead || "image", word: to.word || null, note: jumpHtml(to, why) });
+  function rowHtml(s) {
+    const score = s.score != null ? `<span class="r-score" title="How alike the machine finds this image and the one it was made from">${s.score.toFixed(2)}</span>` : "";
+    return `<li class="r-step${s.branch ? " branch" : ""}" data-nid="${esc(s.id)}">` +
+      `<span class="r-n">${s.depth}${s.branch ? `<small>branch</small>` : ""}</span>` +
+      `<p class="r-words">${s.prompt ? esc(s.prompt) : `<span class="r-seed">The first image.</span>`}</p>` +
+      `<button class="r-img" type="button" aria-label="Show step ${s.depth} on the map"><img src="${esc(s.url)}?w=320" alt="" loading="lazy" style="aspect-ratio:${s.w || 4} / ${s.h || 3}">${score}</button>` +
+      `</li>`;
   }
-
-  // a click on an image: what came after it goes, and the line carries on elsewhere from this picture
-  line.addEventListener("click", async (e) => {
-    const b = e.target.closest(".l-img button");
-    if (!b) return;
-    const it = b.parentElement;
-    gen++;
-    let n = it.nextElementSibling;
-    while (n) { const x = n.nextElementSibling; n.remove(); n = x; }
-    side = it.classList.contains("r") ? 0 : 1;
-    const q = new URLSearchParams({ cid: it.dataset.cid, nid: it.dataset.nid, seen: seen.slice(-300).join(","), forks: [...forks].join(",") });
-    try { await go(await api(`/api/journey/elsewhere?${q}`), "click"); }
-    catch (err) { add(`<p class="l-end">${esc(err.message)}</p>`); }
+  function markFocus(nid, scroll) {
+    focus = nid; dirty = true;
+    for (const li of stepsEl.querySelectorAll(".r-step.on")) li.classList.remove("on");
+    const li = stepsEl.querySelector(`.r-step[data-nid="${CSS.escape(nid)}"]`);
+    if (li) { li.classList.add("on"); if (scroll) li.scrollIntoView({ block: "nearest", behavior: REDUCE ? "auto" : "smooth" }); }
+    place();
+  }
+  function close() {
+    sel = null; focus = null; detail = null; dirty = true;
+    read.hidden = true;
+    document.body.classList.remove("reading");
+    resize();
+    place();
+  }
+  stepsEl.addEventListener("click", (e) => {
+    const li = e.target.closest(".r-step");
+    if (!li) return;
+    const p = byNode.get(li.dataset.nid);
+    markFocus(li.dataset.nid, false);
+    if (p) lookAt(p.x, p.y, p.z);
+  });
+  stepsEl.addEventListener("pointerover", (e) => {
+    const li = e.target.closest(".r-step");
+    const p = li && byNode.get(li.dataset.nid);
+    if (p && p !== hover) { hover = p; dirty = true; }
+  });
+  stepsEl.addEventListener("pointerleave", () => { hover = null; dirty = true; });
+  $("close").onclick = close;
+  addEventListener("keydown", (e) => {
+    if (e.key === "Escape" && !read.hidden) close();
+    if (e.target.closest && e.target.closest("input, textarea")) return;
+    const k = { ArrowLeft: [-0.12, 0], ArrowRight: [0.12, 0], ArrowUp: [0, 0.1], ArrowDown: [0, -0.1] }[e.key];
+    if (k && e.target === document.body) { view.yaw += k[0]; view.pitch = clampPitch(view.pitch + k[1]); dirty = true; e.preventDefault(); }
   });
 
-  async function restart(note = "") {
-    gen++; tail = null; side = 0;
-    for (const e of [...line.children]) if (e !== chute) e.remove();
-    scrollTo({ top: 0 });
-    try {
-      const at = await api("/api/archive/random");
-      await begin(at.chain, at.node, { note });
-    } catch (e) {
-      add(`<p class="l-empty">${esc(e.message)}</p>`);
-    }
-  }
-
-  // ------------------------------------------------------------------ the red line through every image
-  let drawQueued = false;
-  function drawChute() {
-    if (drawQueued) return;
-    drawQueued = true;
-    requestAnimationFrame(() => {
-      drawQueued = false;
-      const box = line.getBoundingClientRect();
-      const pts = [...line.querySelectorAll(".l-img button")].map((b) => {
-        const r = b.getBoundingClientRect();
-        return [r.left - box.left + r.width / 2, r.top - box.top + r.height / 2];
-      });
-      chute.style.height = line.scrollHeight + "px";
-      let d = "";
-      if (pts.length > 1) {
-        d = `M ${pts[0][0]} ${pts[0][1]}`;
-        for (let i = 1; i < pts.length; i++) {
-          const [x0, y0] = pts[i - 1], [x1, y1] = pts[i], my = (y0 + y1) / 2;
-          d += ` C ${x0} ${my}, ${x1} ${my}, ${x1} ${y1}`;
-        }
-      }
-      for (const p of chute.querySelectorAll("path")) p.setAttribute("d", d);
-    });
-  }
-  new ResizeObserver(drawChute).observe(line);
-
-  // let go of what is far above, keeping what is in view where it is
-  function trim() {
-    const kids = [...line.children].filter((e) => e !== chute);
-    if (kids.length <= KEEP) return;
-    const cut = kids.slice(0, kids.length - KEEP + 30);
-    const anchor = kids[kids.length - KEEP + 30];
-    const before = anchor.getBoundingClientRect().top;
-    cut.forEach((e) => e.remove());
-    scrollBy(0, anchor.getBoundingClientRect().top - before);
-  }
-  function afterAdd() { trim(); drawChute(); line.append(sentinel); here(); }
-
-  // ------------------------------------------------------------------ endless: the next run is joined on before you reach the end
-  const sentinel = document.createElement("div");
-  sentinel.setAttribute("aria-hidden", "true");
-  new IntersectionObserver((es) => { if (es.some((x) => x.isIntersecting)) more(); }, { rootMargin: "0px 0px 1400px 0px" }).observe(sentinel);
-
-  // ------------------------------------------------------------------ where you are (and the address)
+  // ------------------------------------------------------------------ the address
   let lastPlace = "";
-  function here() {
-    const mid = innerHeight * 0.45;
-    let at = null;
-    for (const e of line.querySelectorAll(".l-img")) { if (e.getBoundingClientRect().bottom > mid) { at = e; break; } }
-    if (!at) return;
-    where.textContent = `${at.dataset.title}, step ${at.dataset.step} of ${at.dataset.steps}`;
-    const place = `/chains/${at.dataset.cid}/${at.dataset.nid}`;
-    if (place !== lastPlace) { lastPlace = place; try { history.replaceState(null, "", place + location.search); } catch { /* ignore */ } }
+  function place() {
+    const ch = sel !== null ? chains[sel] : null;
+    const path = ch ? `/chains/${ch.id}${focus ? `/${focus}` : ""}` : "/chains";
+    if (path !== lastPlace) { lastPlace = path; try { history.replaceState(null, "", path + location.search); } catch { /* ignore */ } }
   }
-  let ticking = false;
-  addEventListener("scroll", () => {
-    if (scrollY > 200) hint.classList.add("gone");
-    if (ticking) return;
-    ticking = true;
-    requestAnimationFrame(() => { ticking = false; here(); });
-  }, { passive: true });
-  addEventListener("resize", drawChute);
 
-  document.getElementById("random").onclick = () => restart();
-  document.getElementById("copy").onclick = async (e) => {
+  // ------------------------------------------------------------------ the hand: turn, zoom, point
+  const clampPitch = (p) => Math.max(-1.45, Math.min(1.45, p));
+  const down = new Map();
+  let dragged = 0, pinch0 = 0, zoom0 = 1;
+  canvas.addEventListener("pointerdown", (e) => {
+    canvas.setPointerCapture(e.pointerId);
+    down.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    dragged = 0; drift = false; document.body.classList.remove("drifting");
+    if (down.size === 2) { const [a, b] = [...down.values()]; pinch0 = Math.hypot(a.x - b.x, a.y - b.y); zoom0 = view.zoom; }
+  });
+  canvas.addEventListener("pointermove", (e) => {
+    const d = down.get(e.pointerId);
+    if (!d) { hoverAt(e.clientX, e.clientY); return; }
+    const dx = e.clientX - d.x, dy = e.clientY - d.y;
+    d.x = e.clientX; d.y = e.clientY;
+    if (down.size === 2) {
+      const [a, b] = [...down.values()];
+      view.zoom = clampZoom(zoom0 * Math.hypot(a.x - b.x, a.y - b.y) / (pinch0 || 1));
+    } else {
+      dragged += Math.abs(dx) + Math.abs(dy);
+      view.yaw += dx * 0.006; view.pitch = clampPitch(view.pitch + dy * 0.006);
+    }
+    hideTip(); dirty = true;
+  });
+  const up = (e) => {
+    const wasOne = down.size === 1;
+    down.delete(e.pointerId);
+    if (wasOne && dragged < 5) clickAt(e.clientX, e.clientY);
+  };
+  canvas.addEventListener("pointerup", up);
+  canvas.addEventListener("pointercancel", (e) => down.delete(e.pointerId));
+  canvas.addEventListener("pointerleave", () => { if (!down.size) { hover = null; hideTip(); dirty = true; } });
+  const clampZoom = (z) => Math.max(0.5, Math.min(12, z));
+  canvas.addEventListener("wheel", (e) => {
+    e.preventDefault();
+    view.zoom = clampZoom(view.zoom * Math.exp(-e.deltaY * 0.0012));
+    dirty = true;
+  }, { passive: false });
+
+  function nearest(cx, cy) {
+    const r = canvas.getBoundingClientRect(), x = cx - r.left, y = cy - r.top;
+    let best = null, bd = 14 * 14;
+    for (const p of pts) {
+      const d = (p.sx - x) ** 2 + (p.sy - y) ** 2;
+      if (d < bd || (best && d === bd && p.sz < best.sz)) { bd = d; best = p; }
+    }
+    return best;
+  }
+  function hoverAt(cx, cy) {
+    const p = nearest(cx, cy);
+    if (p !== hover) { hover = p; dirty = true; }
+    canvas.style.cursor = p ? "pointer" : "grab";
+    if (!p) { hideTip(); return; }
+    const ch = chains[p.c];
+    tip.querySelector("img").src = thumbUrl(ch.id, p.id, 320);
+    tip.querySelector("span").textContent = `${ch.title} · step ${p.depth}`;
+    const r = canvas.getBoundingClientRect();
+    tip.style.left = Math.min(r.left + p.sx + 14, innerWidth - 190) + "px";
+    tip.style.top = Math.max(60, r.top + p.sy - 150) + "px";
+    tip.hidden = false;
+  }
+  function hideTip() { tip.hidden = true; }
+  function clickAt(cx, cy) {
+    const p = nearest(cx, cy);
+    if (!p) { if (!read.hidden && matchMedia("(max-width: 700px)").matches) close(); return; }
+    hideTip();
+    if (p.c === sel) { markFocus(p.id, true); lookAt(p.x, p.y, p.z); }
+    else select(p.c, p.id);
+  }
+
+  // ------------------------------------------------------------------ buttons
+  $("random").onclick = () => { if (chains.length) select(Math.floor(Math.random() * chains.length)); };
+  $("copy").onclick = async (e) => {
     const b = e.currentTarget;
     try { await navigator.clipboard.writeText(location.href); b.classList.add("done"); say("Link copied."); setTimeout(() => b.classList.remove("done"), 2000); }
     catch { say(location.href); }
   };
+  let drift = !!new URLSearchParams(location.search).get("drift") && !REDUCE;
+  if (drift) document.body.classList.add("drifting");
 
-  // ------------------------------------------------------------------ exhibition drift (?drift=1): it scrolls by itself until touched
-  if (new URLSearchParams(location.search).get("drift") && !REDUCE) {
-    document.body.classList.add("drifting");
-    let t0 = 0, acc = 0;
-    const step = (t) => {
-      if (!document.body.classList.contains("drifting")) return;
-      if (t0) { acc += (t - t0) * 0.035; const px = Math.floor(acc); if (px) { scrollBy(0, px); acc -= px; } }
-      t0 = t; requestAnimationFrame(step);
-    };
-    requestAnimationFrame(step);
-    const stop = () => document.body.classList.remove("drifting");
-    for (const ev of ["wheel", "pointerdown", "keydown", "touchstart"]) addEventListener(ev, stop, { once: true, passive: true });
-  }
-
-  // ------------------------------------------------------------------ start: the address, else somewhere at random
+  // ------------------------------------------------------------------ start
+  new ResizeObserver(resize).observe(canvas);
   (async function start() {
+    resize();
+    let data;
+    try { data = await fetch("/api/map").then((r) => r.ok ? r.json() : Promise.reject(new Error(r.status))); }
+    catch { $("key").textContent = "The map could not be loaded."; return; }
+    chains = data.chains;
+    if (!chains.length) { $("key").textContent = "Nothing has been passed on yet."; return; }
+    if (!data.measured) $("key").insertAdjacentHTML("beforeend", `<br><span class="warn">Not measured here: without the embedding model, chains are laid out by order and depth only.</span>`);
+    chains.forEach((ch, c) => {
+      ch.pts = ch.nodes.map(([id, depth, , x, y, z, tx, ty, tz], i) => ({ c, i, id, depth, x, y, z, tx, ty, tz }));
+      ch.nodes.forEach((n, i) => { ch.pts[i].parent = n[2] >= 0 ? ch.pts[n[2]] : null; });
+      for (const p of ch.pts) { pts.push(p); byNode.set(p.id, p); }
+    });
+    dirty = true;
+    requestAnimationFrame(loop);
     const m = location.pathname.match(/^\/chains\/([^/]+)(?:\/([^/]+))?/);
     if (m) {
-      try {
-        const r = await api(`/api/journey/${encodeURIComponent(m[1])}?${new URLSearchParams({ from: m[2] || "", limit: 1, soft: 1 })}`);
-        if (!r.missing) { await begin(m[1], m[2] || null); return; }
-      } catch { /* fall through */ }
-      hint.innerHTML = `<span class="l-missing">That place is not in the archive.</span>${hint.innerHTML}`;
+      const ci = chains.findIndex((c) => c.id === m[1]);
+      if (ci >= 0) select(ci, m[2] && byNode.has(m[2]) ? m[2] : null);
+      else $("key").insertAdjacentHTML("afterbegin", `<span class="warn">That place is not in the archive.</span><br>`);
     }
-    await restart();
   })();
 })();

@@ -17,7 +17,7 @@ no groups: anyone can join at any time.
 | Page | Who | What |
 |---|---|---|
 | `/` | participants | The given image at the top of a red line, a place to write beside it. The words are written once: after the first image is made they are locked, and "try again" makes a new image from the same words. Each try appears under the given image with its SigLIP 2 resemblance; earlier tries stay as small prints to choose from. "Pass on" sends the chosen image into the chain. New images take the given image's format. |
-| `/chains` | public, linked from `/` | One long page that scrolls downward and never ends: words, then the image made from them, then the next words, along a thin red line. At a chain's end it jumps to another chain through a fork, a shared word, or at random. Click any image to change chain there. The address always points at the image you are on, so it can be shared; the shuffle button starts somewhere at random; `?drift=1` scrolls by itself. |
+| `/chains` | public, linked from `/` | A map of the whole archive. Every image passed on is a point in 3D, placed by how the machine (SigLIP 2) sees it: images it finds alike are near each other, and each chain is a thin line from step to step, so how far a chain drifted is a distance you can see. Drag to turn, scroll or pinch to zoom. Click a point to read its chain beside the map, straight down: step number, the words, the image those words made, the machine's score. Open circles show where the machine places the words themselves. The address follows what you read (`/chains/<chain>/<step>`); the shuffle button opens a chain at random; `?drift=1` turns the map slowly by itself. |
 | `/screen` | installation | Full-screen slideshow: each chain from seed to newest end, image and description. `?seconds=8` sets the time per image, `?chain=<id>` shows one chain. |
 | `/admin` | you | Start chains from seed images, close/reopen chains, hide unwanted images, release held images, download the archive. |
 
@@ -94,17 +94,28 @@ cache, or downloaded on first use). The terminal prints `[score] loaded ...`, or
 | `EMBED_MODEL` | `google/siglip2-base-patch16-224` | Any SigLIP / SigLIP 2 checkpoint name or local folder, e.g. `google/siglip2-so400m-patch14-384` for a larger model. |
 | `EMBED_DEVICE` | auto | `cuda`, `mps` or `cpu`. |
 
+## The map
+
+Each step's image, and the words that made it, are embedded with the same SigLIP 2
+model that scores them (table `embeddings`). The map is a principal-component
+projection of all image embeddings to three axes, rebuilt when the archive changes
+(`atlas.py`). New steps are embedded in the background after they are passed on;
+`python server.py embed` embeds everything not yet on the map (for an imported
+archive, or after changing `EMBED_MODEL`). Without the model (`SCORER=fake` or `off`)
+nothing is measured and the map says so, laying chains out by order and depth only.
+Private seeds are never on the map.
+
 ## Data on disk
 
 ```
 data/
-  archive.db            # SQLite: chains, steps, every draft, who holds which image
+  archive.db            # SQLite: chains, steps, every draft, who holds which image, map embeddings
   chains/<chain_id>/nodes/<node_id>.png   # the image of each step
   drafts/<participant>/<draft_id>.png     # every image made, passed on or not
   thumbs/               # smaller copies, made on demand (safe to delete)
 ```
 
-The database has four tables: `chains`, `nodes` (each step: its parent, the
+The database has five tables: `embeddings` (for the map), `chains`, `nodes` (each step: its parent, the
 words that made it, SigLIP scores, author, time, hidden or not), `drafts` (every
 try, linked to the image it was made from and, once passed on, to the step it
 became) and `assignments` (who holds which image until when). SQLite is part of

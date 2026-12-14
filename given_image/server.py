@@ -10,6 +10,7 @@ Pages
 Run:  python server.py            (port 5070, or $PORT)
       DEMO=1 python server.py     the sample chains in ./data-demo instead of the archive in ./data
 Copy: python server.py backup out.db   a consistent copy of the database while it runs
+Map:  python server.py embed           place every step not yet on the /chains map (needs SigLIP)
 Seed: python server.py add-seed [--private] path/to/image.jpg [more images...]
       --private: the seed is seen only by the first person given it; the archive and /screen
       start at step 1.
@@ -20,6 +21,7 @@ import io
 import os
 import secrets
 import sys
+import threading
 import zipfile
 from functools import lru_cache, wraps
 from pathlib import Path
@@ -37,6 +39,7 @@ for env_path in (ROOT / ".env", ROOT.parent / ".env"):
 
 import embed_score  # noqa: E402  (reads env vars at import time)
 import generator  # noqa: E402
+from atlas import Atlas  # noqa: E402
 from journey import ArchiveIndex  # noqa: E402
 from store import Store, now  # noqa: E402
 
@@ -56,6 +59,36 @@ store = Store(
 )
 
 archive_ix = ArchiveIndex(store)  # the journey's in-memory index (journey.py)
+atlas = Atlas(store, archive_ix, lambda: embed_score.MODEL_NAME)  # the map in /chains (atlas.py)
+
+_embedding = threading.Lock()
+
+
+def embed_pending(verbose: bool = False) -> int:
+    """Embed every step that has no embedding yet (its image, and the words that made it).
+    Runs in the background after each submission; `python server.py embed` runs it for all."""
+    if not _embedding.acquire(blocking=False):
+        return 0
+    done = 0
+    try:
+        rows = store.nodes_without_embedding(embed_score.MODEL_NAME)
+        for i in range(0, len(rows), 32):
+            part = rows[i:i + 32]
+            pngs = [store.node_image(r["chain"], r["id"]).read_bytes() for r in part]
+            texts = [r["prompt"] or "" for r in part]
+            got = embed_score.embed(pngs, texts)
+            if got is None:
+                break
+            imgs, txts = got
+            out = [(r["id"], "image", v) for r, v in zip(part, imgs)]
+            out += [(r["id"], "text", v) for r, v in zip(part, txts) if r["prompt"]]
+            store.put_embeddings(embed_score.MODEL_NAME, out)
+            done += len(part)
+            if verbose:
+                print(f"[embed] {done}/{len(rows)}", flush=True)
+    finally:
+        _embedding.release()
+    return done
 
 app = Flask(__name__, static_folder="static", template_folder="templates")
 app.config["MAX_CONTENT_LENGTH"] = 25 * 1024 * 1024
@@ -327,6 +360,7 @@ def api_submit():
     except ValueError as e:
         abort(409, str(e))
     print(f"[submit] chain={chain['id']} depth={node['depth']} prompt={node['prompt'][:60]!r}")
+    threading.Thread(target=embed_pending, daemon=True).start()   # its place on the map
     return jsonify({"ok": True, "depth": node["depth"], "chain": chain["title"]})
 
 
@@ -370,6 +404,23 @@ def api_archive_random():
     if not place:
         abort(404, "The archive is empty.")
     return jsonify(place)
+
+
+@app.get("/api/map")
+def api_map():
+    """Every public step, placed in 3D (atlas.py). Cached; rebuilt when the archive changes."""
+    _archive_open()
+    return jsonify(atlas.data())
+
+
+@app.get("/api/map/chain/<cid>")
+def api_map_chain(cid):
+    """One chain's public steps in reading order, for the list beside the map."""
+    _archive_open()
+    out = atlas.chain(cid, live=_live_ends())
+    if not out:
+        abort(404, "That chain is not in the archive.")
+    return jsonify(out)
 
 
 @app.get("/api/journey/elsewhere")
@@ -522,12 +573,17 @@ if __name__ == "__main__":
     if len(sys.argv) > 1 and sys.argv[1] == "add-seed":
         cli_add_seed(sys.argv[2:])
         sys.exit(0)
+    if len(sys.argv) > 1 and sys.argv[1] == "embed":
+        n = embed_pending(verbose=True)
+        print(f"embedded {n} steps with {embed_score.MODEL_NAME}" if n else
+              "nothing to embed (or no model: set SCORER=siglip2 and install requirements-score.txt)")
+        sys.exit(0)
     if len(sys.argv) > 2 and sys.argv[1] == "backup":
         store.backup(Path(sys.argv[2]))
         print(f"database copied to {sys.argv[2]} (images are in {DATA_DIR}/chains and {DATA_DIR}/drafts)")
         sys.exit(0)
     embed_score.preload_in_background()
-    import threading
     threading.Thread(target=archive_ix.fresh, daemon=True).start()  # warm the journey index
+    threading.Thread(target=embed_pending, daemon=True).start()     # steps not on the map yet
     app.run(host="0.0.0.0", port=int(os.environ.get("PORT", 5070)),
             debug=False, threaded=True)

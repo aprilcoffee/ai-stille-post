@@ -25,6 +25,7 @@ from __future__ import annotations
 
 import json
 import random
+import struct
 import sqlite3
 import threading
 import time
@@ -79,6 +80,13 @@ CREATE TABLE IF NOT EXISTS drafts (
   extra TEXT
 );
 CREATE INDEX IF NOT EXISTS drafts_for ON drafts(participant, chain, given);
+CREATE TABLE IF NOT EXISTS embeddings (          -- for the map: where the machine places each step
+  node TEXT NOT NULL,
+  kind TEXT NOT NULL,                            -- image | text (the words that made it)
+  model TEXT NOT NULL,
+  vec BLOB NOT NULL,                             -- float32, normalised
+  PRIMARY KEY (node, kind, model)
+);
 CREATE TABLE IF NOT EXISTS assignments (
   participant TEXT PRIMARY KEY,
   chain TEXT NOT NULL,
@@ -455,6 +463,27 @@ class Store:
             db.execute("UPDATE drafts SET node = ? WHERE id = ?", (nid, did))
             db.execute("DELETE FROM assignments WHERE participant = ?", (pid,))
             return chain, node
+
+    # ------------------------------------------------------------- embeddings
+    def put_embeddings(self, model: str, rows: list[tuple[str, str, list[float]]]) -> None:
+        """rows: (node id, "image" | "text", vector)."""
+        with self.tx() as db:
+            db.executemany("INSERT OR REPLACE INTO embeddings VALUES (?, ?, ?, ?)",
+                           [(n, k, model, struct.pack(f"<{len(v)}f", *v)) for n, k, v in rows])
+
+    def embeddings(self, model: str) -> dict[tuple[str, str], bytes]:
+        """{(node id, kind): float32 bytes} for one model."""
+        rows = self.db.execute("SELECT node, kind, vec FROM embeddings WHERE model = ?", (model,))
+        return {(r["node"], r["kind"]): r["vec"] for r in rows}
+
+    def embedding_count(self, model: str) -> int:
+        return self.db.execute("SELECT COUNT(*) FROM embeddings WHERE model = ?", (model,)).fetchone()[0]
+
+    def nodes_without_embedding(self, model: str) -> list[sqlite3.Row]:
+        return self.db.execute(
+            "SELECT n.id, n.chain, n.prompt FROM nodes n WHERE NOT EXISTS "
+            "(SELECT 1 FROM embeddings e WHERE e.node = n.id AND e.kind = 'image' AND e.model = ?) "
+            "ORDER BY n.created_at", (model,)).fetchall()
 
     # ------------------------------------------------------- export, import
     def export_json(self) -> dict[str, dict]:

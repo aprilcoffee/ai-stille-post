@@ -4,28 +4,37 @@
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Anton&family=Courier+Prime:wght@400;700&family=Archivo+Narrow:wght@500;700&display=swap">
   <link rel="stylesheet" href="/static/slide.css">
 {% endblock %}
-{% block body_class %}slide line{% endblock %}
+{% block body_class %}slide atlas{% endblock %}
 {% block header %}{% endblock %}
 {% block body %}
-{#- All chains, as one line going down (static/slide.css "all chains", static/chains.js).
-    The page scrolls down for ever. Images and the words that made them alternate left and right,
-    and a thin red line runs through every image. A chain's end leads on to another chain (through a
-    word of the last words read, else somewhere not seen yet); clicking an image changes chain
-    there: what came after it goes, and another chain (or another path of the same one) carries
-    on from that picture. Starts somewhere at random, or at /chains/<chain>/<step> (the address
-    follows what you are looking at). ?drift=1 lets it scroll by itself (an exhibition). -#}
-<header class="line-head">
+{#- All chains, as a map (static/chains.js, atlas.py). Every image passed on is a point, placed in 3D
+    by how the machine (SigLIP) sees it: images it finds alike are near each other. A chain is a
+    thin line from step to step, so how far a chain drifted is a distance on the map. Drag to turn,
+    scroll or pinch to zoom, click a point to read its chain: the list beside the map gives each
+    step's number, the words, and the image those words made, straight down. The address follows
+    the step you are reading (/chains/<chain>/<step>). ?drift=1 turns the map slowly by itself. -#}
+<header class="map-head">
   <a class="tag" href="/">Ekphrasis Slide</a>
-  <p id="where" aria-hidden="true"></p>
   <div class="right">
     <button class="copy" id="copy" type="button" aria-label="Copy a link to this place" title="Copy a link to this place"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M10 14a4 4 0 0 0 5.66 0l3-3a4 4 0 0 0-5.66-5.66l-1 1"/><path d="M14 10a4 4 0 0 0-5.66 0l-3 3a4 4 0 0 0 5.66 5.66l1-1"/></svg></button>
-    <button class="random" id="random" type="button" aria-label="Start somewhere else" title="Start somewhere else"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7h4l10 10h4M3 17h4l10-10h4M18 4l3 3-3 3M18 14l3 3-3 3"/></svg></button>
+    <button class="random" id="random" type="button" aria-label="Read a chain at random" title="Read a chain at random"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7h4l10 10h4M3 17h4l10-10h4M18 4l3 3-3 3M18 14l3 3-3 3"/></svg></button>
   </div>
 </header>
 <p class="visually-hidden" id="announce" aria-live="polite"></p>
-<main id="line" aria-label="All chains, one line going down">
-  <svg id="chute" class="chute" aria-hidden="true"><path class="bed"/></svg>
+<main id="stage">
+  <canvas id="map" role="img" aria-label="A map of every image in the archive, placed by how the machine sees it. Use the random button to read a chain."></canvas>
+  <div id="tip" aria-hidden="true" hidden><img alt=""><span></span></div>
+  <p class="map-key" id="key">Each point is an image, placed by how the machine sees it. Lines are chains.<br><span class="how">Drag to turn. Scroll to zoom. Click a point to read its chain.</span><span class="sel"><br>Red: the chain you are reading. Open circles: where the machine places the words that made each image.</span></p>
 </main>
-<p class="l-hint" id="hint">Scroll down. Click an image to change chain.</p>
+<aside id="reader" hidden aria-labelledby="read-title">
+  <header>
+    <div>
+      <h1 id="read-title"></h1>
+      <p id="read-meta"></p>
+    </div>
+    <button class="close" id="close" type="button" aria-label="Close" title="Close"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 5l14 14M19 5L5 19"/></svg></button>
+  </header>
+  <ol id="steps"></ol>
+</aside>
 {% endblock %}
 {% block scripts %}<script src="/static/chains.js"></script>{% endblock %}
