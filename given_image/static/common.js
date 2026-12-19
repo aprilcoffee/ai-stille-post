@@ -12,7 +12,7 @@ async function api(path, opts = {}) {
   const res = await fetch(path, { ...opts, headers });
   let data = null;
   try { data = await res.json(); } catch { /* not JSON */ }
-  if (!res.ok) throw new Error((data && data.error) || `Request failed (${res.status})`);
+  if (!res.ok) throw Object.assign(new Error((data && data.error) || `Request failed (${res.status})`), { status: res.status, data });
   return data;
 }
 

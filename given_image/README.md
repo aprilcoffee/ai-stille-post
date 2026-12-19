@@ -77,7 +77,8 @@ cache, or downloaded on first use). The terminal prints `[score] loaded ...`, or
 | Variable | Default | |
 |---|---|---|
 | `STABILITY_API_KEY` | — | Required unless `GENERATOR=fake`. |
-| `ADMIN_TOKEN` | — | **Set this on a public server.** Admin is then at `/admin?token=...`. Without it, admin only works from the same machine. |
+| `ADMIN_TOKEN` | — | Needed for `/admin`; without it nobody is admin, also on your own machine (for local work put e.g. `ADMIN_TOKEN=dev` in `.env`). Open `/admin?token=...` once: the token is kept in the session cookie and taken out of the address. |
+| `DAILY_GENERATIONS` | `110` | Images made per day on the whole site (about 1000 € / 20,000 images over six months). When they are used up, participants are told to come back tomorrow. `0`: no cap. The day turns at the server's midnight (set `TZ`). |
 | `SECRET_KEY` | generated | Signs the anonymous participant cookie. Generated once into `data/.secret_key` if unset. |
 | `PORT` | `5070` | |
 | `DATA_DIR` | `./data` | Where the database and the images are stored. |

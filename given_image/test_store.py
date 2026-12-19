@@ -1,25 +1,27 @@
-"""Store: submit, the per-image cap, and giving back a failed generation.
+"""Store: submit, the per-image and per-day caps, and giving back a failed generation.
 Run: pytest given_image/test_store.py   (or: python given_image/test_store.py, without pytest)"""
 from concurrent.futures import ThreadPoolExecutor
 
-from store import Store
+from store import Store, today
 
 
 def png() -> bytes:
     return b"\x89PNG fake"   # the store never decodes images
 
 
-def setup(root, max_drafts=2):
-    s = Store(root, max_drafts=max_drafts)
+def setup(root, max_drafts=2, daily=0, people=("p1",)):
+    s = Store(root, max_drafts=max_drafts, daily_generations=daily)
     chain = s.create_chain("t", png())
-    x = s.given_for("p1")
-    assert x and x["node"] == chain["seed"]
+    for p in people:   # all given the seed (branching is on)
+        x = s.given_for(p)
+        assert x and x["node"] == chain["seed"]
     return s, chain
 
 
 def test_submit_makes_a_step(tmp_path):
     s, chain = setup(tmp_path)
-    x = s.take_draft("p1")
+    x, why = s.take_draft("p1")
+    assert why == ""
     did = s.save_draft("p1", x, png(), {"prompt": "a red square"})
     chain2, node = s.submit("p1", did)
     assert node["parent"] == chain["seed"] and node["depth"] == 1 and node["drafts_made"] == 1
@@ -27,27 +29,50 @@ def test_submit_makes_a_step(tmp_path):
     assert s.given_for("p1") is None                  # nobody is given their own image
 
 
-def test_cap_holds(tmp_path):
+def test_no_lease(tmp_path):
+    s, _ = setup(tmp_path)
+    assert s.take_draft("nobody") == (None, "lease")
+
+
+def test_image_cap_holds(tmp_path):
     s, _ = setup(tmp_path, max_drafts=2)
-    assert s.take_draft("p1") and s.take_draft("p1")
-    assert s.take_draft("p1") is None
+    assert s.take_draft("p1")[0] and s.take_draft("p1")[0]
+    assert s.take_draft("p1") == (None, "image")
 
 
-def test_cap_holds_in_parallel(tmp_path):
+def test_image_cap_holds_in_parallel(tmp_path):
     s, _ = setup(tmp_path, max_drafts=3)
     with ThreadPoolExecutor(10) as ex:
-        got = list(ex.map(lambda _: s.take_draft("p1"), range(10)))
+        got = list(ex.map(lambda _: s.take_draft("p1")[0], range(10)))
     assert sum(1 for g in got if g) == 3
 
 
+def test_day_cap_holds_across_people(tmp_path):
+    s, _ = setup(tmp_path, max_drafts=8, daily=3, people=("p1", "p2"))
+    assert s.take_draft("p1")[0] and s.take_draft("p2")[0] and s.take_draft("p1")[0]
+    assert s.take_draft("p2") == (None, "day")
+    assert s.generations_on(today()) == 3
+    assert s.assignments()["p2"]["drafts"] == 1       # a refused try is not counted for the image
+
+
+def test_day_cap_holds_in_parallel(tmp_path):
+    people = [f"p{i}" for i in range(10)]
+    s, _ = setup(tmp_path, max_drafts=8, daily=4, people=people)
+    with ThreadPoolExecutor(10) as ex:
+        got = list(ex.map(lambda p: s.take_draft(p), people))
+    assert sum(1 for x, _ in got if x) == 4
+    assert sum(1 for _, why in got if why == "day") == 6
+    assert s.generations_on(today()) == 4
+
+
 def test_failed_generation_is_given_back(tmp_path):
-    s, _ = setup(tmp_path, max_drafts=1)
-    assert s.take_draft("p1")
+    s, _ = setup(tmp_path, max_drafts=1, daily=1)
+    assert s.take_draft("p1")[0]
     s.refund_draft("p1")
-    assert s.assignments()["p1"]["drafts"] == 0
+    assert s.assignments()["p1"]["drafts"] == 0 and s.generations_on(today()) == 0
     s.refund_draft("p1")                              # never below zero
-    assert s.assignments()["p1"]["drafts"] == 0
-    assert s.take_draft("p1")
+    assert s.assignments()["p1"]["drafts"] == 0 and s.generations_on(today()) == 0
+    assert s.take_draft("p1")[0]                      # both caps have room again
 
 
 if __name__ == "__main__":

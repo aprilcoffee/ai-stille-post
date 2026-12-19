@@ -96,6 +96,10 @@ CREATE TABLE IF NOT EXISTS assignments (
   drafts INTEGER NOT NULL DEFAULT 0,
   skipped TEXT                                   -- JSON list of node ids
 );
+CREATE TABLE IF NOT EXISTS daily (               -- generations counted per day, for the site-wide cap
+  day TEXT PRIMARY KEY,                          -- YYYY-MM-DD, server local time
+  generations INTEGER NOT NULL DEFAULT 0
+);
 """
 
 CHAIN_COLS = ("id", "title", "status", "seed", "seed_private", "created_at", "updated_at")
@@ -109,6 +113,10 @@ BOOL_COLS = {"hidden", "seed_private"}
 
 def now() -> float:
     return time.time()
+
+
+def today() -> str:
+    return time.strftime("%Y-%m-%d")   # server local time: set TZ=Europe/Berlin for a local midnight
 
 
 def new_id(n: int = 10) -> str:
@@ -152,7 +160,8 @@ def _join(row: sqlite3.Row, cols: tuple[str, ...]) -> dict:
 
 class Store:
     def __init__(self, root: Path, lease_minutes: float = 30,
-                 max_drafts: int = 8, branch_on_conflict: bool = True):
+                 max_drafts: int = 8, branch_on_conflict: bool = True,
+                 daily_generations: int = 0):
         self.root = Path(root)
         self.chains_dir = self.root / "chains"
         self.drafts_dir = self.root / "drafts"
@@ -162,6 +171,7 @@ class Store:
         self.lease_seconds = lease_minutes * 60
         self.max_drafts = max_drafts
         self.branch_on_conflict = branch_on_conflict
+        self.daily_generations = daily_generations   # 0: no site-wide cap
         self.lock = RLock()          # one writer at a time (reads need no lock)
         self._local = threading.local()
         with self.lock:   # executescript manages its own transaction
@@ -374,25 +384,40 @@ class Store:
             self._put_assignment(db, pid, x)
             return x
 
-    def take_draft(self, pid: str) -> dict | None:
-        """Count one generation before it is made; None if no lease or none left.
-        Check and count in one transaction, so parallel requests cannot pass the cap together."""
+    def take_draft(self, pid: str) -> tuple[dict | None, str]:
+        """Count one generation before it is made, for this image and for today.
+        Returns (assignment, "") or (None, why): why is "lease", "image" or "day".
+        Check and count in one transaction, so parallel requests cannot pass a cap together."""
         with self.tx() as db:
             r = db.execute("SELECT * FROM assignments WHERE participant = ? AND expires > ?",
                            (pid, now())).fetchone()
-            if not r or r["drafts"] >= self.max_drafts:
-                return None
+            if not r:
+                return None, "lease"
+            if r["drafts"] >= self.max_drafts:
+                return None, "image"
+            day = today()
+            if self.daily_generations and self.generations_on(day) >= self.daily_generations:
+                return None, "day"
+            db.execute("INSERT INTO daily VALUES (?, 1) "
+                       "ON CONFLICT(day) DO UPDATE SET generations = generations + 1", (day,))
             x = self._assignment(r)
             x["drafts"] += 1
             x["expires"] = now() + self.lease_seconds
             self._put_assignment(db, pid, x)
-            return x
+            return x, ""
 
     def refund_draft(self, pid: str) -> None:
         """Give back a generation counted by take_draft that did not produce an image."""
         with self.tx() as db:
             db.execute("UPDATE assignments SET drafts = drafts - 1 WHERE participant = ? AND drafts > 0",
                        (pid,))
+            # shortcut: a failure that crosses midnight is given back to the new day; one slot, rare
+            db.execute("UPDATE daily SET generations = generations - 1 WHERE day = ? AND generations > 0",
+                       (today(),))
+
+    def generations_on(self, day: str) -> int:
+        r = self.db.execute("SELECT generations FROM daily WHERE day = ?", (day,)).fetchone()
+        return r[0] if r else 0
 
     # ----------------------------------------------------------------- drafts
     def draft_image(self, pid: str, did: str) -> Path:

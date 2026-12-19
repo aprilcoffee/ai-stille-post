@@ -25,6 +25,7 @@ import threading
 import zipfile
 from functools import lru_cache, wraps
 from pathlib import Path
+from urllib.parse import urlencode
 
 from dotenv import load_dotenv
 from flask import (Flask, abort, jsonify, redirect, render_template, request,
@@ -41,7 +42,7 @@ import embed_score  # noqa: E402  (reads env vars at import time)
 import generator  # noqa: E402
 from atlas import Atlas  # noqa: E402
 from journey import ArchiveIndex  # noqa: E402
-from store import Store, now  # noqa: E402
+from store import Store, now, today as store_today  # noqa: E402
 
 # DEMO=1 serves a separate folder of sample chains (for trying out layouts), never the real archive.
 DEMO = os.environ.get("DEMO", "0") not in ("0", "false", "off", "")
@@ -56,6 +57,7 @@ store = Store(
     lease_minutes=float(os.environ.get("LEASE_MINUTES", 30)),
     max_drafts=int(os.environ.get("MAX_DRAFTS", 8)),
     branch_on_conflict=os.environ.get("BRANCH_ON_CONFLICT", "1") not in ("0", "false", "off"),
+    daily_generations=int(os.environ.get("DAILY_GENERATIONS", 110)),
 )
 
 archive_ix = ArchiveIndex(store)  # the journey's in-memory index (journey.py)
@@ -119,11 +121,26 @@ def participant() -> str:
 
 
 def is_admin() -> bool:
-    token = request.headers.get("X-Admin-Token") or request.args.get("token", "")
-    if ADMIN_TOKEN:
-        return secrets.compare_digest(token, ADMIN_TOKEN)
-    # No token configured: allow admin only from this machine.
-    return request.remote_addr in ("127.0.0.1", "::1")
+    # No token configured: nobody is admin. (Behind a proxy every request comes from 127.0.0.1,
+    # so "from this machine" is not a safe test.)
+    if not ADMIN_TOKEN:
+        return False
+    token = (request.headers.get("X-Admin-Token") or session.get("admin_token")
+             or request.args.get("token", ""))
+    return secrets.compare_digest(token.encode(), ADMIN_TOKEN.encode())
+
+
+@app.before_request
+def token_to_cookie():
+    """?token= is used once: kept in the session cookie, then taken out of the address,
+    so it does not stay in logs, history or the Referer of later requests."""
+    if request.method != "GET" or "token" not in request.args:
+        return None
+    t = request.args.get("token", "")
+    if ADMIN_TOKEN and secrets.compare_digest(t.encode(), ADMIN_TOKEN.encode()):
+        session["admin_token"] = t
+    rest = urlencode([(k, v) for k, v in request.args.items(multi=True) if k != "token"])
+    return redirect(request.path + (f"?{rest}" if rest else ""))
 
 
 def admin_only(f):
@@ -325,16 +342,22 @@ def api_generate():
     earlier = store.drafts_for(pid, x)
     if earlier and earlier[-1].get("prompt"):
         prompt = earlier[-1]["prompt"]
-    # counted before generating (so parallel requests cannot pass the cap), given back on failure
-    if not store.take_draft(pid):
+    # counted before generating (so parallel requests cannot pass a cap), given back on failure
+    taken, why = store.take_draft(pid)
+    if why == "day":
+        return jsonify({"error": "Today's images have all been made. Come back tomorrow.",
+                        "limit": "day"}), 429
+    if why == "lease":   # the lease ran out between given_for and here
+        abort(409, "There is no image to describe right now.")
+    if not taken:
         abort(429, f"You have used all {store.max_drafts} images for this one. "
                    "Choose one of them and pass it on.")
     try:
         png = generator.generate(prompt, aspect)
     except Exception as e:
-        print(f"[generate] failed: {e}")
+        print(f"[generate] failed: {e}")   # the provider's own words stay in the log
         store.refund_draft(pid)
-        abort(502, str(e))
+        abort(502, "The image could not be made. This try was not counted; you can try again.")
     try:
         given_png = store.node_image(x["chain"], x["node"]).read_bytes()
         # to_seed (additive): similarity of the new image to the chain's seed image
@@ -462,6 +485,8 @@ def api_admin_status():
                          "expires_in": round(x["expires"] - now())} for x in a.values()],
         "settings": {"lease_minutes": store.lease_seconds / 60,
                      "max_drafts": store.max_drafts,
+                     "daily_generations": store.daily_generations,
+                     "generations_today": store.generations_on(store_today()),
                      "branch_on_conflict": store.branch_on_conflict,
                      "archive_public": ARCHIVE_PUBLIC,
                      "scorer": embed_score.name(),

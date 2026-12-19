@@ -258,7 +258,7 @@ async function recover(e, stay) {
   }
   if (next) data = next;   // fresh count of images left (a failed one is given back)
   stay();
-  setStatus(e.message, true);
+  setStatus(e.message, !(e.data && e.data.limit === "day"));   // the day's end is not an error
 }
 
 async function make() {
