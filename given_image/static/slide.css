@@ -227,6 +227,10 @@ body.drifting #map { cursor: none; }
   #reader > header { padding: 12px 8px 10px 14px; }
   .r-step { grid-template-columns: 2em minmax(0, 1fr) 92px; gap: 10px; padding: 10px 12px 10px 14px; }
   .r-words { font-size: 13px; }
+  /* a phone reading the chutes: the chain read takes the whole screen; closing it goes back to the field */
+  body.view-field #reader { top: 0; height: auto; border-top: 0; }
+  body.reading.view-field #field { visibility: hidden; }
+  #field .map-key { max-width: 30ch; }
 }
 
 @media (prefers-reduced-motion: reduce) {

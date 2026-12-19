@@ -51,7 +51,18 @@ const track = document.getElementById("track");
 // ---------------------------------------------------------------- layout, in px of this screen
 function units() {
   const vw = innerWidth / 100, vh = innerHeight / 100;
+  if (innerHeight > innerWidth)   // a standing screen (9:16): wider images, a taller place for the words
+    return { lane: 112 * vw, imgW: 80 * vw, imgH: 42 * vh, wordsH: 36 * vh, lineX: -5 * vw, step: 36 * vh + 42 * vh };
   return { lane: 112 * vw, imgW: 46 * vw, imgH: 54 * vh, wordsH: 30 * vh, lineX: -2.4 * vw, step: 30 * vh + 54 * vh };
+}
+// The words fill their place: set by word count from the screen's long side, then made smaller
+// until they fit the box (up to 1000 characters). Sizes in px of this screen.
+function fitWords(box, text) {
+  const p = box.firstElementChild, L = Math.max(innerWidth, innerHeight);
+  const w = text.trim().split(/\s+/).length;
+  let size = Math.min(64, L * (w > 90 ? 0.0135 : w > 45 ? 0.017 : 0.021));
+  p.style.fontSize = `${size}px`;
+  while (size > 12 && (p.scrollHeight > box.clientHeight || p.scrollWidth > box.clientWidth)) { size -= 1; p.style.fontSize = `${size}px`; }
 }
 function lanes(nodes) {
   const kids = {}, lane = new Map();
@@ -83,9 +94,9 @@ function build(chain) {
     else if (gone(n, "image")) track.append(put("pic gone", `left:${X(n)}px;top:${imgY(n)}px;width:${u.imgW}px;height:${u.imgH}px`, "Image taken down."));
     else track.append(put("hush", `left:${X(n) + u.lineX - 8}px;top:${imgY(n) + u.imgH / 2 - 9}px`));
     if (n.prompt) {
-      const w = n.prompt.trim().split(/\s+/).length;
-      const size = w > 90 ? "clamp(15px, 1.15vw, 40px)" : w > 45 ? "clamp(17px, 1.55vw, 52px)" : "clamp(20px, 2.1vw, 64px)";
-      track.append(put("words", `left:${X(n)}px;top:${wordsY(n)}px;width:${u.imgW}px;height:${u.wordsH}px;--size:${size}`, `<p>${esc(n.prompt)}</p>`));
+      const box = put("words", `left:${X(n)}px;top:${wordsY(n)}px;width:${u.imgW}px;height:${u.wordsH}px`, `<p>${esc(n.prompt)}</p>`);
+      track.append(box);
+      fitWords(box, n.prompt);
     } else if (gone(n, "text")) track.append(put("words gone", `left:${X(n)}px;top:${wordsY(n)}px;width:${u.imgW}px;height:${u.wordsH}px`, "<p>Words taken down.</p>"));
     if (!(L.kids[n.id] || []).length) {   // how this end stopped
       const cut = chain.closed_by === "days";
