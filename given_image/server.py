@@ -617,6 +617,9 @@ def export_static(out: Path, widths=STATIC_WIDTHS) -> Path:
     if missing:
         raise RuntimeError(f"{len(missing)} steps have no place on the map yet: run embed first")
     out = Path(out)
+    if out.exists() and any(out.iterdir()):
+        # a step hidden since the last copy must not survive in it: always start from an empty folder
+        raise RuntimeError(f"{out} is not empty: give a new folder")
     web = app.test_client()   # the public view, exactly as the API gives it (no admin token)
 
     def get(path: str) -> dict:

@@ -163,3 +163,5 @@ def test_close_all_then_static_copy(tmp_path):   # last: it closes every chain
     assert jpgs == {f"{cid}/{nid}-{w}.jpg" for cid, nid in public for w in server.STATIC_WIDTHS}
     meta = json.loads((out / "static.json").read_text(encoding="utf-8"))
     assert meta["images"] == len(public) and not (out / "drafts").exists()
+    with pytest.raises(RuntimeError, match="not empty"):
+        server.export_static(out)
