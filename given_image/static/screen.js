@@ -102,9 +102,7 @@ function build(chain) {
     } else if (gone(n, "text")) track.append(put("words gone", `left:${X(n)}px;top:${wordsY(n)}px;width:${u.imgW}px;height:${u.wordsH}px`, "<p>Words taken down.</p>"));
     if (!(L.kids[n.id] || []).length) {   // how this end stopped
       const cut = chain.closed_by === "days";
-      track.append(put(`end${cut ? " cut" : ""}`, cut
-        ? `left:${X(n) + u.lineX - 8}px;top:${imgY(n) + u.imgH / 2 + 24}px;width:18px;height:18px`
-        : `left:${X(n) + u.lineX - 9}px;top:${imgY(n) + u.imgH / 2 + 24}px;width:20px;height:2px`));
+      track.append(put(`end${cut ? " cut" : ""}`, `left:${X(n) + u.lineX - 9}px;top:${imgY(n) + u.imgH / 2 + 24}px;width:20px;height:2px`));
     }
   }
   // the stops: centre of the view on (x, y)

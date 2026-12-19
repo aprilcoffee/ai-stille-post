@@ -447,7 +447,9 @@
         else if (!end) col.append(div("tick", `left:${lx(n) - 3}px;top:${ly(n)}px`));
         if (end) {
           const kind = c.shape ? (n.being_described ? "now" : "wait") : c.closed_by === "days" ? "cut" : "bar";
-          col.append(div(`end ${kind}`, `left:${lx(n)}px;top:${ly(n) + (c.shape ? 0 : 40)}px`));
+          const e = div(`end ${kind}`, `left:${lx(n)}px;top:${ly(n) + (c.shape ? 0 : 40)}px`);
+          e.title = { now: "Being described now", wait: "Waiting for someone", bar: "Reached its length", cut: "Cut by age: closed before it reached its length" }[kind];
+          col.append(e);
         }
       }
       const head = div("col-head", "", c.shape
@@ -536,10 +538,16 @@
     $("field-key").classList.toggle("lens", !!lens);
     $("field-key").innerHTML = lens
       ? `<b>${esc(lens.title || "A reading")}</b><span class="when">, ${esc(new Date(lens.fixed_at * 1000).toLocaleDateString("en-GB", { day: "numeric", month: "long", year: "numeric" }))}</span>` +
-        (lens.intro ? `<span class="intro">${esc(lens.intro)}</span>` : "") +
+        (lens.intro ? `<span class="intro">${esc(lens.intro)}</span>` +
+          (lens.intro.length > 240 ? `<button type="button" class="more" aria-expanded="false">Read the introduction</button>` : "") : "") +
         `<span class="how">Red: the branches kept in this reading. Grey: the rest of their chains. Its end shows the whole archive there.</span>`
       : fieldKey;
   }
+  $("field-key").addEventListener("click", (e) => {   // a long introduction opens in place
+    const b = e.target.closest(".more"); if (!b) return;
+    const open = $("field-key").classList.toggle("open");
+    b.ariaExpanded = String(open); b.textContent = open ? "Fold the introduction" : "Read the introduction";
+  });
   function warn(t) { $("field-key").insertAdjacentHTML("afterbegin", `<span class="warn">${esc(t)}</span><br>`); }
   function drawPick() {
     if (!readings.length) return;
