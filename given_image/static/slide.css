@@ -151,9 +151,36 @@ html:has(body.atlas) { height: 100%; }
 .map-head { position: fixed; z-index: 10; inset: 0 0 auto 0; display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 16px 22px; pointer-events: none; }
 .map-head > * { pointer-events: auto; }
 .map-head .right { display: flex; align-items: center; gap: 6px; }
-.random, .copy, .close { border: 0; background: transparent; color: var(--ink); width: 40px; height: 40px; display: grid; place-items: center; cursor: pointer; transition: color .15s; }
-.random:hover, .copy:hover, .close:hover { color: var(--red); }
-.copy svg.i, .random svg.i, .close svg.i { width: 22px; height: 22px; }
+.random, .copy, .close, .view { border: 0; background: transparent; color: var(--ink); width: 40px; height: 40px; display: grid; place-items: center; cursor: pointer; transition: color .15s; }
+.random:hover, .copy:hover, .close:hover, .view:hover { color: var(--red); }
+.copy svg.i, .random svg.i, .close svg.i, .view svg.i { width: 22px; height: 22px; }
+.view[aria-pressed="true"] { color: var(--red); }
+
+/* the chutes (/chains, first view): one vertical axis, one step = one unit (chains.js U) */
+body.view-map #field, body.view-field #stage { display: none; }
+#field { position: fixed; inset: 0; overflow: auto; scrollbar-width: thin; }
+body.reading #field { right: min(440px, 40vw); }
+#plane { position: relative; min-height: 100%; }
+#field .map-key { position: fixed; background: var(--paper); padding: 8px 10px 8px 0; }
+.col { position: absolute; top: 0; bottom: 0; }
+.col .seg { position: absolute; background: var(--red); }
+.col .tick { position: absolute; width: 8px; height: 2px; background: var(--red); }
+.col .end { position: absolute; }
+.col .end.wait { width: 14px; height: 14px; margin: -6px 0 0 -6px; border: 2px dashed var(--red); background: var(--paper); }   /* open: waiting */
+.col .end.now { width: 12px; height: 12px; margin: -5px 0 0 -5px; border-radius: 50%; background: var(--red); }   /* open: being described now */
+.col .end.bar { width: 18px; height: 2px; margin-left: -8px; background: var(--red); }   /* closed: reached its length */
+.col .end.cut { width: 14px; height: 14px; margin: -6px 0 0 -6px; border: 2px dashed var(--red); }   /* closed: cut by age */
+.col .hush { position: absolute; width: 12px; height: 12px; border: 1.5px solid var(--grey); background: var(--paper); }   /* a private seed */
+.col-head { position: absolute; left: -2px; top: 80px; display: flex; flex-direction: column; gap: 2px; font: 500 12px/1.3 var(--ui); color: var(--grey); white-space: nowrap; }
+.col-head b { font-weight: 700; color: var(--ink); }
+.col.full { cursor: pointer; }
+.col.full:hover .col-head b, .col.on .col-head b { color: var(--red); }
+.shot { position: absolute; width: 112px; height: 68px; border: 0; padding: 0; background: transparent; display: flex; align-items: center; cursor: pointer; }
+.shot img { display: block; max-width: 100%; max-height: 100%; background: #1a1a1a; }
+.shot.gone { border: 1px solid var(--grey); padding: 6px; align-items: flex-end; cursor: default; font: 500 11px/1.2 var(--ui); color: var(--grey); }
+.r-img.gone { display: flex; align-items: flex-end; padding: 6px; border: 1px solid var(--grey); font: 500 11px/1.2 var(--ui); color: var(--grey); cursor: default; }
+.r-gone { font: 500 13px/1.4 var(--ui); color: var(--grey); }
+.shot:hover img, .shot.on img { outline: 2px solid var(--red); outline-offset: 2px; }
 .copy.done { color: var(--red); }
 body.reading .map-head { right: min(440px, 40vw); }
 

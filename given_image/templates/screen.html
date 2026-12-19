@@ -1,14 +1,18 @@
 {% extends "base.html" %}
+{% block head %}
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Courier+Prime:wght@400;700&family=Archivo+Narrow:wght@500;700&display=swap">
+  <link rel="stylesheet" href="/static/screen.css">
+{% endblock %}
 {% block body_class %}screen{% endblock %}
 {% block header %}{% endblock %}
 {% block body %}
-<!-- One image at a time, as large as the screen allows (contain, never cropped), on black.
-     The words are their own layer, centred, never beside the image. Before the first image
-     there is only black: no frame stands for an image. -->
-<div class="screen-stage">
-  <img id="s-img" class="fade" alt="">
-  <div class="screen-words"><p class="prompt fade" id="s-prompt"></p></div>
-  <p class="screen-where"><span id="s-label"></span><span id="s-where"></span></p>
+<!-- The installation (static/screen.js, static/screen.css). Closed chains only, one at a time, as a
+     chute on a dark ground: image, the words that described it, the image those words made, going
+     down. The view travels down the red line; at a fork it travels back up and down the next branch.
+     One small line in a corner says which chain this is. -->
+<div class="screen-stage" aria-hidden="true">
+  <div id="track"></div>
+  <p class="screen-where"><b id="s-title"></b><span id="s-when"></span></p>
 </div>
 {% endblock %}
 {% block scripts %}<script src="/static/screen.js"></script>{% endblock %}

@@ -1,0 +1,35 @@
+/* Ekphrasis Slide: the installation (/screen). The slide language on a dark ground for projection:
+   a deep warm grey of the paper's family, the human words typed (Courier Prime) in paper colour,
+   one red line, one small grey line in a corner (Archivo Narrow). screen.js places everything and
+   moves #track; the only motion is the view travelling along the line. */
+:root {
+  --ground: #1b1a18; --paper: #ECEAE5; --red: #D7140C; --grey: #8c8a84;
+  --type: "Courier Prime", "Courier New", monospace;
+  --ui: "Archivo Narrow", "Arial Narrow", sans-serif;
+  --move: 1.4s; --curve: cubic-bezier(.45, 0, .55, 1);   /* from rest to rest: eases in and out */
+}
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html:has(body.screen), body.screen { background: var(--ground); color: var(--paper); overflow: hidden; height: 100%; }
+.screen-stage { position: fixed; inset: 0; overflow: hidden; }
+#track { position: absolute; left: 0; top: 0; transition: transform var(--move) var(--curve), opacity .8s var(--curve); will-change: transform; }
+#track.cut { transition: opacity .8s var(--curve); }   /* a new chain is put in place without travelling */
+#track.away { opacity: 0; }
+
+#track .seg { position: absolute; background: var(--red); }
+#track .pic { position: absolute; display: flex; align-items: center; }
+#track .pic img { display: block; max-width: 100%; max-height: 100%; }
+#track .hush { position: absolute; width: 18px; height: 18px; border: 2px solid var(--grey); }   /* a private seed: not shown */
+#track .words { position: absolute; display: flex; align-items: center; }
+#track .words p { font: 400 var(--size, clamp(20px, 2.1vw, 64px))/1.32 var(--type); letter-spacing: -.01em; color: var(--paper);
+  text-wrap: pretty; overflow-wrap: break-word; }
+#track .pic.gone { border: 1px solid var(--grey); padding: 14px; align-items: flex-end; font: 500 clamp(13px, 1vw, 30px)/1.3 var(--ui); color: var(--grey); }
+#track .words.gone p { font: 500 clamp(13px, 1vw, 30px)/1.3 var(--ui); color: var(--grey); }
+#track .end { position: absolute; background: var(--red); }
+#track .end.cut { background: transparent; border: 2px dashed var(--red); }
+
+.screen-where { position: absolute; left: 3vw; bottom: 3vh; display: flex; gap: .8em; font: 500 clamp(13px, 1vw, 30px)/1.3 var(--ui); color: var(--grey); }
+.screen-where b { font-weight: 700; color: var(--paper); }
+
+@media (prefers-reduced-motion: reduce) {
+  #track, #track.cut { transition: none; }
+}

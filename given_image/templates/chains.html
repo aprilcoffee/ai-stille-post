@@ -7,7 +7,9 @@
 {% block body_class %}slide atlas{% endblock %}
 {% block header %}{% endblock %}
 {% block body %}
-{#- All chains, as a map (static/chains.js, atlas.py). Every image passed on is a point, placed in 3D
+{#- All chains. First as chutes (#field): every chain a red line going down, one step one unit;
+    open chains as their shape only, closed chains with their images. Second, ?view=map: the map below.
+    The map (static/chains.js, atlas.py). Every image passed on is a point, placed in 3D
     by how the machine (SigLIP) sees it: images it finds alike are near each other. A chain is a
     thin line from step to step, so how far a chain drifted is a distance on the map. Drag to turn,
     scroll or pinch to zoom, click a point to read its chain: the list beside the map gives each
@@ -16,15 +18,20 @@
 <header class="map-head">
   <a class="tag" href="/">Ekphrasis Slide</a>
   <div class="right">
+    <button class="view" id="view" type="button" aria-pressed="false"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><circle cx="6" cy="7" r="1.5"/><circle cx="17" cy="5" r="1.5"/><circle cx="11" cy="13" r="1.5"/><circle cx="18" cy="17" r="1.5"/><circle cx="6" cy="19" r="1.5"/></svg></button>
     <button class="copy" id="copy" type="button" aria-label="Copy a link to this place" title="Copy a link to this place"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M10 14a4 4 0 0 0 5.66 0l3-3a4 4 0 0 0-5.66-5.66l-1 1"/><path d="M14 10a4 4 0 0 0-5.66 0l-3 3a4 4 0 0 0 5.66 5.66l1-1"/></svg></button>
     <button class="random" id="random" type="button" aria-label="Read a chain at random" title="Read a chain at random"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7h4l10 10h4M3 17h4l10-10h4M18 4l3 3-3 3M18 14l3 3-3 3"/></svg></button>
   </div>
 </header>
 <p class="visually-hidden" id="announce" aria-live="polite"></p>
+<main id="field" aria-label="Every chain, as a line going down. Open chains show only their shape; closed chains show their images.">
+  <div id="plane"></div>
+  <p class="map-key" id="field-key">Each red line is a chain, going down one step at a time. Open chains show only their shape: what was written and made stays with whoever is given it. A chain shows its images once it has closed.<br><span class="how">Click a closed chain to read it.</span></p>
+</main>
 <main id="stage">
-  <canvas id="map" role="img" aria-label="A map of every image in the archive, placed by how the machine sees it. Use the random button to read a chain."></canvas>
+  <canvas id="map" role="img" aria-label="A map of every image in the closed chains, placed by how the machine sees it. Use the random button to read a chain."></canvas>
   <div id="tip" aria-hidden="true" hidden><img alt=""><span></span></div>
-  <p class="map-key" id="key">Each point is an image, placed by how the machine sees it. Lines are chains.<br><span class="how">Drag to turn. Scroll to zoom. Click a point to read its chain.</span><span class="sel"><br>Red: the chain you are reading. Open circles: where the machine places the words that made each image.</span></p>
+  <p class="map-key" id="key">Closed chains only. Each point is an image, placed by how the machine sees it. Lines are chains.<br><span class="how">Drag to turn. Scroll to zoom. Click a point to read its chain.</span><span class="sel"><br>Red: the chain you are reading. Open circles: where the machine places the words that made each image.</span></p>
 </main>
 <aside id="reader" hidden aria-labelledby="read-title">
   <header>

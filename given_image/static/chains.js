@@ -1,6 +1,17 @@
-// All chains, as a map (templates/chains.html, static/slide.css, atlas.py).
+// All chains (templates/chains.html, static/slide.css, atlas.py). Two ways of looking:
+//
+// The chutes (first): every chain is a red line going down, one step = one unit, so all chains share
+// one vertical axis. A chain still open is its shape only: the line, a tick per step, its forks and
+// its ends (dashed square: waiting; red dot: someone is describing it now). A closed chain is
+// public whole: its images sit on the line, and a click reads it beside the field.
+// How a closed chain stopped is drawn at each end: a short bar (it reached its length) or a
+// dashed square (cut by age).
+//
+// The map (second, ?view=map): only closed chains, placed by how the machine sees each image.
 //
 // Data:
+//   /api/archive             -> {chains: [chain]}; an open chain has shape: true and nodes of
+//                               {id, parent, depth, created_at} only
 //   /api/map                 -> {measured, model, chains: [{id, title, status, nodes: [node]}]}
 //        node: [id, depth, parent index in this chain (-1: none shown), x, y, z, tx, ty, tz]
 //        x y z: the image's place (SigLIP image embedding, projected to 3 axes, about -1..1)
@@ -26,9 +37,16 @@
   let W = 0, H = 0, DPR = 1, dirty = true;
   const thumbs = new Map(); // url -> Image
 
+  // Every address this page reads goes through these two, so a static export can map them.
+  const api = (path) => fetch(path).then((r) => r.ok ? r.json() : Promise.reject(new Error(r.status)));
+  const asset = (path) => path;
+  const params = new URLSearchParams(location.search);
+  let mode = params.get("view") === "map" ? "map" : "field";
+  let reading = null;       // {id, focus}: the chain read beside the field or the map
+
   const say = (msg) => { const a = $("announce"); a.textContent = ""; setTimeout(() => { a.textContent = msg; }, 50); };
   const esc = (t) => String(t).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
-  const thumbUrl = (cid, nid, w = 160) => `/img/${cid}/${nid}.png?w=${w}`;
+  const thumbUrl = (cid, nid, w = 160) => asset(`/img/${cid}/${nid}.png?w=${w}`);
   function thumb(url) {
     let im = thumbs.get(url);
     if (!im) { im = new Image(); im.onload = () => { dirty = true; }; im.src = url; thumbs.set(url, im); }
@@ -153,18 +171,28 @@
       const rad = Math.max(0.08, ...ps.map((q) => Math.hypot(q.x - mx, q.y - my, q.z - mz)));
       lookAt(mx, my, mz, clampZoom(0.85 / rad));
     }
+    await readChain(ch.id, nid);
+  }
+  // the chain read straight down beside the field or the map
+  async function readChain(cid, nid = null) {
+    reading = { id: cid, focus: nid };
+    const ci = chains.findIndex((c) => c.id === cid);   // the same chain in red on the map, if it is there
+    if (ci !== sel) { sel = ci >= 0 ? ci : null; focus = nid; dirty = true; }
     read.hidden = false;
     document.body.classList.add("reading");
     resize();
-    $("read-title").textContent = ch.title;
+    markColumn();
+    const known = fieldChains.find((c) => c.id === cid);
+    $("read-title").textContent = known ? known.title || "" : "";
     $("read-meta").textContent = "";
     stepsEl.innerHTML = "";
     place();
     try {
-      const d = await fetch(`/api/map/chain/${encodeURIComponent(ch.id)}`).then((r) => r.ok ? r.json() : Promise.reject(new Error(r.status)));
-      if (sel !== ci) return;
+      const d = await api(`/api/map/chain/${encodeURIComponent(cid)}`);
+      if (!reading || reading.id !== cid) return;
       detail = d;
-      $("read-meta").textContent = `${d.steps} ${d.steps === 1 ? "step" : "steps"}${d.status === "closed" ? ", closed" : ""}` +
+      $("read-title").textContent = d.title;
+      $("read-meta").textContent = `${d.steps} ${d.steps === 1 ? "step" : "steps"}${known ? `, ${stopped(known)}` : ""}` +
         (d.private_seed ? ". The first image is private: the chain starts with words about it." : "");
       stepsEl.innerHTML = d.items.map(rowHtml).join("");
       say(`${d.title}, ${d.steps} steps.`);
@@ -177,19 +205,24 @@
     const score = s.score != null ? `<span class="r-score" title="How alike the machine finds this image and the one it was made from">${s.score.toFixed(2)}</span>` : "";
     return `<li class="r-step${s.branch ? " branch" : ""}" data-nid="${esc(s.id)}">` +
       `<span class="r-n">${s.depth}${s.branch ? `<small>branch</small>` : ""}</span>` +
-      `<p class="r-words">${s.prompt ? esc(s.prompt) : `<span class="r-seed">The first image.</span>`}</p>` +
-      `<button class="r-img" type="button" aria-label="Show step ${s.depth} on the map"><img src="${esc(s.url)}?w=320" alt="" loading="lazy" style="aspect-ratio:${s.w || 4} / ${s.h || 3}">${score}</button>` +
+      `<p class="r-words">${s.prompt ? esc(s.prompt) : gone(s, "text") ? `<span class="r-gone">Words taken down.</span>` : `<span class="r-seed">The first image.</span>`}</p>` +
+      (s.url ? `<button class="r-img" type="button" aria-label="Show step ${s.depth} on the map"><img src="${esc(asset(s.url))}?w=320" alt="" loading="lazy" style="aspect-ratio:${s.w || 4} / ${s.h || 3}">${score}</button>`
+        : `<span class="r-img gone" style="aspect-ratio:${s.w || 4} / ${s.h || 3}">${gone(s, "image") ? "Image taken down." : ""}</span>`) +
       `</li>`;
   }
+  // a step taken down (part of it): its place stays, in grey; the chain goes on below it
+  const gone = (n, what) => Array.isArray(n.redacted) && n.redacted.includes(what);
   function markFocus(nid, scroll) {
     focus = nid; dirty = true;
+    if (reading) reading.focus = nid;
     for (const li of stepsEl.querySelectorAll(".r-step.on")) li.classList.remove("on");
     const li = stepsEl.querySelector(`.r-step[data-nid="${CSS.escape(nid)}"]`);
     if (li) { li.classList.add("on"); if (scroll) li.scrollIntoView({ block: "nearest", behavior: REDUCE ? "auto" : "smooth" }); }
     place();
   }
   function close() {
-    sel = null; focus = null; detail = null; dirty = true;
+    sel = null; focus = null; detail = null; dirty = true; reading = null;
+    markColumn();
     read.hidden = true;
     document.body.classList.remove("reading");
     resize();
@@ -201,6 +234,7 @@
     const p = byNode.get(li.dataset.nid);
     markFocus(li.dataset.nid, false);
     if (p) lookAt(p.x, p.y, p.z);
+    if (mode === "field") toColumn(li.dataset.nid);
   });
   stepsEl.addEventListener("pointerover", (e) => {
     const li = e.target.closest(".r-step");
@@ -219,9 +253,9 @@
   // ------------------------------------------------------------------ the address
   let lastPlace = "";
   function place() {
-    const ch = sel !== null ? chains[sel] : null;
-    const path = ch ? `/chains/${ch.id}${focus ? `/${focus}` : ""}` : "/chains";
-    if (path !== lastPlace) { lastPlace = path; try { history.replaceState(null, "", path + location.search); } catch { /* ignore */ } }
+    const path = (reading ? `/chains/${reading.id}${reading.focus ? `/${reading.focus}` : ""}` : "/chains") +
+      (mode === "map" ? "?view=map" : "");
+    if (path !== lastPlace) { lastPlace = path; try { history.replaceState(null, "", path); } catch { /* ignore */ } }
   }
 
   // ------------------------------------------------------------------ the hand: turn, zoom, point
@@ -295,37 +329,167 @@
   }
 
   // ------------------------------------------------------------------ buttons
-  $("random").onclick = () => { if (chains.length) select(Math.floor(Math.random() * chains.length)); };
+  $("random").onclick = () => {
+    if (mode === "map") { if (chains.length) select(Math.floor(Math.random() * chains.length)); return; }
+    const closed = fieldChains.filter((c) => !c.shape);
+    if (closed.length) { const c = closed[Math.floor(Math.random() * closed.length)]; readChain(c.id); toColumn(null, c.id); }
+  };
   $("copy").onclick = async (e) => {
     const b = e.currentTarget;
     try { await navigator.clipboard.writeText(location.href); b.classList.add("done"); say("Link copied."); setTimeout(() => b.classList.remove("done"), 2000); }
     catch { say(location.href); }
   };
-  let drift = !!new URLSearchParams(location.search).get("drift") && !REDUCE;
+  let drift = !!params.get("drift") && !REDUCE;
   if (drift) document.body.classList.add("drifting");
+
+  // ------------------------------------------------------------------ the chutes
+  const U = 92;                       // px per step, the same for every chain
+  const LANE = { full: 136, shape: 34 }, GAP = 56, TOP = 150;
+  const field = $("field"), plane = $("plane");
+  let fieldChains = [];
+  const day = (t) => new Date(t * 1000).toLocaleDateString("en-GB", { day: "numeric", month: "short" });
+  function since(t) {
+    const h = (Date.now() / 1000 - t) / 3600;
+    return h < 1 ? "under an hour" : h < 48 ? `${Math.round(h)} h` : `${Math.round(h / 24)} days`;
+  }
+  // how a closed chain stopped (chain.closed_by, when the archive gives it)
+  const stopped = (c) => c.shape ? "open" : c.closed_by === "days" ? `cut on ${day(c.closed_at || c.updated_at)}` : `closed ${day(c.closed_at || c.updated_at || c.created_at)}`;
+
+  // the tree as lanes: a first child stays in its parent's lane, every other child opens a new lane
+  function lanes(nodes) {
+    const kids = {}, at = new Map();
+    for (const n of nodes) (kids[n.parent] ||= []).push(n);
+    for (const k in kids) kids[k].sort((a, b) => a.created_at - b.created_at);
+    const root = nodes.find((n) => !n.parent || !nodes.some((m) => m.id === n.parent));
+    let next = 0;
+    const walk = (n, lane) => { at.set(n.id, lane); (kids[n.id] || []).forEach((k, i) => walk(k, i ? ++next : lane)); };
+    if (root) walk(root, 0);
+    return { at, kids, count: next + 1, root };
+  }
+  const div = (cls, css, html = "") => { const d = document.createElement("div"); d.className = cls; d.style.cssText = css; d.innerHTML = html; return d; };
+
+  function drawField() {
+    plane.textContent = "";
+    let x = 40, deepest = 0;
+    for (const c of fieldChains) {
+      const L = lanes(c.nodes), lw = c.shape ? LANE.shape : LANE.full;
+      const col = div(`col${c.shape ? " shape" : " full"}`, `left:${x}px;width:${L.count * lw}px`);
+      col.dataset.id = c.id;
+      const lx = (n) => L.at.get(n.id) * lw, ly = (n) => TOP + n.depth * U;
+      for (const n of c.nodes) {
+        const p = c.nodes.find((m) => m.id === n.parent);
+        if (!p) continue;
+        if (L.at.get(p.id) !== L.at.get(n.id)) col.append(div("seg", `left:${lx(p)}px;top:${ly(p)}px;width:${lx(n) - lx(p) + 2}px;height:2px`));
+        col.append(div("seg", `left:${lx(n)}px;top:${ly(p)}px;width:2px;height:${ly(n) - ly(p)}px`));
+      }
+      for (const n of c.nodes) {
+        const end = !(L.kids[n.id] || []).length;
+        deepest = Math.max(deepest, n.depth);
+        if (!c.shape && n.url) {
+          const b = document.createElement("button");
+          b.type = "button"; b.className = "shot"; b.dataset.nid = n.id;
+          b.style.cssText = `left:${lx(n) + 12}px;top:${ly(n) - 34}px`;
+          b.setAttribute("aria-label", `${c.title}, step ${n.depth}`);
+          b.innerHTML = `<img src="${esc(thumbUrl(c.id, n.id, 240))}" alt="" loading="lazy">`;
+          col.append(b);
+        } else if (!c.shape && gone(n, "image")) col.append(div("shot gone", `left:${lx(n) + 12}px;top:${ly(n) - 34}px`, "Image taken down."));
+        else if (!c.shape && n.private) col.append(div("hush", `left:${lx(n) - 5}px;top:${ly(n) - 6}px`));
+        else if (!end) col.append(div("tick", `left:${lx(n) - 3}px;top:${ly(n)}px`));
+        if (end) {
+          const kind = c.shape ? (n.being_described ? "now" : "wait") : c.closed_by === "days" ? "cut" : "bar";
+          col.append(div(`end ${kind}`, `left:${lx(n)}px;top:${ly(n) + (c.shape ? 0 : 40)}px`));
+        }
+      }
+      const head = div("col-head", "", c.shape
+        ? `<span>Open since ${day(c.created_at)}</span><span>last step ${since(Math.max(...c.nodes.map((n) => n.created_at)))} ago</span>`
+        : `<b>${esc(c.title || "")}</b><span>${esc(stopped(c))}</span>`);
+      col.append(head);
+      if (c.shape) col.title = "Still open: its images and words are seen only by whoever is given them.";
+      plane.append(col);
+      x += Math.max(L.count * lw, c.shape ? 120 : 190) + GAP;
+    }
+    plane.style.width = `${x}px`;
+    plane.style.height = `${TOP + (deepest + 1) * U + 40}px`;
+    markColumn();
+  }
+  function markColumn() {
+    for (const c of plane.querySelectorAll(".col.on")) c.classList.remove("on");
+    for (const b of plane.querySelectorAll(".shot.on")) b.classList.remove("on");
+    if (!reading) return;
+    const col = plane.querySelector(`.col[data-id="${CSS.escape(reading.id)}"]`);
+    if (col) col.classList.add("on");
+    if (reading.focus && col) { const b = col.querySelector(`.shot[data-nid="${CSS.escape(reading.focus)}"]`); if (b) b.classList.add("on"); }
+  }
+  function toColumn(nid, cid = reading && reading.id) {
+    markColumn();
+    const col = cid && plane.querySelector(`.col[data-id="${CSS.escape(cid)}"]`);
+    const b = nid && col ? col.querySelector(`.shot[data-nid="${CSS.escape(nid)}"]`) : null;
+    (b || col)?.scrollIntoView({ block: "nearest", inline: "nearest", behavior: REDUCE ? "auto" : "smooth" });
+  }
+  plane.addEventListener("click", (e) => {
+    const col = e.target.closest(".col.full");
+    if (!col) return;
+    const b = e.target.closest(".shot");
+    readChain(col.dataset.id, b ? b.dataset.nid : null).then(() => { if (b) markFocus(b.dataset.nid, true); });
+  });
+
+  // ------------------------------------------------------------------ the two views
+  function setMode(m) {
+    mode = m;
+    document.body.classList.toggle("view-map", m === "map");
+    document.body.classList.toggle("view-field", m === "field");
+    $("view").setAttribute("aria-pressed", String(m === "map"));
+    $("view").title = $("view").ariaLabel = m === "map" ? "Show the chutes" : "Show the map: closed chains, placed by how the machine sees each image";
+    if (m === "map") { loadMap(); resize(); }
+    place();
+  }
+  $("view").onclick = () => setMode(mode === "map" ? "field" : "map");
 
   // ------------------------------------------------------------------ start
   new ResizeObserver(resize).observe(canvas);
-  (async function start() {
-    resize();
+  let mapLoaded = false;
+  async function loadMap() {
+    if (mapLoaded) return;
+    mapLoaded = true;
     let data;
-    try { data = await fetch("/api/map").then((r) => r.ok ? r.json() : Promise.reject(new Error(r.status))); }
+    try { data = await api("/api/map"); }
     catch { $("key").textContent = "The map could not be loaded."; return; }
-    chains = data.chains.filter((ch) => !ch.shape);   // open chains come as shape only (no places); not drawn yet
-    if (!chains.length) { $("key").textContent = "Nothing has been passed on yet."; return; }
+    chains = data.chains.filter((ch) => !ch.shape);   // the map has no place for an open chain
+    if (!chains.length) { $("key").textContent = "No chain has closed yet. The map shows closed chains only."; return; }
     if (!data.measured) $("key").insertAdjacentHTML("beforeend", `<br><span class="warn">Not measured here: without the embedding model, chains are laid out by order and depth only.</span>`);
     chains.forEach((ch, c) => {
-      ch.pts = ch.nodes.map(([id, depth, , x, y, z, tx, ty, tz], i) => ({ c, i, id, depth, x, y, z, tx, ty, tz }));
-      ch.nodes.forEach((n, i) => { ch.pts[i].parent = n[2] >= 0 ? ch.pts[n[2]] : null; });
+      const all = ch.nodes.map(([id, depth, , x, y, z, tx, ty, tz], i) => ({ c, i, id, depth, x, y, z, tx, ty, tz }));
+      // an image taken down has no place (x null): the line jumps over it to the next placed step
+      const placed = (k) => { while (k >= 0 && all[k].x == null) k = ch.nodes[k][2]; return k >= 0 ? all[k] : null; };
+      ch.nodes.forEach((n, i) => { all[i].parent = placed(n[2]); });
+      ch.pts = all.filter((p) => p.x != null);
       for (const p of ch.pts) { pts.push(p); byNode.set(p.id, p); }
     });
     dirty = true;
     requestAnimationFrame(loop);
-    const m = location.pathname.match(/^\/chains\/([^/]+)(?:\/([^/]+))?/);
+    if (reading) { const ci = chains.findIndex((c) => c.id === reading.id); if (ci >= 0) select(ci, reading.focus); }
+  }
+  (async function start() {
+    const m = location.pathname.match(/^\/chains\/([^/]+)(?:\/([^/]+))?/);   // read before setMode rewrites the address
+    setMode(mode);
+    let data;
+    try { data = await api("/api/archive"); }
+    catch { $("field-key").textContent = "The chains could not be loaded."; return; }
+    fieldChains = data.chains.slice().sort((a, b) => a.created_at - b.created_at);
+    // an open chain's ends: being described now or waiting (the shape view of one chain says which)
+    await Promise.all(fieldChains.filter((c) => c.shape).map(async (c) => {
+      try {
+        const d = await api(`/api/map/chain/${encodeURIComponent(c.id)}`);
+        const now = new Set(d.items.filter((it) => it.being_described).map((it) => it.id));
+        for (const n of c.nodes) n.being_described = now.has(n.id);
+      } catch { /* drawn as waiting */ }
+    }));
+    if (!fieldChains.length) { $("field-key").textContent = "No chain has started yet."; return; }
+    drawField();
     if (m) {
-      const ci = chains.findIndex((c) => c.id === m[1]);
-      if (ci >= 0) select(ci, m[2] && byNode.has(m[2]) ? m[2] : null);
-      else $("key").insertAdjacentHTML("afterbegin", `<span class="warn">That place is not in the archive.</span><br>`);
+      const c = fieldChains.find((x) => x.id === m[1]);
+      if (c && !c.shape) { await readChain(c.id, m[2] || null); if (m[2]) markFocus(m[2], true); toColumn(m[2], c.id); }
+      else { if (c) toColumn(null, c.id); $("field-key").insertAdjacentHTML("afterbegin", `<span class="warn">${c ? "That chain is still open: it can be read once it has closed." : "That place is not in the archive."}</span><br>`); }
     }
   })();
 })();
