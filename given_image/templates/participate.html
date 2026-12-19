@@ -47,9 +47,17 @@
       <textarea id="prompt" class="type" maxlength="1000" spellcheck="false" autocomplete="off" enterkeyhint="send"></textarea>
       <div id="read" class="type" aria-hidden="true"></div>
     </div>
+    {#- Asked once, before the first image is made: at that moment the words leave this person
+        (they go to the image service). Draft wording; the final text comes from Ting. -#}
+    <div id="consent" hidden>
+      <input type="checkbox" id="agree">
+      <label for="agree">Your words go to an outside image service, which makes the image from them. When the chain closes, they are published with it and kept in the archive. You can ask for them to be taken down. <b>I agree.</b></label>
+      <a href="/privacy" target="_blank" rel="noopener">Privacy</a>
+    </div>
     <p id="lock" hidden>Your words are set. They stay here; only the image goes on.</p>
     <p id="status" role="status"></p>
     <div id="bar"></div>
+    <p class="legal"><a href="/privacy" target="_blank" rel="noopener">How your words are used</a> · <a href="/impressum" target="_blank" rel="noopener">Impressum</a></p>
   </section>
 </main>
 {#- No image to give: either none is waiting (#none-wait, the page asks again every minute)
