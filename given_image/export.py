@@ -3,8 +3,10 @@
 research.csv  not public: the words are kept also where a step was taken down (node_redacted).
               One row per image made (draft), chosen or not, with the words, the machine's scores,
               the models, and how long and how many tries it took. Participants are a keyed hash.
+events.csv    not public: what left no image behind (given, skip, generate_failed, lease_expired,
+              paused), with chain and step, no words.
 bundle (zip)  everything, to keep: archive.db, chains/<id>/chain.json, every PNG (steps and drafts),
-              research.csv. Written to disk entry by entry, never held in memory.
+              research.csv, events.csv. Written to disk entry by entry, never held in memory.
 """
 from __future__ import annotations
 
@@ -77,6 +79,24 @@ def write_csv(store, out, key: str) -> int:
     return n
 
 
+EVENT_COLUMNS = ["at", "participant", "chain", "node", "kind", "data"]
+
+
+def write_events_csv(store, out, key: str) -> int:
+    """events.csv: what left no image behind (given, skip, generate_failed, lease_expired, paused).
+    No words. Participants are the same keyed hash as in research.csv."""
+    w = csv.DictWriter(out, EVENT_COLUMNS)
+    w.writeheader()
+    n = 0
+    for e in store.all_events():
+        w.writerow({"at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(e["at"])),
+                    "participant": pseudonym(e["participant"], key) if e["participant"] else None,
+                    "chain": e["chain"], "node": e["node"], "kind": e["kind"],
+                    "data": json.dumps(e["data"]) if e["data"] else None})
+        n += 1
+    return n
+
+
 def write_bundle(store, dest: Path, key: str) -> Path:
     """The whole archive as one zip at dest (written beside it, then moved into place)."""
     dest = Path(dest)
@@ -94,11 +114,12 @@ def write_bundle(store, dest: Path, key: str) -> Path:
             for base, name in ((store.chains_dir, "chains"), (store.drafts_dir, "drafts")):
                 for p in sorted(base.rglob("*.png")):
                     z.write(p, Path(name) / p.relative_to(base))
-            with z.open("research.csv", "w") as f:
-                text = io.TextIOWrapper(f, encoding="utf-8", newline="")
-                write_csv(store, text, key)
-                text.flush()
-                text.detach()
+            for name, write in (("research.csv", write_csv), ("events.csv", write_events_csv)):
+                with z.open(name, "w") as f:
+                    text = io.TextIOWrapper(f, encoding="utf-8", newline="")
+                    write(store, text, key)
+                    text.flush()
+                    text.detach()
         os.replace(tmp, dest)
     except BaseException:
         Path(tmp).unlink(missing_ok=True)

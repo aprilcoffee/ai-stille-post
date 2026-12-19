@@ -18,6 +18,40 @@ def setup(root, max_drafts=2, daily=0, people=("p1",)):
     return s, chain
 
 
+def test_events_given_skip_expired_paused(tmp_path):
+    s = Store(tmp_path, max_drafts=2, daily_generations=0)
+    a = s.create_chain("a", png())
+    b = s.create_chain("b", png())
+    kinds = lambda: [(e["participant"], e["kind"]) for e in s.all_events()]   # noqa: E731
+    x1 = s.given_for("p1")
+    x2 = s.given_for("p2")
+    x3 = s.given_for("p3")                       # both ends held: p3 is given one too (a branch)
+    ev = s.all_events()
+    assert [e["kind"] for e in ev] == ["given"] * 3
+    assert [e["data"]["branch"] for e in ev] == [False, False, True] and ev[0]["data"]["depth"] == 0
+    assert {(e["chain"], e["node"]) for e in ev} == {(x["chain"], x["node"]) for x in (x1, x2, x3)}
+    assert s.given_for("p1") == x1 and len(s.all_events()) == 3     # asking again is not an event
+
+    s.take_draft("p2")
+    s.given_for("p2", skip=True)                 # one try made, then skipped
+    skip = [e for e in s.all_events() if e["kind"] == "skip"]
+    assert len(skip) == 1 and skip[0]["node"] == x2["node"] and skip[0]["data"] == {"drafts": 1}
+
+    with s.tx() as db:                           # p1's lease runs out
+        db.execute("UPDATE assignments SET expires = 0 WHERE participant = 'p1'")
+    s.given_for("p9")
+    gone = [e for e in s.all_events() if e["kind"] == "lease_expired"]
+    assert [(e["participant"], e["node"], e["data"]) for e in gone] == [("p1", x1["node"], {"drafts": 0})]
+    s.given_for("p9")
+    assert len([e for e in s.all_events() if e["kind"] == "lease_expired"]) == 1   # once
+
+    s.daily_generations = 1                      # no images left for one more: paused
+    s.clear_assignments()
+    assert s.given_for("p5") is None and s.given_for("p5") is None
+    assert kinds().count(("p5", "paused")) == 1  # the page asking again is not counted again
+    assert {a["id"], b["id"]} >= {e["chain"] for e in s.all_events() if e["chain"]}
+
+
 def test_submit_makes_a_step(tmp_path):
     s, chain = setup(tmp_path)
     x, why = s.take_draft("p1")

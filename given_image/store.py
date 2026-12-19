@@ -116,6 +116,15 @@ CREATE TABLE IF NOT EXISTS readings (            -- fixed readings: read-only co
   fixed_at REAL NOT NULL,
   branches TEXT NOT NULL                         -- JSON [{chain, end}] in the order kept
 );
+CREATE TABLE IF NOT EXISTS events (              -- what leaves no step behind: given, skipped, failed,
+  at REAL NOT NULL,                              -- let go, paused. For research only; never public.
+  participant TEXT,                              -- No words: what was written and not sent is not kept.
+  chain TEXT,
+  node TEXT,
+  kind TEXT NOT NULL,                            -- given | skip | generate_failed | lease_expired | paused
+  data TEXT                                      -- small JSON: counts and kinds, never text
+);
+CREATE INDEX IF NOT EXISTS events_participant ON events(participant, kind, at);
 CREATE TABLE IF NOT EXISTS hits (                -- recent requests per key (a hashed IP), for rate limits
   key TEXT NOT NULL,
   at REAL NOT NULL
@@ -406,6 +415,9 @@ class Store:
         hand one out anyway (the chain then branches), unless branching is off.
         """
         with self.tx() as db:
+            for r in db.execute("SELECT * FROM assignments WHERE expires <= ?", (now(),)).fetchall():
+                x = self._assignment(r)   # let go: nothing passed on within the lease
+                self._event(db, r["participant"], x, "lease_expired", {"drafts": x.get("drafts", 0)})
             db.execute("DELETE FROM assignments WHERE expires <= ?", (now(),))
             a = self.assignments()
             mine = a.get(pid)
@@ -414,14 +426,17 @@ class Store:
                 if self.day_left() == 0 and not self._made_for(pid, mine):
                     # the day is used up and nothing was made for it yet: free the end for others
                     db.execute("DELETE FROM assignments WHERE participant = ?", (pid,))
+                    self._event_paused(db, pid, mine)
                     return None
                 return mine
             if mine and skip:
                 skipped.append(mine["node"])
+                self._event(db, pid, mine, "skip", {"drafts": mine.get("drafts", 0)})
 
             held = {(x["chain"], x["node"]) for p, x in a.items() if p != pid}
             if self._paused(len([p for p in a if p != pid])):
                 db.execute("DELETE FROM assignments WHERE participant = ?", (pid,))
+                self._event_paused(db, pid, None)
                 return None
             candidates = []
             for chain in self.all_chains("open"):
@@ -445,7 +460,30 @@ class Store:
                  "expires": now() + self.lease_seconds, "drafts": 0,
                  "skipped": skipped[-50:]}
             self._put_assignment(db, pid, x)
+            # branch: the end was already held by someone else, so passing it on splits the chain
+            self._event(db, pid, x, "given", {"branch": (cid, leaf["id"]) in held, "depth": leaf["depth"]})
             return x
+
+    # ------------------------------------------------------------ events (research only)
+    @staticmethod
+    def _event(db, pid: str | None, x: dict | None, kind: str, data: dict | None = None) -> None:
+        db.execute("INSERT INTO events VALUES (?, ?, ?, ?, ?, ?)",
+                   (now(), pid, x and x.get("chain"), x and x.get("node"), kind,
+                    json.dumps(data) if data else None))
+
+    def _event_paused(self, db, pid: str, x: dict | None) -> None:
+        # the page asks again and again while paused: once an hour per participant is enough
+        if not db.execute("SELECT 1 FROM events WHERE participant = ? AND kind = 'paused' AND at > ?",
+                          (pid, now() - 3600)).fetchone():
+            self._event(db, pid, x, "paused", {"released": True} if x else None)
+
+    def event(self, pid: str, x: dict | None, kind: str, data: dict | None = None) -> None:
+        with self.tx() as db:
+            self._event(db, pid, x, kind, data)
+
+    def all_events(self) -> list[dict]:
+        return [{**dict(r), "data": json.loads(r["data"]) if r["data"] else None}
+                for r in self.db.execute("SELECT * FROM events ORDER BY at, rowid")]
 
     def _made_for(self, pid: str, x: dict) -> bool:
         return self.db.execute("SELECT 1 FROM drafts WHERE participant = ? AND chain = ? AND given = ? LIMIT 1",

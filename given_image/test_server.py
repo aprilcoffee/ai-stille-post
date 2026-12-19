@@ -124,6 +124,30 @@ def test_exports_are_admin_only():
     r = c.get("/api/admin/export.zip", headers={"X-Admin-Token": "secret"})
     assert r.status_code == 200 and r.data[:2] == b"PK"
     r.close()
+    assert c.get("/api/admin/events.csv").status_code == 403
+    r = c.get("/api/admin/events.csv", headers={"X-Admin-Token": "secret"})
+    assert r.status_code == 200 and r.data.decode().startswith("at,participant,chain,node,kind,data")
+
+
+def test_events_keep_no_words_and_stay_private():
+    import csv
+    import io
+    server.store.close_all()
+    server.store.create_chain("ev", SEED)
+    c = client()
+    c.get("/api/given")
+    unsent = "wordswrittenbutneversent"
+    c.post("/api/skip", json={"prompt": unsent})           # whatever the page sends, no words are kept
+    pid = next(e["participant"] for e in server.store.all_events()[::-1] if e["kind"] == "skip")
+    assert unsent not in str(server.store.all_events())
+    rows = list(csv.DictReader(io.StringIO(c.get("/api/admin/events.csv", headers={"X-Admin-Token": "secret"})
+                                           .get_data(as_text=True))))
+    mine = [r for r in rows if r["participant"] == server.export.pseudonym(pid, server.app.secret_key)]
+    assert {"given", "skip"} <= {r["kind"] for r in mine} and pid not in str(rows)   # the same keyed hash
+    for path in ("/api/given", "/api/archive", "/api/map", "/api/readings", "/chains", "/healthz"):
+        body = c.get(path).get_data(as_text=True)
+        assert "lease_expired" not in body and '"events"' not in body and "skip\"" not in body, path
+    server.store.clear_assignments()
 
 
 TAKEN_DOWN = "zebracrossingwords"   # must never reach anything public
@@ -231,6 +255,9 @@ def test_a_failed_generation_tells_the_public_nothing(monkeypatch):
     r = c.post("/api/generate", json={"prompt": "w"})
     assert r.status_code == 502 and "raw provider" not in r.get_data(as_text=True)
     assert c.get("/api/given").get_json()["drafts_left"] == left          # given back
+    e = [e for e in server.store.all_events() if e["kind"] == "generate_failed"][-1]
+    assert e["data"] == {"error": "RuntimeError"} and e["node"]           # the kind of error only
+    assert "raw provider" not in str(server.store.all_events())
     server.store.clear_assignments()
 
 

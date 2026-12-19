@@ -134,13 +134,20 @@ Python: there is no database server to install or run.
 
 "Download the archive" in `/admin` (or `python server.py export-bundle out.zip`) gives a zip
 anyone can read without the app: `archive.db`, `chains/<id>/chain.json`, every image (the steps and
-every draft, chosen or not) and `research.csv`. It is written to `DATA_DIR/exports/` first.
+every draft, chosen or not), `research.csv` and `events.csv`. It is written to `DATA_DIR/exports/` first.
 
 `research.csv` alone: `/api/admin/export.csv` or `python server.py export-csv out.csv`. One row per
 image made: the words, word and token counts (`siglip_truncated`: SigLIP read only the first 64
 tokens), the scores, the generator and scorer models (recorded from this version on), tries and
 time for the chosen one. Participants are a keyed hash, the same in every export. Note that
 `archive.db` and the draft folders still hold the raw anonymous ids.
+
+`events.csv` (`/api/admin/events.csv`; `export-csv out.csv` writes it beside, as
+`out-events.csv`) is what left no image behind: `given` (with `branch`: the end was already held,
+and `depth`), `skip`, `generate_failed` (the kind of error only, never the provider's message),
+`lease_expired` (let go without passing on; `drafts` made by then) and `paused` (no image to give
+today; at most once an hour per participant). One row per event, with time, participant (the same
+keyed hash), chain and step. No words: what was written and not sent is not kept. Never public.
 
 At the end of the run: `python server.py close-all`, `python server.py embed` (every step needs
 its place on the map), then `python server.py export-static site/`. It writes what the public
@@ -252,7 +259,8 @@ Commands run on `APP-HOST` in the app folder, with the same `.env` the app uses.
 - `/healthz` shows the images made today against `DAILY_GENERATIONS`.
 - New seeds whenever the open chains run low: `python server.py add-seed ...`.
 - If the terms on `/privacy` change, raise `CONSENT_VERSION` and restart: everyone is asked again.
-- For the research, any time: `python server.py export-csv research-$(date +%F).csv`.
+- For the research, any time: `python server.py export-csv research-$(date +%F).csv` (also writes
+  `research-<date>-events.csv`).
 
 **Month 4: the selection**
 

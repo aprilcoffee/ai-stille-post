@@ -14,7 +14,7 @@ Map:  python server.py embed           place every step not yet on the /chains m
 End:  python server.py close-all       close every chain, release every held image (the run is over)
       PHASE=archive python server.py   read only: / goes to /chains, taking part answers 410
 Copy: python server.py export-static out/   the closed archive as JSON and JPEGs for a static host
-Data: python server.py export-csv out.csv | export-bundle out.zip   (export.py)
+Data: python server.py export-csv out.csv (and out-events.csv) | export-bundle out.zip   (export.py)
 Seed: python server.py add-seed [--private] path/to/image.jpg [more images...]
       --private: the seed is seen only by the first person given it; the archive and /screen
       start at step 1.
@@ -459,6 +459,7 @@ def api_generate():
     except Exception as e:
         print(f"[generate] failed: {e}")   # the provider's own words stay in the log
         store.refund_draft(pid)
+        store.event(pid, x, "generate_failed", {"error": type(e).__name__})   # the kind of error only
         abort(502, "The image could not be made. This try was not counted; you can try again.")
     try:
         given_png = store.node_image(x["chain"], x["node"]).read_bytes()
@@ -740,6 +741,16 @@ def api_admin_export():
                      download_name="ekphrasis-slide-archive.zip")
 
 
+@app.get("/api/admin/events.csv")
+@admin_only
+def api_admin_events_csv():
+    """events.csv alone: given, skip, generate_failed, lease_expired, paused (export.py)."""
+    buf = io.StringIO()
+    export.write_events_csv(store, buf, app.secret_key)
+    return send_file(io.BytesIO(buf.getvalue().encode("utf-8")), mimetype="text/csv", as_attachment=True,
+                     download_name="ekphrasis-slide-events.csv")
+
+
 @app.get("/api/admin/export.csv")
 @admin_only
 def api_admin_export_csv():
@@ -882,8 +893,12 @@ if __name__ == "__main__":
               "nothing to embed (or no model: set SCORER=siglip2 and install requirements-score.txt)")
         sys.exit(0)
     if len(sys.argv) > 2 and sys.argv[1] == "export-csv":
-        with open(sys.argv[2], "w", encoding="utf-8", newline="") as f:
-            print(f"{export.write_csv(store, f, app.secret_key)} rows written to {sys.argv[2]}")
+        out = Path(sys.argv[2])
+        with open(out, "w", encoding="utf-8", newline="") as f:
+            print(f"{export.write_csv(store, f, app.secret_key)} rows written to {out}")
+        events = out.with_name(f"{out.stem}-events.csv")   # beside it: research-final-events.csv
+        with open(events, "w", encoding="utf-8", newline="") as f:
+            print(f"{export.write_events_csv(store, f, app.secret_key)} events written to {events}")
         sys.exit(0)
     if len(sys.argv) > 2 and sys.argv[1] == "export-bundle":
         print(f"archive written to {export.write_bundle(store, Path(sys.argv[2]), app.secret_key)}")

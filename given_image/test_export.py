@@ -59,7 +59,10 @@ def test_bundle(tmp_path):
     s, chain, chosen = made(tmp_path / "data")
     path = export.write_bundle(s, tmp_path / "out" / "archive.zip", "key")
     names = set(zipfile.ZipFile(path).namelist())
-    assert {"archive.db", "research.csv", f"chains/{chain['id']}/chain.json"} <= names
+    assert {"archive.db", "research.csv", "events.csv", f"chains/{chain['id']}/chain.json"} <= names
+    events = zipfile.ZipFile(path).read("events.csv").decode()
+    assert events.startswith("at,participant,chain,node,kind,data") and ",given," in events
+    assert "p1" not in events                                        # participants as keyed hashes
     assert sum(n.startswith("drafts/") for n in names) == 2           # the try not chosen is kept
     assert sum(n.startswith("chains/") and n.endswith(".png") for n in names) == 2   # seed + step
     assert list((tmp_path / "out").iterdir()) == [path]                # no temp file left behind
