@@ -226,6 +226,58 @@ rsync -a "$DATA/chains" "$DATA/drafts" "$DEST/images/" # never --delete: images 
 To restore: stop the app, put a copy back as `DATA_DIR/archive.db` and the image folders back in
 `DATA_DIR`, start the app. Try a restore once on another machine before the run starts.
 
+## Running the six months
+
+What to run, and when. `APP-HOST` is the server, `example.org` its public address and
+`ARCHIVE-HOST` wherever the static copy will live: placeholders, replace them with your own.
+Commands run on `APP-HOST` in the app folder, with the same `.env` the app uses.
+`test_server.py::test_six_months` walks this whole path on fake data.
+
+**Before the opening**
+
+1. In `.env`: `STABILITY_API_KEY`, `ADMIN_TOKEN`, `SECRET_KEY`, `CONSENT_VERSION` (the version
+   of the text on `/privacy`), `TRUSTED_PROXIES=1` behind Caddy or nginx, `RATE_EXEMPT_IPS` for
+   the venue's network. Keep `DAILY_GENERATIONS`, `MAX_DEPTH` and `MAX_CHAIN_DAYS` unless the
+   budget or the plan changes.
+2. Start the app (see "Moving to a server") and check `https://example.org/healthz`.
+3. Seeds: `python server.py add-seed seeds/*.jpg` (`--private` for a seed only the first
+   participant sees).
+4. Set up the nightly backup (below) and restore it once on another machine.
+5. Walk through it once yourself: agree, describe, pass on. Then `/admin?token=...`.
+
+**Months 1 to 4: running**
+
+- Look at `/admin` now and then: take down words or an image that should not be public, hide a
+  step if it must go with everything after it. Chains close by themselves (depth or days).
+- `/healthz` shows the images made today against `DAILY_GENERATIONS`.
+- New seeds whenever the open chains run low: `python server.py add-seed ...`.
+- If the terms on `/privacy` change, raise `CONSENT_VERSION` and restart: everyone is asked again.
+- For the research, any time: `python server.py export-csv research-$(date +%F).csv`.
+
+**Month 4: the selection**
+
+- `/admin/curate`: mark the ends of closed chains keep or out, give the reading a title and an
+  introduction, fix it. A fixed reading is public at `/api/readings`; the draft stays, so a
+  later reading can be fixed the same way.
+
+**Month 6: the end**
+
+1. `python server.py close-all`: every open chain closes; nobody is holding an image any more.
+2. Set `PHASE=archive` in `.env` and restart: taking part ends, the archive stays readable,
+   hiding a step and curation still work.
+3. `python server.py embed`: every step gets its place on the map (slow on a CPU; it can run
+   while the archive is online).
+4. The last selection in `/admin/curate`, if there is one.
+5. Keep everything: `python server.py export-bundle ekphrasis-final.zip`,
+   `python server.py export-csv research-final.csv`, `python server.py backup archive-final.db`,
+   and copy them off `APP-HOST`.
+6. `python server.py export-static site/`. Read its warnings (a kept branch hidden since it was
+   fixed). Look at it with `python -m http.server -d site`, then copy `site/` to `ARCHIVE-HOST`
+   (any static host; no server, no database). Which reading it opens with
+   (`default_reading` in `static.json`) is still to be decided.
+7. Once the copy is online and checked, `APP-HOST` can be shut down. The bundle and the backup
+   are the archive from then on; the API keys can be revoked.
+
 ## Design
 
 Black on off-white paper, square and straight, with one red: a thin line, the

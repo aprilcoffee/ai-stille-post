@@ -358,7 +358,7 @@ def img_node(cid, nid):
 
 
 THUMB_WIDTHS = (96,)
-JPEG_WIDTHS = (160, 320, 480, 960, 1440)   # 160, 320: the map in chains.js
+JPEG_WIDTHS = (160, 240, 320, 480, 960, 1440)   # every ?w= the pages ask for (a test checks)
 
 
 def _jpeg(cid: str, nid: str, src: Path, w: int) -> Path:
@@ -452,8 +452,8 @@ def api_generate():
     if why == "lease":   # the lease ran out between given_for and here
         abort(409, "There is no image to describe right now.")
     if not taken:
-        abort(429, f"You have used all {store.max_drafts} images for this one. "
-                   "Choose one of them and pass it on.")
+        return jsonify({"error": f"You have used all {store.max_drafts} images for this one. "
+                                 "Choose one of them and pass it on.", "limit": "image"}), 429
     try:
         png = generator.generate(prompt, aspect)
     except Exception as e:

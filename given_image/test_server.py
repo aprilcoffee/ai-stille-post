@@ -360,6 +360,161 @@ def test_archive_phase():
         server.ARCHIVE_PHASE = False
 
 
+def test_every_width_the_pages_ask_for_is_a_jpeg():
+    # any other width is answered with the full PNG: slow, and the static copy has no such file
+    import re
+    js = "".join((server.ROOT / "static" / f).read_text(encoding="utf-8") for f in ("chains.js", "screen.js"))
+    asked = {int(w) for w in re.findall(r"\bw\s*=\s*(\d+)|thumbUrl\([^()]*,\s*(\d+)\)", js) for w in w if w}
+    assert asked and asked <= set(server.JPEG_WIDTHS), asked - set(server.JPEG_WIDTHS)
+
+
+def test_six_months(tmp_path, monkeypatch, capsys):
+    """The whole run on a fresh archive, fake generator and scorer: seeds, consent, images, a cap,
+    a branch, chains closing by depth, a step taken down, a reading fixed, close-all, the map,
+    the static copy; then the copy is checked for broken references and for anything private."""
+    import json
+    import random
+    import re
+    from atlas import Atlas
+    from journey import ArchiveIndex
+    from store import Store
+    st = Store(tmp_path / "data", max_drafts=2, max_depth=3, max_chain_days=0, daily_generations=0)
+    ix = ArchiveIndex(st)
+    monkeypatch.setattr(server, "store", st)
+    monkeypatch.setattr(server, "archive_ix", ix)
+    monkeypatch.setattr(server, "atlas", Atlas(st, ix, lambda: server.embed_score.MODEL_NAME))
+    monkeypatch.setattr(server.embed_score, "MODE", "fake")
+    adm = {"X-Admin-Token": "secret"}
+    admin = server.app.test_client()
+
+    # month 1: seeds (one private), as `python server.py add-seed [--private] ...` does
+    for name, words in (("harbour", "a harbour"), ("stairs", "a stairwell")):
+        (tmp_path / f"{name}.png").write_bytes(server.generator._fake(words, "1:1"))
+    server.cli_add_seed([str(tmp_path / "harbour.png")])
+    server.cli_add_seed(["--private", str(tmp_path / "stairs.png")])
+    assert len(st.all_chains("open")) == 2
+
+    # no words leave before consent
+    c = client(agree=False)
+    assert c.get("/api/given").get_json()["consent"]["agreed"] is False
+    assert c.post("/api/generate", json={"prompt": "x"}).get_json()["limit"] == "consent"
+
+    # three at once on two chains: the third is given an end already held, so a chain branches
+    first = [client() for _ in range(3)]
+    assert all(x.get("/api/given").get_json()["given"] for x in first)
+    over = first[0]   # this one hits the cap of images for one given image
+    assert over.post("/api/generate", json={"prompt": "overcap words"}).status_code == 200
+    assert over.post("/api/generate", json={"prompt": "overcap words"}).status_code == 200
+    r = over.post("/api/generate", json={"prompt": "overcap words"})
+    assert r.status_code == 429 and r.get_json()["limit"] == "image"
+    did = over.get("/api/given").get_json()["drafts"][0]["id"]
+    assert over.post("/api/submit", json={"draft_id": did}).status_code == 200
+    for i, x in enumerate(first[1:]):
+        pass_on(x, f"lifecycle start {i}")
+    kids = {}
+    for ch in st.all_chains():
+        for n in ch["nodes"].values():
+            kids[n["parent"]] = kids.get(n["parent"], 0) + 1
+    assert max(v for k, v in kids.items() if k) == 2   # a branch
+
+    # months 1-4: people come one by one until every end has reached MAX_DEPTH (3)
+    for i in range(60):
+        x = client()
+        if not x.get("/api/given").get_json()["given"]:
+            break
+        pass_on(x, f"lifecycle words {i}")
+    assert all(ch["status"] == "closed" and ch["closed_by"] == "depth" for ch in st.all_chains())
+
+    # a chain that is still open at the end
+    (tmp_path / "late.png").write_bytes(server.generator._fake("a late seed", "3:2"))
+    server.cli_add_seed([str(tmp_path / "late.png")])
+    pass_on(client(), "lifecycle late words")
+
+    # a step taken down: words of one, image of another
+    harbour = next(ch for ch in st.all_chains() if ch["title"] == "harbour")
+    steps = sorted((n for n in harbour["nodes"].values() if n["kind"] != "seed"), key=lambda n: n["created_at"])
+    gone_words = steps[1]["prompt"]
+    assert admin.post(f"/api/admin/nodes/{harbour['id']}/{steps[1]['id']}", json={"redact_text": True},
+                      headers=adm).status_code == 200
+    gone_image = (harbour["id"], steps[2]["id"])
+    assert admin.post(f"/api/admin/nodes/{gone_image[0]}/{gone_image[1]}", json={"redact_image": True},
+                      headers=adm).status_code == 200
+
+    # month 4: curation. Every end of the closed chains kept but one, a note, the reading fixed
+    ends = [(ch["id"], n["id"]) for ch in st.all_chains("closed") for n in st.leaves(ch)]
+    assert len(ends) >= 3
+    for k, (cid, end) in enumerate(ends):
+        r = admin.post("/api/admin/reading/draft/mark", headers=adm,
+                       json={"chain": cid, "end": end, "mark": "out" if k == 0 else "keep"})
+        assert r.status_code == 200
+    assert admin.post(f"/api/admin/nodes/{ends[1][0]}/{ends[1][1]}", json={"curator_note": NOTE}, headers=adm).status_code == 200
+    admin.post("/api/admin/reading/draft", json={"title": "Month four", "intro": "What stayed."}, headers=adm)
+    rid = admin.post("/api/admin/reading/draft/fix", headers=adm).get_json()["id"]
+
+    # month 6: close all, the map, the static copy
+    assert st.close_all() == 1 and not st.all_chains("open") and not st.assignments()
+    assert server.embed_pending() == 0   # fake scorer: no model. `python server.py embed` would place them;
+    rows = st.nodes_without_embedding(server.embed_score.MODEL_NAME)   # random places stand in
+    st.put_embeddings(server.embed_score.MODEL_NAME,
+                      [(r["id"], k, [random.random() for _ in range(8)]) for r in rows for k in ("image", "text")])
+    out = server.export_static(tmp_path / "site")
+    assert "warning" not in capsys.readouterr().err
+
+    # the copy: every reference resolves
+    files = {p.relative_to(out).as_posix() for p in out.rglob("*") if p.is_file()}
+    data = {f: json.loads((out / f).read_text(encoding="utf-8")) for f in files if f.endswith(".json")}
+
+    def strings(d):
+        if isinstance(d, dict):
+            for v in d.values():
+                yield from strings(v)
+        elif isinstance(d, list):
+            for v in d:
+                yield from strings(v)
+        elif isinstance(d, str):
+            yield d
+    for f, d in data.items():
+        for s in strings(d):
+            m = re.fullmatch(r"/img/([^/]+)/([^/.]+)\.png", s)
+            if m:   # what staticPath() asks for: one of these, by width
+                for w in server.STATIC_WIDTHS:
+                    assert f"img/{m[1]}/{m[2]}-{w}.jpg" in files, (f, s, w)
+            elif re.fullmatch(r"/api/[\w/.-]+", s):
+                assert f"{s[1:]}.json" in files, (f, s)
+    for f in (f for f in files if f.endswith((".html", ".css"))):
+        text = (out / f).read_text(encoding="utf-8")
+        base = f.rsplit("/", 1)[0] + "/" if "/" in f else ""
+        for ref in re.findall(r'(?:href|src)="([^"#?]+)|url\(([^)]+)\)', text):
+            ref = (ref[0] or ref[1]).strip("'\"")
+            if not ref or ref.startswith(("http:", "https:", "data:", "mailto:")):
+                continue
+            assert (out / base / ref).resolve().is_file(), (f, ref)
+    arch = {ch["id"]: ch for ch in data["api/archive.json"]["chains"]}
+    assert len(arch) == 3 and all(f"api/map/chain/{cid}.json" in files for cid in arch)
+
+    # the reading is there, and every branch in it is in the archive
+    assert [r["id"] for r in data["api/readings.json"]["readings"]] == [rid]
+    reading = data[f"api/reading/{rid}.json"]
+    assert reading["title"] == "Month four" and len(reading["branches"]) == len(ends) - 1
+    for b in reading["branches"]:
+        assert b["end"] in {n["id"] for n in arch[b["chain"]]["nodes"]}
+    assert data["static.json"]["warnings"] == [] and data["static.json"]["default_reading"] is None
+
+    # nothing private: words taken down, the image taken down, the private seed, notes,
+    # participants, drafts, the admin's and the participants' pages
+    authors = {n["author"] for ch in st.all_chains() for n in ch["nodes"].values() if n.get("author")}
+    stairs = next(ch for ch in st.all_chains() if ch["title"] == "stairs")
+    assert authors and not any(f.startswith(("drafts", "data")) for f in files)
+    assert not any(f.startswith((f"img/{gone_image[0]}/{gone_image[1]}-", f"img/{stairs['id']}/{stairs['seed']}-"))
+                   for f in files)
+    for f in files:
+        if f.endswith((".json", ".html", ".js", ".css")):
+            text = (out / f).read_text(encoding="utf-8")
+            for secret in (gone_words, NOTE, *authors):
+                assert secret not in text, (f, secret)
+    assert not {"static/participate.js", "static/admin.js", "static/curate.js"} & files
+
+
 def test_close_all_then_static_copy(tmp_path):   # last: it closes every chain
     import json
     import random
