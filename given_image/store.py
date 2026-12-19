@@ -367,6 +367,10 @@ class Store:
             mine = a.get(pid)
             skipped = list(mine.get("skipped", [])) if mine else []
             if mine and not skip and self._still_valid(mine):
+                if self.day_left() == 0 and not self._made_for(pid, mine):
+                    # the day is used up and nothing was made for it yet: free the end for others
+                    db.execute("DELETE FROM assignments WHERE participant = ?", (pid,))
+                    return None
                 return mine
             if mine and skip:
                 skipped.append(mine["node"])
@@ -398,6 +402,10 @@ class Store:
                  "skipped": skipped[-50:]}
             self._put_assignment(db, pid, x)
             return x
+
+    def _made_for(self, pid: str, x: dict) -> bool:
+        return self.db.execute("SELECT 1 FROM drafts WHERE participant = ? AND chain = ? AND given = ? LIMIT 1",
+                               (pid, x["chain"], x["node"])).fetchone() is not None
 
     def _paused(self, held: int) -> bool:
         """No new image is given while today's images left would not cover one more try for each

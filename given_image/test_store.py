@@ -87,6 +87,17 @@ def test_no_new_image_when_the_day_is_nearly_used(tmp_path):
     assert s.given_for("p5") is None
 
 
+def test_day_used_up_frees_ends_nobody_made_anything_for(tmp_path):
+    s, _ = setup(tmp_path, max_drafts=8, people=("p1", "p2"))
+    s.daily_generations = 1                           # both hold an image; one is left today
+    x, _ = s.take_draft("p1")
+    s.save_draft("p1", x, png(), {"prompt": "w"})     # the day's one image, made by p1
+    assert s.day_left() == 0
+    assert s.given_for("p2") is None                  # nothing made: the lease is released
+    assert "p2" not in s.assignments()
+    assert s.given_for("p1")                          # p1 has an image: keeps it, can pass it on
+
+
 def test_failed_generation_is_given_back(tmp_path):
     s, _ = setup(tmp_path, max_drafts=1, daily=1)
     assert s.take_draft("p1")[0]

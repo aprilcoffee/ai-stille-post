@@ -82,7 +82,21 @@ def test_paused_payload():
         c = client()
         server.store.create_chain("b", b"\x89PNG fake")
         assert c.get("/api/given").get_json()["given"]                    # 1 left, none held
-        assert client().get("/api/given").get_json() == {"given": None, "paused": "day"}
+        assert client().get("/api/given").get_json() == {"given": None, "day_left": 1, "paused": "day"}
+    finally:
+        server.store.daily_generations = 0
+        server.store.clear_assignments()
+
+
+def test_day_used_up_releases_an_empty_lease():
+    server.store.daily_generations = server.store.generations_on(server.store_today()) + 1
+    try:
+        server.store.create_chain("c", b"\x89PNG fake")
+        c = client()
+        assert c.get("/api/given").get_json()["given"]
+        server.store.daily_generations -= 1                                # the day is used up
+        assert c.get("/api/given").get_json() == {"given": None, "day_left": 0, "paused": "day"}
+        assert not server.store.assignments()
     finally:
         server.store.daily_generations = 0
         server.store.clear_assignments()
