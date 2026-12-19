@@ -11,6 +11,10 @@ Run:  python server.py            (port 5070, or $PORT)
       DEMO=1 python server.py     the sample chains in ./data-demo instead of the archive in ./data
 Copy: python server.py backup out.db   a consistent copy of the database while it runs
 Map:  python server.py embed           place every step not yet on the /chains map (needs SigLIP)
+End:  python server.py close-all       close every chain, release every held image (the run is over)
+      PHASE=archive python server.py   read only: / goes to /chains, taking part answers 410
+Copy: python server.py export-static out/   the closed archive as JSON and JPEGs for a static host
+Data: python server.py export-csv out.csv | export-bundle out.zip   (export.py)
 Seed: python server.py add-seed [--private] path/to/image.jpg [more images...]
       --private: the seed is seen only by the first person given it; the archive and /screen
       start at step 1.
@@ -18,8 +22,10 @@ Seed: python server.py add-seed [--private] path/to/image.jpg [more images...]
 from __future__ import annotations
 
 import io
+import json
 import os
 import secrets
+import shutil
 import sys
 import threading
 from functools import lru_cache, wraps
@@ -50,6 +56,10 @@ DATA_DIR = Path(os.environ.get("DEMO_DATA_DIR", ROOT / "data-demo") if DEMO
                 else os.environ.get("DATA_DIR", ROOT / "data"))
 ADMIN_TOKEN = os.environ.get("ADMIN_TOKEN", "")
 ARCHIVE_PUBLIC = os.environ.get("ARCHIVE_PUBLIC", "1") not in ("0", "false", "off")
+# PHASE=archive: the run is over. Nobody takes part; the archive is read only (admin may still hide
+# a step and export). Until the static copy (export-static) is online, this serves the same pages.
+ARCHIVE_PHASE = os.environ.get("PHASE", "running").lower() == "archive"
+TAKING_PART = ("/api/given", "/api/skip", "/api/generate", "/api/submit")
 MAX_PROMPT_CHARS = 1000
 
 store = Store(
@@ -143,6 +153,20 @@ def token_to_cookie():
         session["admin_token"] = t
     rest = urlencode([(k, v) for k, v in request.args.items(multi=True) if k != "token"])
     return redirect(request.path + (f"?{rest}" if rest else ""))
+
+
+@app.before_request
+def archive_phase():
+    if not ARCHIVE_PHASE:
+        return None
+    p = request.path
+    if p == "/":
+        return redirect("/chains")
+    admin_write = (request.method == "POST" and p.startswith("/api/admin/")
+                   and not p.startswith("/api/admin/nodes/"))   # hiding a step stays possible
+    if p in TAKING_PART or p.startswith("/draft/") or admin_write:
+        abort(410, "The work has ended. What remains is its archive.")
+    return None
 
 
 def admin_only(f):
@@ -567,11 +591,65 @@ def api_admin_export_csv():
 @app.errorhandler(404)
 @app.errorhandler(409)
 @app.errorhandler(429)
+@app.errorhandler(410)
 @app.errorhandler(502)
 def api_error(e):
     if request.path.startswith("/api/"):
         return jsonify({"error": e.description}), e.code
     return e
+
+
+# ------------------------------------------------------------------ static copy
+STATIC_WIDTHS = (160, 320, 960)
+
+
+def export_static(out: Path, widths=STATIC_WIDTHS) -> Path:
+    """The closed archive as files for any static host: what /api/archive, /api/map and
+    /api/map/chain/<cid> answer the public, as JSON at the same paths (api/....json), and every
+    public image as img/<cid>/<nid>-<w>.jpg. No drafts. The pages are not written yet (they are
+    being redone); static.json says what is here."""
+    if not ARCHIVE_PUBLIC:
+        raise RuntimeError("ARCHIVE_PUBLIC is off: the public sees nothing to copy")
+    still_open = [c["id"] for c in store.all_chains() if c["status"] == "open"]
+    if still_open:
+        raise RuntimeError(f"{len(still_open)} chains are still open: run close-all first")
+    missing = store.nodes_without_embedding(embed_score.MODEL_NAME)
+    if missing:
+        raise RuntimeError(f"{len(missing)} steps have no place on the map yet: run embed first")
+    out = Path(out)
+    web = app.test_client()   # the public view, exactly as the API gives it (no admin token)
+
+    def get(path: str) -> dict:
+        r = web.get(path)
+        if r.status_code != 200:
+            raise RuntimeError(f"{path} answered {r.status_code}")
+        return r.get_json()
+
+    def put(path: str, data: dict) -> None:
+        f = out / path
+        f.parent.mkdir(parents=True, exist_ok=True)
+        f.write_text(json.dumps(data, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
+
+    arch, amap = get("/api/archive"), get("/api/map")
+    put("api/archive.json", arch)
+    put("api/map.json", amap)
+    for c in amap["chains"]:
+        put(f"api/map/chain/{c['id']}.json", get(f"/api/map/chain/{c['id']}"))
+    images = 0
+    for c in arch["chains"]:
+        for n in c["nodes"]:
+            if not n.get("url"):   # a private seed
+                continue
+            src = store.node_image(c["id"], n["id"])
+            for w in widths:
+                dest = out / "img" / c["id"] / f"{n['id']}-{w}.jpg"
+                dest.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copyfile(_jpeg(c["id"], n["id"], src, w), dest)
+            images += 1
+    put("static.json", {"made_at": now(), "widths": list(widths), "chains": len(arch["chains"]),
+                        "images": images, "model": amap.get("model"),
+                        "urls": "/api/X -> api/X.json; /img/<cid>/<nid>.png?w=W -> img/<cid>/<nid>-W.jpg"})
+    return out
 
 
 # ------------------------------------------------------------------------- CLI
@@ -599,12 +677,22 @@ if __name__ == "__main__":
     if len(sys.argv) > 2 and sys.argv[1] == "export-bundle":
         print(f"archive written to {export.write_bundle(store, Path(sys.argv[2]), app.secret_key)}")
         sys.exit(0)
+    if len(sys.argv) > 1 and sys.argv[1] == "close-all":
+        print(f"closed {store.close_all()} chains; no image is held any more")
+        sys.exit(0)
+    if len(sys.argv) > 2 and sys.argv[1] == "export-static":
+        try:
+            print(f"static archive written to {export_static(Path(sys.argv[2]))}")
+        except RuntimeError as e:
+            sys.exit(f"export-static: {e}")
+        sys.exit(0)
     if len(sys.argv) > 2 and sys.argv[1] == "backup":
         store.backup(Path(sys.argv[2]))
         print(f"database copied to {sys.argv[2]} (images are in {DATA_DIR}/chains and {DATA_DIR}/drafts)")
         sys.exit(0)
-    embed_score.preload_in_background()
-    threading.Thread(target=archive_ix.fresh, daemon=True).start()  # warm the journey index
-    threading.Thread(target=embed_pending, daemon=True).start()     # steps not on the map yet
+    if not ARCHIVE_PHASE:   # the archive needs no model: every step was placed before it closed
+        embed_score.preload_in_background()
+        threading.Thread(target=embed_pending, daemon=True).start()     # steps not on the map yet
+    threading.Thread(target=archive_ix.fresh, daemon=True).start()  # warm the map's index
     app.run(host="0.0.0.0", port=int(os.environ.get("PORT", 5070)),
             debug=False, threaded=True)

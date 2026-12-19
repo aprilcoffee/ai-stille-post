@@ -319,6 +319,19 @@ class Store:
             self._write_chain(db, chain)
         return bool(why)
 
+    def close_all(self) -> int:
+        """The end of the run: close every open chain and release every image held. Returns how many
+        chains were closed."""
+        n = 0
+        with self.tx() as db:
+            for chain in self.all_chains():
+                if chain["status"] == "open":
+                    chain.update(status="closed", closed_at=now(), closed_by="all", updated_at=now())
+                    self._write_chain(db, chain)
+                    n += 1
+            db.execute("DELETE FROM assignments")
+        return n
+
     def leaves(self, chain: dict) -> list[dict]:
         vis = self.visible_nodes(chain)
         has_child = {n["parent"] for n in vis.values()}

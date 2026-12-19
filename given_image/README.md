@@ -87,6 +87,7 @@ cache, or downloaded on first use). The terminal prints `[score] loaded ...`, or
 | `ARCHIVE_PUBLIC` | `1` | `0` hides `/chains` and `/screen` from the public (admin can still see them with the token). With `1`, a closed chain is public whole (images, words, scores, its place on the map); an open chain only as its shape (steps, branches, times), so nobody reads the words before writing their own. Reopening a chain by hand closes it again if it is due. |
 | `LEASE_MINUTES` | `30` | How long a given image is held for one participant. |
 | `MAX_DRAFTS` | `8` | Generations per participant per given image. |
+| `PHASE` | `running` | `archive` once the run is over (after `python server.py close-all`): `/` goes to `/chains`, taking part answers 410, the model is not loaded; admin can still hide a step and export. |
 | `MAX_DEPTH` | `12` | A chain grows this many steps: an end this deep is not given out, and the chain closes when every end has reached it. `0`: no limit. (Not decided yet.) |
 | `MAX_CHAIN_DAYS` | `30` | A chain closes this many days after it started, wherever its ends are, so a stalled end does not hold it open. `0`: no limit. (Not decided yet.) |
 | `BRANCH_ON_CONFLICT` | `1` | `0` = never split chains. |
@@ -133,6 +134,13 @@ image made: the words, word and token counts (`siglip_truncated`: SigLIP read on
 tokens), the scores, the generator and scorer models (recorded from this version on), tries and
 time for the chosen one. Participants are a keyed hash, the same in every export. Note that
 `archive.db` and the draft folders still hold the raw anonymous ids.
+
+At the end of the run: `python server.py close-all`, `python server.py embed` (every step needs
+its place on the map), then `python server.py export-static site/`. It writes what the public
+API gives as JSON at the same paths (`api/archive.json`, `api/map.json`,
+`api/map/chain/<cid>.json`) and every public image as `img/<cid>/<nid>-<w>.jpg` (160, 320, 960
+wide), no drafts; `static.json` says what is there. It refuses while a chain is open or a step
+has no place. The pages that read it are still to come.
 
 A data folder from an earlier version (`chains/*/chain.json`) is imported into
 `archive.db` the first time the app starts on it; the old files are kept,

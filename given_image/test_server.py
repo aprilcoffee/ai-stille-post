@@ -9,6 +9,8 @@ os.environ.update(DATA_DIR=tempfile.mkdtemp(), GENERATOR="fake", SCORER="off", A
 
 import server  # noqa: E402
 
+SEED = server.generator._fake("a seed", "1:1")   # a real PNG: the static copy makes JPEGs of it
+
 SECRET = ("prompt", "url", "score", "scores", "title", "w", "h")
 
 
@@ -36,7 +38,7 @@ def leaks(d):
 
 
 def test_open_chain_is_shape_only_then_whole_when_closed():
-    chain = server.store.create_chain("a seed title", b"\x89PNG fake")
+    chain = server.store.create_chain("a seed title", SEED)
     cid, seed = chain["id"], chain["seed"]
     stranger, p1, p2 = client(), client(), client()
 
@@ -80,7 +82,7 @@ def test_paused_payload():
     server.store.daily_generations = server.store.generations_on(server.store_today()) + 1   # 1 left
     try:
         c = client()
-        server.store.create_chain("b", b"\x89PNG fake")
+        server.store.create_chain("b", SEED)
         assert c.get("/api/given").get_json()["given"]                    # 1 left, none held
         assert client().get("/api/given").get_json() == {"given": None, "day_left": 1, "paused": "day"}
     finally:
@@ -91,7 +93,7 @@ def test_paused_payload():
 def test_day_used_up_releases_an_empty_lease():
     server.store.daily_generations = server.store.generations_on(server.store_today()) + 1
     try:
-        server.store.create_chain("c", b"\x89PNG fake")
+        server.store.create_chain("c", SEED)
         c = client()
         assert c.get("/api/given").get_json()["given"]
         server.store.daily_generations -= 1                                # the day is used up
@@ -116,3 +118,48 @@ def test_exports_are_admin_only():
     r = c.get("/api/admin/export.zip", headers={"X-Admin-Token": "secret"})
     assert r.status_code == 200 and r.data[:2] == b"PK"
     r.close()
+
+
+def test_archive_phase():
+    server.ARCHIVE_PHASE = True
+    try:
+        c, adm = client(), {"X-Admin-Token": "secret"}
+        assert c.get("/").status_code == 302 and c.get("/").location.endswith("/chains")
+        assert c.get("/api/given").status_code == 410
+        assert c.post("/api/generate", json={"prompt": "x"}).status_code == 410
+        assert c.get("/draft/abc.png").status_code == 410
+        assert c.post("/api/admin/chains/x", json={"status": "open"}, headers=adm).status_code == 410
+        assert c.post("/api/admin/nodes/x/y", json={"hidden": True}, headers=adm).status_code == 404  # allowed, no such step
+        assert c.get("/api/archive").status_code == 200
+        assert c.get("/api/admin/export.csv", headers=adm).status_code == 200
+    finally:
+        server.ARCHIVE_PHASE = False
+
+
+def test_close_all_then_static_copy(tmp_path):   # last: it closes every chain
+    import json
+    import random
+    import pytest
+    server.store.given_for("someone")
+    with pytest.raises(RuntimeError, match="still open"):
+        server.export_static(tmp_path)
+    assert server.store.close_all() >= 1 and not server.store.assignments()
+    with pytest.raises(RuntimeError, match="no place on the map"):
+        server.export_static(tmp_path)
+    rows = server.store.nodes_without_embedding(server.embed_score.MODEL_NAME)
+    server.store.put_embeddings(server.embed_score.MODEL_NAME,
+                                [(r["id"], "image", [random.random() for _ in range(8)]) for r in rows])
+    server.archive_ix.checked, server.atlas.payload = 0, None
+
+    out = server.export_static(tmp_path / "site")
+    arch = json.loads((out / "api/archive.json").read_text(encoding="utf-8"))
+    amap = json.loads((out / "api/map.json").read_text(encoding="utf-8"))
+    assert arch["chains"] and not any(c.get("shape") for c in arch["chains"] + amap["chains"])
+    assert amap["measured"]
+    for c in amap["chains"]:
+        assert (out / f"api/map/chain/{c['id']}.json").exists()
+    public = [(c["id"], n["id"]) for c in arch["chains"] for n in c["nodes"] if n.get("url")]
+    jpgs = {p.relative_to(out / "img").as_posix() for p in (out / "img").rglob("*.jpg")}
+    assert jpgs == {f"{cid}/{nid}-{w}.jpg" for cid, nid in public for w in server.STATIC_WIDTHS}
+    meta = json.loads((out / "static.json").read_text(encoding="utf-8"))
+    assert meta["images"] == len(public) and not (out / "drafts").exists()
