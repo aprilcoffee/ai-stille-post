@@ -9,6 +9,12 @@
 //
 // The map (second, ?view=map): only closed chains, placed by how the machine sees each image.
 //
+// A reading (?reading=<id>, curated on /admin/curate): only the branches kept in it. A branch is the
+// path from the seed to one end, named by that end; a step is in the reading if a kept branch runs
+// through it. Steps of those chains that are not are a thin grey line with no images; chains with no
+// kept branch are left out; the reader folds the steps not in it. An end that is no longer in the
+// archive (hidden since) is skipped. The static copy opens with static.json default_reading, if set.
+//
 // Data:
 //   /api/archive             -> {chains: [chain]}; an open chain has shape: true and nodes of
 //                               {id, parent, depth, created_at} only
@@ -17,6 +23,8 @@
 //        x y z: the image's place (SigLIP image embedding, projected to 3 axes, about -1..1)
 //        tx ty tz: the place of the words that made it (same axes), or null
 //   /api/map/chain/<cid>     -> {id, title, status, steps, private_seed, items: [step in reading order]}
+//   /api/readings            -> {readings: [{id, title, fixed_at, chains, branches}]}, newest first
+//   /api/reading/<id>        -> {id, title, intro, fixed_at, branches: [{chain, end}]}
 // Drawn on a 2D canvas with a small perspective projection: no library. Nothing moves by itself
 // (except ?drift=1); turning follows the hand. Private seeds are never in the data.
 (function () {
@@ -43,6 +51,10 @@
   const params = new URLSearchParams(location.search);
   let mode = params.get("view") === "map" ? "map" : "field";
   let reading = null;       // {id, focus}: the chain read beside the field or the map
+  let lens = null;          // the reading shown: {id, title, intro, fixed_at, kept: Map chain id -> Set of step ids}; null: the whole archive
+  let readings = [];        // /api/readings
+  let defaultReading = null; // static.json default_reading (the static copy only)
+  const inLens = (cid, nid) => !lens || (lens.kept.get(cid) || new Set()).has(nid);
 
   const say = (msg) => { const a = $("announce"); a.textContent = ""; setTimeout(() => { a.textContent = msg; }, 50); };
   const esc = (t) => String(t).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
@@ -192,9 +204,21 @@
       if (!reading || reading.id !== cid) return;
       detail = d;
       $("read-title").textContent = d.title;
+      const inIt = d.items.filter((s) => inLens(cid, s.id)).length;
       $("read-meta").textContent = `${d.steps} ${d.steps === 1 ? "step" : "steps"}${known ? `, ${stopped(known)}` : ""}` +
+        (lens ? `; ${inIt} of ${d.items.length} in this reading` : "") +
         (d.private_seed ? ". The first image is private: the chain starts with words about it." : "");
-      stepsEl.innerHTML = d.items.map(rowHtml).join("");
+      // in a reading, each run of steps not in it is folded into one line that opens it
+      let html = "", run = [];
+      const flush = () => {
+        if (!run.length) return;
+        html += `<li class="r-more"><button type="button">${run.length} more ${run.length === 1 ? "step" : "steps"}, not in this reading</button></li>` +
+          run.map((s) => rowHtml(s).replace('class="r-step', 'hidden class="r-out r-step')).join("");
+        run = [];
+      };
+      for (const s of d.items) { if (inLens(cid, s.id)) { flush(); html += rowHtml(s); } else run.push(s); }
+      flush();
+      stepsEl.innerHTML = html;
       say(`${d.title}, ${d.steps} steps.`);
       if (nid) markFocus(nid, true);
     } catch (e) {
@@ -229,6 +253,12 @@
     place();
   }
   stepsEl.addEventListener("click", (e) => {
+    const more = e.target.closest(".r-more");
+    if (more) {   // open the folded run
+      for (let li = more.nextElementSibling; li && li.classList.contains("r-out"); li = li.nextElementSibling) li.hidden = false;
+      more.remove();
+      return;
+    }
     const li = e.target.closest(".r-step");
     if (!li) return;
     const p = byNode.get(li.dataset.nid);
@@ -254,7 +284,11 @@
   let lastPlace = "";
   function place() {
     const where = reading ? `/${reading.id}${reading.focus ? `/${reading.focus}` : ""}` : "";
-    const query = mode === "map" ? "?view=map" : "";
+    const q = new URLSearchParams();
+    if (mode === "map") q.set("view", "map");
+    if (lens) q.set("reading", lens.id);
+    else if (defaultReading) q.set("reading", "");   // the copy opens with a reading: keep "the whole archive" on reload
+    const query = q.toString() ? `?${q}` : "";
     // the static copy has one page: the place goes after # (index.html#/<chain>/<step>)
     const path = STATIC ? `${location.pathname}${query}${where ? `#${where}` : ""}` : `/chains${where}${query}`;
     if (path !== lastPlace) { lastPlace = path; try { history.replaceState(null, "", path); } catch { /* ignore */ } }
@@ -333,7 +367,7 @@
   // ------------------------------------------------------------------ buttons
   $("random").onclick = () => {
     if (mode === "map") { if (chains.length) select(Math.floor(Math.random() * chains.length)); return; }
-    const closed = fieldChains.filter((c) => !c.shape);
+    const closed = shown().filter((c) => !c.shape);
     if (closed.length) { const c = closed[Math.floor(Math.random() * closed.length)]; readChain(c.id); toColumn(null, c.id); }
   };
   $("copy").onclick = async (e) => {
@@ -370,23 +404,37 @@
   }
   const div = (cls, css, html = "") => { const d = document.createElement("div"); d.className = cls; d.style.cssText = css; d.innerHTML = html; return d; };
 
+  // the chains on the field: all of them, or those with a kept branch in the reading
+  const shown = () => lens ? fieldChains.filter((c) => lens.kept.has(c.id)) : fieldChains;
   function drawField() {
     plane.textContent = "";
     let x = 40, deepest = 0;
-    for (const c of fieldChains) {
+    for (const c of shown()) {
       const L = lanes(c.nodes), lw = c.shape ? LANE.shape : LANE.full;
+      const out = (n) => !inLens(c.id, n.id);
       const col = div(`col${c.shape ? " shape" : " full"}`, `left:${x}px;width:${L.count * lw}px`);
       col.dataset.id = c.id;
       const lx = (n) => L.at.get(n.id) * lw, ly = (n) => TOP + n.depth * U;
       for (const n of c.nodes) {
         const p = c.nodes.find((m) => m.id === n.parent);
         if (!p) continue;
-        if (L.at.get(p.id) !== L.at.get(n.id)) col.append(div("seg", `left:${lx(p)}px;top:${ly(p)}px;width:${lx(n) - lx(p) + 2}px;height:2px`));
-        col.append(div("seg", `left:${lx(n)}px;top:${ly(p)}px;width:2px;height:${ly(n) - ly(p)}px`));
+        const seg = out(n) ? "seg out" : "seg";
+        if (L.at.get(p.id) !== L.at.get(n.id)) col.append(div(seg, `left:${lx(p)}px;top:${ly(p)}px;width:${lx(n) - lx(p) + 2}px;height:2px`));
+        col.append(div(seg, `left:${lx(n)}px;top:${ly(p)}px;width:2px;height:${ly(n) - ly(p)}px`));
       }
       for (const n of c.nodes) {
         const end = !(L.kids[n.id] || []).length;
         deepest = Math.max(deepest, n.depth);
+        if (out(n)) {   // not in the reading: the line only; its end opens the whole archive here
+          if (end) {
+            const b = document.createElement("button");
+            b.type = "button"; b.className = "end outr"; b.dataset.nid = n.id;
+            b.style.cssText = `left:${lx(n)}px;top:${ly(n) + 40}px`;
+            b.title = b.ariaLabel = "Not in this reading. Show this chain in the whole archive.";
+            col.append(b);
+          }
+          continue;
+        }
         if (!c.shape && n.url) {
           const b = document.createElement("button");
           b.type = "button"; b.className = "shot"; b.dataset.nid = n.id;
@@ -431,6 +479,8 @@
   plane.addEventListener("click", (e) => {
     const col = e.target.closest(".col.full");
     if (!col) return;
+    const o = e.target.closest(".outr");
+    if (o) { setLens(null).then(() => { readChain(col.dataset.id, o.dataset.nid).then(() => markFocus(o.dataset.nid, true)); toColumn(o.dataset.nid, col.dataset.id); }); return; }
     const b = e.target.closest(".shot");
     readChain(col.dataset.id, b ? b.dataset.nid : null).then(() => { if (b) markFocus(b.dataset.nid, true); });
   });
@@ -449,26 +499,80 @@
 
   // ------------------------------------------------------------------ start
   new ResizeObserver(resize).observe(canvas);
-  let mapLoaded = false;
+  let mapLoaded = false, looping = false, mapRun = 0;
+
+  // ------------------------------------------------------------------ readings
+  async function setLens(id) {
+    lens = null;
+    let missing = false;
+    if (id) {
+      try {
+        const r = await api(`/api/reading/${encodeURIComponent(id)}`);
+        const kept = new Map();
+        for (const b of r.branches || []) {
+          const c = fieldChains.find((x) => x.id === b.chain);
+          const byId = new Map(((c && !c.shape && c.nodes) || []).map((n) => [n.id, n]));
+          if (!byId.has(b.end)) continue;   // no longer in the archive (hidden since it was fixed): skipped
+          const s = kept.get(c.id) || new Set();
+          for (let n = byId.get(b.end); n; n = byId.get(n.parent)) s.add(n.id);
+          kept.set(c.id, s);
+        }
+        lens = { id: r.id, title: r.title, intro: r.intro, fixed_at: r.fixed_at, kept };
+      } catch { missing = true; }
+    }
+    const pick = $("lens");
+    if (pick) pick.value = lens ? lens.id : "";
+    document.body.classList.toggle("in-reading", !!lens);
+    drawKey();
+    if (missing) warn("That reading is not here: this is the whole archive.");
+    drawField();
+    mapLoaded = false; chains = [];
+    if (mode === "map") loadMap();
+    if (reading) readChain(reading.id, reading.focus);
+    place();
+  }
+  const fieldKey = $("field-key").innerHTML;
+  function drawKey() {
+    $("field-key").classList.toggle("lens", !!lens);
+    $("field-key").innerHTML = lens
+      ? `<b>${esc(lens.title || "A reading")}</b><span class="when">, ${esc(new Date(lens.fixed_at * 1000).toLocaleDateString("en-GB", { day: "numeric", month: "long", year: "numeric" }))}</span>` +
+        (lens.intro ? `<span class="intro">${esc(lens.intro)}</span>` : "") +
+        `<span class="how">Red: the branches kept in this reading. Grey: the rest of their chains. Its end shows the whole archive there.</span>`
+      : fieldKey;
+  }
+  function warn(t) { $("field-key").insertAdjacentHTML("afterbegin", `<span class="warn">${esc(t)}</span><br>`); }
+  function drawPick() {
+    if (!readings.length) return;
+    const sel = document.createElement("select");
+    sel.id = "lens"; sel.className = "lens"; sel.ariaLabel = "The whole archive, or one reading of it";
+    sel.append(new Option("Whole archive", ""));
+    for (const r of readings) sel.append(new Option(`${r.title || "A reading"} · ${new Date(r.fixed_at * 1000).toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" })}`, r.id));
+    sel.onchange = () => setLens(sel.value || null);
+    $("view").before(sel);
+  }
   async function loadMap() {
     if (mapLoaded) return;
+    pts = []; byNode = new Map(); sel = null; hover = null; dirty = true;
     mapLoaded = true;
+    const run = ++mapRun;   // a reading chosen meanwhile starts a newer run: this one stops
     let data;
-    try { data = await api("/api/map"); }
+    try { data = await api("/api/map"); if (run !== mapRun) return; }
     catch { $("key").textContent = "The map could not be loaded."; return; }
-    chains = data.chains.filter((ch) => !ch.shape);   // the map has no place for an open chain
+    chains = data.chains.filter((ch) => !ch.shape && (!lens || lens.kept.has(ch.id)));   // no place for an open chain; in a reading, its chains
     if (!chains.length) { $("key").textContent = "No chain has closed yet. The map shows closed chains only."; return; }
-    if (!data.measured) $("key").insertAdjacentHTML("beforeend", `<br><span class="warn">Not measured here: without the embedding model, chains are laid out by order and depth only.</span>`);
+    if (!data.measured && !$("key").querySelector(".warn")) $("key").insertAdjacentHTML("beforeend", `<br><span class="warn">Not measured here: without the embedding model, chains are laid out by order and depth only.</span>`);
     chains.forEach((ch, c) => {
       const all = ch.nodes.map(([id, depth, , x, y, z, tx, ty, tz], i) => ({ c, i, id, depth, x, y, z, tx, ty, tz }));
       // an image taken down has no place (x null): the line jumps over it to the next placed step
-      const placed = (k) => { while (k >= 0 && all[k].x == null) k = ch.nodes[k][2]; return k >= 0 ? all[k] : null; };
+      // in a reading, a step not in it has no place either
+      const on = (p) => p.x != null && inLens(ch.id, p.id);
+      const placed = (k) => { while (k >= 0 && !on(all[k])) k = ch.nodes[k][2]; return k >= 0 ? all[k] : null; };
       ch.nodes.forEach((n, i) => { all[i].parent = placed(n[2]); });
-      ch.pts = all.filter((p) => p.x != null);
+      ch.pts = all.filter(on);
       for (const p of ch.pts) { pts.push(p); byNode.set(p.id, p); }
     });
     dirty = true;
-    requestAnimationFrame(loop);
+    if (!looping) { looping = true; requestAnimationFrame(loop); }
     if (reading) { const ci = chains.findIndex((c) => c.id === reading.id); if (ci >= 0) select(ci, reading.focus); }
   }
   (async function start() {
@@ -478,17 +582,15 @@
     let data;
     try { data = await api("/api/archive"); }
     catch { $("field-key").textContent = "The chains could not be loaded."; return; }
-    fieldChains = data.chains.slice().sort((a, b) => a.created_at - b.created_at);
-    // an open chain's ends: being described now or waiting (the shape view of one chain says which)
-    await Promise.all(fieldChains.filter((c) => c.shape).map(async (c) => {
-      try {
-        const d = await api(`/api/map/chain/${encodeURIComponent(c.id)}`);
-        const now = new Set(d.items.filter((it) => it.being_described).map((it) => it.id));
-        for (const n of c.nodes) n.being_described = now.has(n.id);
-      } catch { /* drawn as waiting */ }
-    }));
+    fieldChains = data.chains.slice().sort((a, b) => a.created_at - b.created_at);   // open ends say being_described themselves
     if (!fieldChains.length) { $("field-key").textContent = "No chain has started yet."; return; }
-    drawField();
+    try { readings = (await api("/api/readings")).readings || []; } catch { readings = []; }
+    let rid = params.get("reading");
+    if (rid === null && STATIC) {   // the copy may open with one reading
+      try { rid = defaultReading = (await fetch("static.json").then((r) => r.json())).default_reading || null; } catch { /* the whole archive */ }
+    }
+    drawPick();
+    await setLens(rid);
     if (m) {
       const c = fieldChains.find((x) => x.id === m[1]);
       if (c && !c.shape) { await readChain(c.id, m[2] || null); if (m[2]) markFocus(m[2], true); toColumn(m[2], c.id); }
