@@ -102,6 +102,20 @@ CREATE TABLE IF NOT EXISTS consents (            -- who agreed to which version 
   at REAL NOT NULL,
   PRIMARY KEY (participant, version)
 );
+CREATE TABLE IF NOT EXISTS marks (               -- the curator's draft reading: one mark per branch end
+  chain TEXT NOT NULL,
+  end_node TEXT NOT NULL,                        -- the end of the branch (a node id)
+  mark TEXT NOT NULL,                            -- keep | out (undecided: no row)
+  at REAL NOT NULL,
+  PRIMARY KEY (chain, end_node)
+);
+CREATE TABLE IF NOT EXISTS readings (            -- fixed readings: read-only copies of the kept marks
+  id TEXT PRIMARY KEY,                           -- YYYY-MM-DD, -2, -3 for more on one day
+  title TEXT,
+  intro TEXT,
+  fixed_at REAL NOT NULL,
+  branches TEXT NOT NULL                         -- JSON [{chain, end}] in the order kept
+);
 CREATE TABLE IF NOT EXISTS hits (                -- recent requests per key (a hashed IP), for rate limits
   key TEXT NOT NULL,
   at REAL NOT NULL
@@ -505,6 +519,61 @@ class Store:
         for r in self.db.execute("SELECT * FROM consents ORDER BY at"):
             out.setdefault(r["participant"], []).append((r["at"], r["version"]))
         return out
+
+    # ------------------------------------------------------------ curation
+    def set_mark(self, cid: str, end: str, mark: str | None) -> None:
+        """keep | out, or None: undecided (the row goes)."""
+        with self.tx() as db:
+            if mark is None:
+                db.execute("DELETE FROM marks WHERE chain = ? AND end_node = ?", (cid, end))
+            else:
+                db.execute("INSERT OR REPLACE INTO marks VALUES (?, ?, ?, ?)", (cid, end, mark, now()))
+
+    def marks(self) -> dict[str, dict[str, str]]:
+        out: dict[str, dict] = {}
+        for r in self.db.execute("SELECT chain, end_node, mark FROM marks ORDER BY at"):
+            out.setdefault(r["chain"], {})[r["end_node"]] = r["mark"]
+        return out
+
+    def draft_reading(self) -> dict:
+        meta = dict(self.db.execute(
+            "SELECT key, value FROM meta WHERE key IN ('reading_title', 'reading_intro')").fetchall())
+        return {"title": meta.get("reading_title") or "", "intro": meta.get("reading_intro") or "",
+                "marks": self.marks()}
+
+    def set_draft_text(self, title: str | None, intro: str | None) -> None:
+        with self.tx() as db:
+            for k, v in (("reading_title", title), ("reading_intro", intro)):
+                if v is not None:
+                    db.execute("INSERT OR REPLACE INTO meta VALUES (?, ?)", (k, v))
+
+    def fix_reading(self) -> str | None:
+        """Copy the kept branches into a new read-only reading; the draft stays. None: nothing kept."""
+        with self.tx() as db:
+            kept = [{"chain": r["chain"], "end": r["end_node"]} for r in
+                    db.execute("SELECT chain, end_node FROM marks WHERE mark = 'keep' ORDER BY at")]
+            if not kept:
+                return None
+            d, n = today(), 1
+            rid = d
+            while db.execute("SELECT 1 FROM readings WHERE id = ?", (rid,)).fetchone():
+                n += 1
+                rid = f"{d}-{n}"
+            meta = dict(db.execute(
+                "SELECT key, value FROM meta WHERE key IN ('reading_title', 'reading_intro')").fetchall())
+            db.execute("INSERT INTO readings VALUES (?, ?, ?, ?, ?)",
+                       (rid, meta.get("reading_title") or "", meta.get("reading_intro") or "", now(),
+                        json.dumps(kept)))
+        return rid
+
+    def readings(self) -> list[dict]:
+        """Fixed readings, newest first."""
+        return [{"id": r["id"], "title": r["title"], "intro": r["intro"], "fixed_at": r["fixed_at"],
+                 "branches": json.loads(r["branches"])}
+                for r in self.db.execute("SELECT * FROM readings ORDER BY fixed_at DESC, rowid DESC")]
+
+    def reading(self, rid: str) -> dict | None:
+        return next((r for r in self.readings() if r["id"] == rid), None)
 
     def hit(self, key: str, limit: int, window: float) -> bool:
         """Count one request for key; False (and not counted) if key already made limit requests

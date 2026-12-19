@@ -274,6 +274,61 @@ def test_consent_before_any_words_leave():
     assert c.get("/impressum").status_code == 200 and c.get("/privacy").status_code == 200
 
 
+NOTE = "curatorsprivatethought"   # the curator's notes must never reach anything public
+
+
+def test_curation():
+    server.store.close_all()
+    adm, c, anyone = {"X-Admin-Token": "secret"}, client(), server.app.test_client()
+    cid = server.store.create_chain("curated", SEED)["id"]
+    pass_on(c, "curation words")
+    end = server.store.leaves(server.store.load_chain(cid))[0]["id"]
+    seed = server.store.load_chain(cid)["seed"]
+    mark = lambda m, e=end, ch=cid: anyone.post("/api/admin/reading/draft/mark", headers=adm,   # noqa: E731
+                                                json={"chain": ch, "end": e, "mark": m})
+    assert mark("keep").status_code == 409                       # still open
+    assert anyone.post(f"/api/admin/chains/{cid}", json={"status": "closed"}, headers=adm).status_code == 200
+    assert anyone.post("/api/admin/reading/draft/mark", json={"chain": cid, "end": end, "mark": "keep"}).status_code == 403
+    assert anyone.get("/api/admin/reading/draft").status_code == 403
+    assert anyone.get("/admin/curate").status_code == 403
+    assert mark("maybe").status_code == 400
+    assert mark("keep", e=seed).status_code == 400                # not the end of a branch
+    assert mark("keep", ch="nochain").status_code == 404
+    assert mark("keep").status_code == 200 and mark(None).status_code == 200
+    assert cid not in anyone.get("/api/admin/reading/draft", headers=adm).get_json()["marks"]
+    assert anyone.post("/api/admin/reading/draft/fix", headers=adm).status_code == 409   # nothing kept
+    assert mark("out").status_code == 200 and mark("keep").status_code == 200
+    d = anyone.post("/api/admin/reading/draft", json={"title": " First reading ", "intro": "Why these."},
+                    headers=adm).get_json()
+    assert d == {"title": "First reading", "intro": "Why these.", "marks": {cid: {end: "keep"}}}
+
+    day = server.store_today()
+    assert anyone.post("/api/admin/reading/draft/fix", headers=adm).get_json() == {"id": day}
+    assert anyone.post("/api/admin/reading/draft/fix", headers=adm).get_json() == {"id": f"{day}-2"}
+    assert anyone.get("/api/admin/reading/draft", headers=adm).get_json()["marks"] == {cid: {end: "keep"}}  # kept
+    rs = anyone.get("/api/readings").get_json()["readings"]
+    assert [r["id"] for r in rs] == [f"{day}-2", day]             # newest first
+    assert {k: rs[0][k] for k in ("title", "chains", "branches")} == {"title": "First reading", "chains": 1, "branches": 1}
+    r = anyone.get(f"/api/reading/{day}").get_json()
+    assert r["branches"] == [{"chain": cid, "end": end}] and r["intro"] == "Why these." and "fixed_at" in r
+    assert anyone.get("/api/reading/1999-01-01").status_code == 404
+
+    # notes: the admin sees them (and the marks), nobody else, anywhere
+    for k in ("curator_note", "branch_note"):
+        assert anyone.post(f"/api/admin/nodes/{cid}/{end}", json={k: f" {NOTE} {k} "}, headers=adm).status_code == 200
+    server.archive_ix.checked, server.atlas.payload = 0, None
+    a = next(x for x in anyone.get("/api/archive", headers=adm).get_json()["chains"] if x["id"] == cid)
+    n = next(x for x in a["nodes"] if x["id"] == end)
+    assert n["curator_note"] == f"{NOTE} curator_note" and n["branch_note"] == f"{NOTE} branch_note"
+    assert a["marks"] == {end: "keep"}
+    for path in ("/api/archive", "/api/map", f"/api/map/chain/{cid}", "/api/readings", f"/api/reading/{day}",
+                 "/chains", "/screen"):
+        body = anyone.get(path).get_data(as_text=True)
+        assert NOTE not in body and "curator_note" not in body and '"marks"' not in body, path
+    assert anyone.post(f"/api/admin/nodes/{cid}/{end}", json={"branch_note": ""}, headers=adm).status_code == 200
+    assert "branch_note" not in server.store.load_chain(cid)["nodes"][end]   # emptied: gone
+
+
 def test_no_page_loads_fonts_from_elsewhere():
     # a font from Google sends every visitor's IP there (LG Muenchen I, 2022): all fonts are ours
     names = [t for t in server.app.jinja_env.list_templates() if t.endswith(".html")]
@@ -298,6 +353,7 @@ def test_archive_phase():
         assert c.get("/draft/abc.png").status_code == 410
         assert c.post("/api/admin/chains/x", json={"status": "open"}, headers=adm).status_code == 410
         assert c.post("/api/admin/nodes/x/y", json={"hidden": True}, headers=adm).status_code == 404  # allowed, no such step
+        assert c.post("/api/admin/reading/draft/mark", json={"chain": "x"}, headers=adm).status_code == 404  # curating too
         assert c.get("/api/archive").status_code == 200
         assert c.get("/api/admin/export.csv", headers=adm).status_code == 200
     finally:
@@ -308,6 +364,7 @@ def test_close_all_then_static_copy(tmp_path):   # last: it closes every chain
     import json
     import random
     import pytest
+    server.store.create_chain("left open", SEED)   # whatever the tests before left
     server.store.given_for("someone")
     with pytest.raises(RuntimeError, match="still open"):
         server.export_static(tmp_path)
@@ -317,6 +374,12 @@ def test_close_all_then_static_copy(tmp_path):   # last: it closes every chain
     rows = server.store.nodes_without_embedding(server.embed_score.MODEL_NAME)
     server.store.put_embeddings(server.embed_score.MODEL_NAME,
                                 [(r["id"], "image", [random.random() for _ in range(8)]) for r in rows])
+    server.archive_ix.checked, server.atlas.payload = 0, None
+
+    # a branch kept in a fixed reading, hidden afterwards: the copy must say so
+    kept = server.store.readings()[0]["branches"][0]
+    assert server.app.test_client().post(f"/api/admin/nodes/{kept['chain']}/{kept['end']}", json={"hidden": True},
+                                         headers={"X-Admin-Token": "secret"}).status_code == 200
     server.archive_ix.checked, server.atlas.payload = 0, None
 
     out = server.export_static(tmp_path / "site")
@@ -341,6 +404,14 @@ def test_close_all_then_static_copy(tmp_path):   # last: it closes every chain
     with pytest.raises(RuntimeError, match="cannot serve"):
         server.static_html("/x", '<html lang="en"><a href="/admin">')
     meta = json.loads((out / "static.json").read_text(encoding="utf-8"))
+    assert meta["default_reading"] is None
+    assert any(kept["end"] in w and "hidden" in w for w in meta["warnings"])
+    rs = json.loads((out / "api/readings.json").read_text(encoding="utf-8"))["readings"]
+    assert rs and all((out / f"api/reading/{r['id']}.json").exists() for r in rs)
+    for f in out.rglob("*"):
+        if f.is_file() and f.suffix in (".json", ".html", ".js"):
+            text = f.read_text(encoding="utf-8")
+            assert NOTE not in text and "curator_note" not in text and "branch_note" not in text, f
     assert meta["images"] == len(public) and not (out / "drafts").exists()
     for f in out.rglob("*.json"):
         assert TAKEN_DOWN not in f.read_text(encoding="utf-8")

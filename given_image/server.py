@@ -181,8 +181,8 @@ def archive_phase():
     p = request.path
     if p == "/":
         return redirect("/chains")
-    admin_write = (request.method == "POST" and p.startswith("/api/admin/")
-                   and not p.startswith("/api/admin/nodes/"))   # hiding a step stays possible
+    admin_write = (request.method == "POST" and p.startswith("/api/admin/")   # hiding a step and
+                   and not p.startswith(("/api/admin/nodes/", "/api/admin/reading/")))   # curating stay possible
     if p in TAKING_PART or p.startswith("/draft/") or admin_write:
         abort(410, "The work has ended. What remains is its archive.")
     return None
@@ -236,8 +236,9 @@ def public_node(chain: dict, n: dict, admin: bool) -> dict:
                 out["prompt"] = None
             if "image" in red:
                 out["url"] = None
-    if admin:
-        out.update({k: n.get(k) for k in ("drafts_made", "seconds_spent", "author")})
+    if admin:   # never public: not in any public API or the static copy
+        out.update({k: n.get(k) for k in ("drafts_made", "seconds_spent", "author",
+                                           "curator_note", "branch_note")})
     return out
 
 
@@ -497,6 +498,7 @@ def api_archive():
         abort(404)
     out = []
     live = _live_ends()
+    marks = store.marks() if admin else {}
     for c in store.all_chains():
         nodes = c["nodes"] if admin else store.visible_nodes(c)
         if not full_view(c, admin):
@@ -518,6 +520,7 @@ def api_archive():
             "seed_private": bool(c.get("seed_private")),
             "nodes": [public_node(c, n, admin) for n in nodes.values()],
             "leaves": len(store.leaves(c)),
+            **({"marks": marks.get(c["id"], {})} if admin else {}),
         })
     return jsonify({"chains": out})
 
@@ -638,12 +641,86 @@ def api_admin_update_node(cid, nid):
         for k in ("redact_text", "redact_image"):
             if k in data:
                 node[k] = bool(data[k])
+        for k in ("curator_note", "branch_note"):   # the curator's own notes, never public
+            if k in data:
+                v = (data[k] or "").strip()[:5000]
+                if v:
+                    node[k] = v
+                else:
+                    node.pop(k, None)
         if "hidden" in data:   # the extreme case: this step and everything after it
             if node["kind"] == "seed":
                 abort(400, "Close the chain instead of hiding its seed.")
             node["hidden"] = bool(data["hidden"])
         store.save_chain(chain)
     return jsonify({"ok": True})
+
+
+# ------------------------------------------------------------ curation (readings)
+def reading_summary(r: dict) -> dict:
+    return {"id": r["id"], "title": r["title"], "fixed_at": r["fixed_at"],
+            "chains": len({b["chain"] for b in r["branches"]}), "branches": len(r["branches"])}
+
+
+@app.get("/api/readings")
+def api_readings():
+    _archive_open()
+    return jsonify({"readings": [reading_summary(r) for r in store.readings()]})
+
+
+@app.get("/api/reading/<rid>")
+def api_reading(rid):
+    _archive_open()
+    return jsonify(store.reading(rid) or abort(404))
+
+
+@app.route("/admin/curate")
+def page_curate():
+    if not is_admin():
+        abort(403, "Admin access only. Set ADMIN_TOKEN and open /admin?token=...")
+    return render_template("curate.html")
+
+
+@app.get("/api/admin/reading/draft")
+@admin_only
+def api_admin_reading_draft():
+    return jsonify(store.draft_reading())
+
+
+@app.post("/api/admin/reading/draft")
+@admin_only
+def api_admin_reading_draft_text():
+    data = request.get_json(force=True) or {}
+    clean = lambda k, n: data[k].strip()[:n] if isinstance(data.get(k), str) else None   # noqa: E731
+    store.set_draft_text(clean("title", 200), clean("intro", 5000))
+    return jsonify(store.draft_reading())
+
+
+@app.post("/api/admin/reading/draft/mark")
+@admin_only
+def api_admin_reading_mark():
+    data = request.get_json(force=True) or {}
+    cid, end, mark = data.get("chain"), data.get("end"), data.get("mark")
+    if mark not in ("keep", "out", None):
+        abort(400, 'mark is "keep", "out" or null.')
+    chain = store.load_chain(cid) if isinstance(cid, str) else None
+    if not chain:
+        abort(404, "No such chain.")
+    if chain["status"] != "closed":
+        abort(409, "Only a closed chain can be marked.")
+    if end not in {n["id"] for n in store.leaves(chain)}:
+        abort(400, "end is not the end of a branch of this chain.")
+    store.set_mark(cid, end, mark)
+    return jsonify({"ok": True})
+
+
+@app.post("/api/admin/reading/draft/fix")
+@admin_only
+def api_admin_reading_fix():
+    rid = store.fix_reading()
+    if not rid:
+        abort(409, "Nothing is marked keep.")
+    return jsonify({"id": rid})
 
 
 @app.post("/api/admin/assignments/clear")
@@ -745,6 +822,18 @@ def export_static(out: Path, widths=STATIC_WIDTHS) -> Path:
     put("api/map.json", amap)
     for c in amap["chains"]:
         put(f"api/map/chain/{c['id']}.json", get(f"/api/map/chain/{c['id']}"))
+    put("api/readings.json", get("/api/readings"))
+    warnings = []
+    seen = {c["id"]: {n["id"] for n in c["nodes"]} for c in arch["chains"]}
+    for r in get("/api/readings")["readings"]:
+        reading = get(f"/api/reading/{r['id']}")
+        put(f"api/reading/{r['id']}.json", reading)
+        for b in reading["branches"]:   # hidden since it was fixed: say so, never drop it silently
+            if b["end"] not in seen.get(b["chain"], ()):
+                warnings.append(f"reading {r['id']}: the end {b['end']} of chain {b['chain']} "
+                                "is no longer visible (hidden)")
+    for w in warnings:
+        print("warning:", w, file=sys.stderr)
     images = 0
     for c in arch["chains"]:
         for n in c["nodes"]:
@@ -768,6 +857,8 @@ def export_static(out: Path, widths=STATIC_WIDTHS) -> Path:
                     ignore=shutil.ignore_patterns("admin.js", "participate.js"))   # nobody takes part
     put("static.json", {"made_at": now(), "widths": list(widths), "chains": len(arch["chains"]),
                         "images": images, "model": amap.get("model"),
+                        "default_reading": None,   # which reading the copy opens with: Ting decides
+                        "warnings": warnings,
                         "urls": "/api/X -> api/X.json; /img/<cid>/<nid>.png?w=W -> img/<cid>/<nid>-W.jpg"})
     return out
 

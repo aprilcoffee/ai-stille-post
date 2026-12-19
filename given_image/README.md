@@ -153,6 +153,17 @@ and `static/` with the fonts (Anton, Courier Prime, Archivo Narrow, SIL Open Fon
 in `static/fonts/`), so the copy asks nothing of Google or of this server. Any static host will do;
 to look at it: `python -m http.server -d site`.
 
+Curation (`/admin/curate`): a branch is named by its chain and its end (the last step's id) and
+marked keep or out (or left undecided) in one draft, with a title and an introduction. Only a closed
+chain can be marked. Fixing the draft copies the kept branches into a read-only reading named by
+the day (`2026-12-19`, a second one that day `2026-12-19-2`); the draft stays. The public reads
+the fixed readings at `/api/readings` and `/api/reading/<id>`, and the static copy writes them as
+`api/readings.json` and `api/reading/<id>.json`; it warns (on the console and in `static.json`)
+about a kept branch whose end has been hidden since. `static.json`'s `default_reading` is still
+`null`. The curator's notes on a step (`curator_note`, `branch_note`) are shown on the admin
+pages only, never in a public API or the static copy. Marking, fixing and notes stay possible with
+`PHASE=archive`.
+
 A data folder from an earlier version (`chains/*/chain.json`) is imported into
 `archive.db` the first time the app starts on it; the old files are kept,
 renamed `chain.imported.json`.
