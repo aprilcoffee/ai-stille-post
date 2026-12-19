@@ -388,7 +388,9 @@
     const h = (Date.now() / 1000 - t) / 3600;
     return h < 1 ? "under an hour" : h < 48 ? `${Math.round(h)} h` : `${Math.round(h / 24)} days`;
   }
-  // how a closed chain stopped (chain.closed_by, when the archive gives it)
+  // how a closed chain stopped (chain.closed_by, when the archive gives it). Only "depth" walked to its end:
+  // "days", "hand" and "all" stopped it on the way, drawn as a slanted grey stroke
+  const CUT_TITLE = { days: "Cut by age: closed before it reached its length", hand: "Closed by hand before it reached its length", all: "Closed when the work ended" };
   const stopped = (c) => c.shape ? "open" : c.closed_by === "days" ? `cut on ${day(c.closed_at || c.updated_at)}` : `closed ${day(c.closed_at || c.updated_at || c.created_at)}`;
 
   // the tree as lanes: a first child stays in its parent's lane, every other child opens a new lane
@@ -446,8 +448,10 @@
         else if (!c.shape && n.private) col.append(div("hush", `left:${lx(n) - 5}px;top:${ly(n) - 6}px`));
         else if (!end) col.append(div("tick", `left:${lx(n) - 3}px;top:${ly(n)}px`));
         if (end) {
-          const kind = c.shape ? (n.being_described ? "now" : "wait") : c.closed_by === "days" ? "cut" : "bar";
-          col.append(div(`end ${kind}`, `left:${lx(n)}px;top:${ly(n) + (c.shape ? 0 : 40)}px`));
+          const kind = c.shape ? (n.being_described ? "now" : "wait") : CUT_TITLE[c.closed_by] ? "cut" : "bar";
+          const e = div(`end ${kind}`, `left:${lx(n)}px;top:${ly(n) + (c.shape ? 0 : 40)}px`);
+          e.title = kind === "cut" ? CUT_TITLE[c.closed_by] : { now: "Being described now", wait: "Waiting for someone", bar: "Reached its length" }[kind];
+          col.append(e);
         }
       }
       const head = div("col-head", "", c.shape
@@ -536,10 +540,16 @@
     $("field-key").classList.toggle("lens", !!lens);
     $("field-key").innerHTML = lens
       ? `<b>${esc(lens.title || "A reading")}</b><span class="when">, ${esc(new Date(lens.fixed_at * 1000).toLocaleDateString("en-GB", { day: "numeric", month: "long", year: "numeric" }))}</span>` +
-        (lens.intro ? `<span class="intro">${esc(lens.intro)}</span>` : "") +
+        (lens.intro ? `<span class="intro">${esc(lens.intro)}</span>` +
+          (lens.intro.length > 240 ? `<button type="button" class="more" aria-expanded="false">Read the introduction</button>` : "") : "") +
         `<span class="how">Red: the branches kept in this reading. Grey: the rest of their chains. Its end shows the whole archive there.</span>`
       : fieldKey;
   }
+  $("field-key").addEventListener("click", (e) => {   // a long introduction opens in place
+    const b = e.target.closest(".more"); if (!b) return;
+    const open = $("field-key").classList.toggle("open");
+    b.ariaExpanded = String(open); b.textContent = open ? "Fold the introduction" : "Read the introduction";
+  });
   function warn(t) { $("field-key").insertAdjacentHTML("afterbegin", `<span class="warn">${esc(t)}</span><br>`); }
   function drawPick() {
     if (!readings.length) return;
