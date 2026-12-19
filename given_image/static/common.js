@@ -2,6 +2,21 @@
 const ADMIN_TOKEN = new URLSearchParams(location.search).get("token") || "";
 const REDUCED_MOTION = matchMedia("(prefers-reduced-motion: reduce)").matches;
 
+// The static copy (server.py export-static marks its pages <html data-static>): no server, so the
+// app's addresses become files beside the page. /api/X -> api/X.json;
+// /img/<cid>/<nid>.png?w=W -> img/<cid>/<nid>-<the smallest copy at least W wide>.jpg (no w: the largest).
+const STATIC = document.documentElement.hasAttribute("data-static");
+const STATIC_WIDTHS = [160, 320, 960];   // server.py STATIC_WIDTHS
+function staticPath(path) {
+  const img = path.match(/^\/img\/([^/]+)\/([^/.]+)\.png(?:\?w=(\d+))?$/);
+  if (img) {
+    const w = STATIC_WIDTHS.find((x) => x >= Number(img[3] || Infinity)) || STATIC_WIDTHS.at(-1);
+    return `img/${img[1]}/${img[2]}-${w}.jpg`;
+  }
+  if (path.startsWith("/api/")) return `${path.slice(1).split("?")[0]}.json`;
+  return path;
+}
+
 async function api(path, opts = {}) {
   const headers = { ...(opts.headers || {}) };
   if (ADMIN_TOKEN) headers["X-Admin-Token"] = ADMIN_TOKEN;

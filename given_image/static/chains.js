@@ -38,8 +38,8 @@
   const thumbs = new Map(); // url -> Image
 
   // Every address this page reads goes through these two, so a static export can map them.
-  const api = (path) => fetch(path).then((r) => r.ok ? r.json() : Promise.reject(new Error(r.status)));
-  const asset = (path) => path;
+  const api = (path) => fetch(STATIC ? staticPath(path) : path).then((r) => r.ok ? r.json() : Promise.reject(new Error(r.status)));
+  const asset = (path) => (STATIC ? staticPath(path) : path);
   const params = new URLSearchParams(location.search);
   let mode = params.get("view") === "map" ? "map" : "field";
   let reading = null;       // {id, focus}: the chain read beside the field or the map
@@ -206,7 +206,7 @@
     return `<li class="r-step${s.branch ? " branch" : ""}" data-nid="${esc(s.id)}">` +
       `<span class="r-n">${s.depth}${s.branch ? `<small>branch</small>` : ""}</span>` +
       `<p class="r-words">${s.prompt ? esc(s.prompt) : gone(s, "text") ? `<span class="r-gone">Words taken down.</span>` : `<span class="r-seed">The first image.</span>`}</p>` +
-      (s.url ? `<button class="r-img" type="button" aria-label="Show step ${s.depth} on the map"><img src="${esc(asset(s.url))}?w=320" alt="" loading="lazy" style="aspect-ratio:${s.w || 4} / ${s.h || 3}">${score}</button>`
+      (s.url ? `<button class="r-img" type="button" aria-label="Show step ${s.depth} on the map"><img src="${esc(asset(`${s.url}?w=320`))}" alt="" loading="lazy" style="aspect-ratio:${s.w || 4} / ${s.h || 3}">${score}</button>`
         : `<span class="r-img gone" style="aspect-ratio:${s.w || 4} / ${s.h || 3}">${gone(s, "image") ? "Image taken down." : ""}</span>`) +
       `</li>`;
   }
@@ -253,8 +253,10 @@
   // ------------------------------------------------------------------ the address
   let lastPlace = "";
   function place() {
-    const path = (reading ? `/chains/${reading.id}${reading.focus ? `/${reading.focus}` : ""}` : "/chains") +
-      (mode === "map" ? "?view=map" : "");
+    const where = reading ? `/${reading.id}${reading.focus ? `/${reading.focus}` : ""}` : "";
+    const query = mode === "map" ? "?view=map" : "";
+    // the static copy has one page: the place goes after # (index.html#/<chain>/<step>)
+    const path = STATIC ? `${location.pathname}${query}${where ? `#${where}` : ""}` : `/chains${where}${query}`;
     if (path !== lastPlace) { lastPlace = path; try { history.replaceState(null, "", path); } catch { /* ignore */ } }
   }
 
@@ -470,7 +472,8 @@
     if (reading) { const ci = chains.findIndex((c) => c.id === reading.id); if (ci >= 0) select(ci, reading.focus); }
   }
   (async function start() {
-    const m = location.pathname.match(/^\/chains\/([^/]+)(?:\/([^/]+))?/);   // read before setMode rewrites the address
+    const m = STATIC ? location.hash.match(/^#\/([^/]+)(?:\/([^/]+))?/)        // read before setMode rewrites the address
+      : location.pathname.match(/^\/chains\/([^/]+)(?:\/([^/]+))?/);
     setMode(mode);
     let data;
     try { data = await api("/api/archive"); }

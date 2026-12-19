@@ -147,7 +147,11 @@ its place on the map), then `python server.py export-static site/`. It writes wh
 API gives as JSON at the same paths (`api/archive.json`, `api/map.json`,
 `api/map/chain/<cid>.json`) and every public image as `img/<cid>/<nid>-<w>.jpg` (160, 320, 960
 wide), no drafts; `static.json` says what is there. It refuses while a chain is open or a step
-has no place. The pages that read it are still to come.
+has no place. With it come the pages: `index.html` (the chains; a chain's address is
+`index.html#/<chain>/<step>`), `screen.html` (the installation), `impressum.html`, `privacy.html`,
+and `static/` with the fonts (Anton, Courier Prime, Archivo Narrow, SIL Open Font License, licences
+in `static/fonts/`), so the copy asks nothing of Google or of this server. Any static host will do;
+to look at it: `python -m http.server -d site`.
 
 A data folder from an earlier version (`chains/*/chain.json`) is imported into
 `archive.db` the first time the app starts on it; the old files are kept,

@@ -10,12 +10,6 @@ os.environ.update(DATA_DIR=tempfile.mkdtemp(), GENERATOR="fake", SCORER="off", A
 
 import server  # noqa: E402
 
-from jinja2 import ChoiceLoader, DictLoader  # noqa: E402
-
-# the legal pages are the designer's templates; until they exist, stand-ins (the real ones win)
-server.app.jinja_loader = ChoiceLoader([server.app.jinja_loader, DictLoader({
-    "impressum.html": "<h1>Impressum</h1>", "privacy.html": "<h1>Privacy {{ consent_version }}</h1>"})])
-
 SEED = server.generator._fake("a seed", "1:1")   # a real PNG: the static copy makes JPEGs of it
 
 SECRET = ("prompt", "url", "score", "scores", "title", "w", "h")
@@ -323,7 +317,17 @@ def test_close_all_then_static_copy(tmp_path):   # last: it closes every chain
     public = [(c["id"], n["id"]) for c in arch["chains"] for n in c["nodes"] if n.get("url")]
     jpgs = {p.relative_to(out / "img").as_posix() for p in (out / "img").rglob("*.jpg")}
     assert jpgs == {f"{cid}/{nid}-{w}.jpg" for cid, nid in public for w in server.STATIC_WIDTHS}
-    assert (out / "impressum.html").exists() and (out / "privacy.html").exists()
+    for page in ("index.html", "screen.html", "impressum.html", "privacy.html"):
+        html = (out / page).read_text(encoding="utf-8")
+        assert "data-static" in html and 'href="/' not in html and 'src="/' not in html
+        assert "googleapis" not in html and "gstatic" not in html
+    assert (out / "static/fonts.css").exists() and len(list((out / "static/fonts").glob("*.woff2"))) == 10
+    assert len(list((out / "static/fonts").glob("OFL-*.txt"))) == 3
+    assert not (out / "static/participate.js").exists() and not (out / "static/admin.js").exists()
+    with pytest.raises(RuntimeError, match="Google"):
+        server.static_html("/x", '<html lang="en"><link href="https://fonts.googleapis.com/css2">')
+    with pytest.raises(RuntimeError, match="cannot serve"):
+        server.static_html("/x", '<html lang="en"><a href="/admin">')
     meta = json.loads((out / "static.json").read_text(encoding="utf-8"))
     assert meta["images"] == len(public) and not (out / "drafts").exists()
     for f in out.rglob("*.json"):

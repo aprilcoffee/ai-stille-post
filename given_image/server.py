@@ -26,6 +26,7 @@ import hmac
 import io
 import json
 import os
+import re
 import secrets
 import shutil
 import sys
@@ -686,7 +687,27 @@ def api_error(e):
 
 
 # ------------------------------------------------------------------ static copy
-STATIC_WIDTHS = (160, 320, 960)
+STATIC_WIDTHS = (160, 320, 960)   # the same list is in common.js STATIC_WIDTHS
+STATIC_LINKS = (('"/static/', '"static/'), ('href="/chains"', 'href="index.html"'),
+                ('href="/screen"', 'href="screen.html"'), ('href="/impressum"', 'href="impressum.html"'),
+                ('href="/privacy"', 'href="privacy.html"'), ('href="/"', 'href="index.html"'))
+
+
+def static_html(route: str, html: str) -> str:
+    """A page of the app as a page of the static copy: marked data-static (common.js maps its
+    addresses), every link relative. Refuses what would not work without the server, or would
+    send visitors to Google (fonts are served from static/fonts)."""
+    html = html.replace('<html lang="en">', '<html lang="en" data-static>', 1)
+    for a, b in STATIC_LINKS:
+        html = html.replace(a, b)
+    if "data-static" not in html:
+        raise RuntimeError(f"{route}: no <html lang=\"en\"> to mark")
+    if "fonts.googleapis.com" in html or "fonts.gstatic.com" in html:
+        raise RuntimeError(f"{route} still loads fonts from Google: link /static/fonts.css instead")
+    left = re.findall(r'(?:href|src)="/[^"]*"', html)
+    if left:
+        raise RuntimeError(f"{route} has addresses the static copy cannot serve: {left[:5]}")
+    return html
 
 
 def export_static(out: Path, widths=STATIC_WIDTHS) -> Path:
@@ -735,11 +756,16 @@ def export_static(out: Path, widths=STATIC_WIDTHS) -> Path:
                 dest.parent.mkdir(parents=True, exist_ok=True)
                 shutil.copyfile(_jpeg(c["id"], n["id"], src, w), dest)
             images += 1
-    for page in ("impressum", "privacy"):   # required to be reachable, also in the archive
-        r = web.get(f"/{page}")
+    # the pages: /chains is the front page; the legal pages must be reachable in the archive too
+    for route, name in (("/chains", "index.html"), ("/screen", "screen.html"),
+                        ("/impressum", "impressum.html"), ("/privacy", "privacy.html")):
+        r = web.get(route)
         if r.status_code != 200:
-            raise RuntimeError(f"/{page} answered {r.status_code}: its template is needed")
-        (out / f"{page}.html").write_bytes(r.data)
+            raise RuntimeError(f"{route} answered {r.status_code}" +
+                               (": its template is needed" if route in ("/impressum", "/privacy") else ""))
+        (out / name).write_text(static_html(route, r.get_data(as_text=True)), encoding="utf-8")
+    shutil.copytree(ROOT / "static", out / "static",
+                    ignore=shutil.ignore_patterns("admin.js", "participate.js"))   # nobody takes part
     put("static.json", {"made_at": now(), "widths": list(widths), "chains": len(arch["chains"]),
                         "images": images, "model": amap.get("model"),
                         "urls": "/api/X -> api/X.json; /img/<cid>/<nid>.png?w=W -> img/<cid>/<nid>-W.jpg"})

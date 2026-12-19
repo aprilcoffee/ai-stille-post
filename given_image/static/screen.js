@@ -21,8 +21,8 @@ const SCALE = SECONDS / 8;
 const RM = REDUCED_MOTION;
 
 // Every address this page reads goes through these two, so a static export can map them.
-const getJSON = (path) => api(path);
-const asset = (path) => withToken(path);
+const getJSON = (path) => (STATIC ? fetch(staticPath(path)).then((r) => r.ok ? r.json() : Promise.reject(new Error(r.status))) : api(path));
+const asset = (path) => (STATIC ? staticPath(path) : withToken(path));
 
 // Reading time for the words: about 0.25 s a word, 3 to 14 s, scaled by ?seconds.
 function wordsHoldMs(text) {
