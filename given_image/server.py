@@ -22,7 +22,6 @@ import os
 import secrets
 import sys
 import threading
-import zipfile
 from functools import lru_cache, wraps
 from pathlib import Path
 from urllib.parse import urlencode
@@ -39,6 +38,7 @@ for env_path in (ROOT / ".env", ROOT.parent / ".env"):
         break
 
 import embed_score  # noqa: E402  (reads env vars at import time)
+import export  # noqa: E402
 import generator  # noqa: E402
 from atlas import Atlas  # noqa: E402
 from journey import ArchiveIndex  # noqa: E402
@@ -187,6 +187,13 @@ def public_node(chain: dict, n: dict, admin: bool) -> dict:
     if admin:
         out.update({k: n.get(k) for k in ("drafts_made", "seconds_spent", "author")})
     return out
+
+
+def generator_name() -> str:
+    """Which model made an image, kept with every draft (export.py)."""
+    if os.environ.get("GENERATOR", "stability").lower() == "fake":
+        return "fake"
+    return f"stability/{generator.MODEL}"
 
 
 def given_payload(pid: str, x: dict | None) -> dict:
@@ -385,8 +392,8 @@ def api_generate():
     except Exception as e:
         print(f"[score] failed: {e}")
         scores = None
-    store.save_draft(pid, x, png, {"prompt": prompt, "aspect_ratio": aspect,
-                                   "scores": scores})
+    store.save_draft(pid, x, png, {"prompt": prompt, "aspect_ratio": aspect, "scores": scores,
+                                   "generator": generator_name(), "scorer": embed_score.name()})
     return jsonify(given_payload(pid, store.assignments().get(pid)))
 
 
@@ -472,7 +479,7 @@ def api_admin_status():
                      "branch_on_conflict": store.branch_on_conflict,
                      "archive_public": ARCHIVE_PUBLIC,
                      "scorer": embed_score.name(),
-                     "generator": os.environ.get("GENERATOR", "stability"),
+                     "generator": generator_name(),
                      "demo": DEMO, "data_dir": str(DATA_DIR)},
     })
 
@@ -537,23 +544,21 @@ def api_admin_clear_assignments():
 @app.get("/api/admin/export.zip")
 @admin_only
 def api_admin_export():
-    """The archive as files anyone can read: chains/<id>/chain.json and nodes/*.png, plus
-    archive.db (the database itself, which the app can be started from)."""
-    import json
-    import tempfile
-    buf = io.BytesIO()
-    with zipfile.ZipFile(buf, "w", zipfile.ZIP_STORED) as z:
-        for cid, chain in store.export_json().items():
-            z.writestr(f"chains/{cid}/chain.json", json.dumps(chain, indent=2, ensure_ascii=False))
-        for p in store.chains_dir.rglob("*.png"):
-            z.write(p, Path("chains") / p.relative_to(store.chains_dir))
-        with tempfile.TemporaryDirectory() as td:
-            db = Path(td) / "archive.db"
-            store.backup(db)
-            z.write(db, "archive.db")
-    buf.seek(0)
-    return send_file(buf, mimetype="application/zip", as_attachment=True,
-                     download_name="the-given-image-archive.zip")
+    """Everything, to keep (export.py): archive.db, chain.json per chain, every PNG including the
+    drafts, research.csv. Written to DATA_DIR/exports/ first, so it is never held in memory."""
+    path = export.write_bundle(store, DATA_DIR / "exports" / "archive.zip", app.secret_key)
+    return send_file(path, mimetype="application/zip", as_attachment=True,
+                     download_name="ekphrasis-slide-archive.zip")
+
+
+@app.get("/api/admin/export.csv")
+@admin_only
+def api_admin_export_csv():
+    """research.csv alone: one row per image made (export.py)."""
+    buf = io.StringIO()
+    export.write_csv(store, buf, app.secret_key)
+    return send_file(io.BytesIO(buf.getvalue().encode("utf-8")), mimetype="text/csv", as_attachment=True,
+                     download_name="ekphrasis-slide-research.csv")
 
 
 @app.errorhandler(400)
@@ -585,6 +590,13 @@ if __name__ == "__main__":
         n = embed_pending(verbose=True)
         print(f"embedded {n} steps with {embed_score.MODEL_NAME}" if n else
               "nothing to embed (or no model: set SCORER=siglip2 and install requirements-score.txt)")
+        sys.exit(0)
+    if len(sys.argv) > 2 and sys.argv[1] == "export-csv":
+        with open(sys.argv[2], "w", encoding="utf-8", newline="") as f:
+            print(f"{export.write_csv(store, f, app.secret_key)} rows written to {sys.argv[2]}")
+        sys.exit(0)
+    if len(sys.argv) > 2 and sys.argv[1] == "export-bundle":
+        print(f"archive written to {export.write_bundle(store, Path(sys.argv[2]), app.secret_key)}")
         sys.exit(0)
     if len(sys.argv) > 2 and sys.argv[1] == "backup":
         store.backup(Path(sys.argv[2]))

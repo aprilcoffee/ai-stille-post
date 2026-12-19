@@ -113,7 +113,9 @@ def score(prompt: str, generated_png: bytes, given_png: bytes | None,
     emb = out.image_embeds / out.image_embeds.norm(dim=-1, keepdim=True)
     similarity = float(emb[0] @ emb[1]) if given_png else None
     result = {"match": round(match, 4),
-              "similarity": None if similarity is None else round(similarity, 4)}
+              "similarity": None if similarity is None else round(similarity, 4),
+              # over 64, SigLIP read only the start of the words (export.py: siglip_truncated)
+              "text_tokens": len(_processor.tokenizer(prompt)["input_ids"])}
     if seed_png is not None:
         seed_emb = emb[-1].detach() if embed_seed else cached_seed
         if embed_seed and seed_key:

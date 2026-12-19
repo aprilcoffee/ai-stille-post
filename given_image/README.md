@@ -124,8 +124,15 @@ try, linked to the image it was made from and, once passed on, to the step it
 became) and `assignments` (who holds which image until when). SQLite is part of
 Python: there is no database server to install or run.
 
-"Download the archive" in `/admin` gives a zip anyone can read without the app:
-`chains/<id>/chain.json` and the images, plus `archive.db` itself.
+"Download the archive" in `/admin` (or `python server.py export-bundle out.zip`) gives a zip
+anyone can read without the app: `archive.db`, `chains/<id>/chain.json`, every image (the steps and
+every draft, chosen or not) and `research.csv`. It is written to `DATA_DIR/exports/` first.
+
+`research.csv` alone: `/api/admin/export.csv` or `python server.py export-csv out.csv`. One row per
+image made: the words, word and token counts (`siglip_truncated`: SigLIP read only the first 64
+tokens), the scores, the generator and scorer models (recorded from this version on), tries and
+time for the chosen one. Participants are a keyed hash, the same in every export. Note that
+`archive.db` and the draft folders still hold the raw anonymous ids.
 
 A data folder from an earlier version (`chains/*/chain.json`) is imported into
 `archive.db` the first time the app starts on it; the old files are kept,

@@ -92,3 +92,13 @@ def test_journey_routes_are_gone():
     c = client()
     for path in ("/api/journey/x", "/api/journey/elsewhere", "/api/archive/random"):
         assert c.get(path).status_code == 404
+
+
+def test_exports_are_admin_only():
+    c = client()
+    assert c.get("/api/admin/export.csv").status_code == 403
+    r = c.get("/api/admin/export.csv", headers={"X-Admin-Token": "secret"})
+    assert r.status_code == 200 and r.data.decode().startswith("chain,chain_status,draft")
+    r = c.get("/api/admin/export.zip", headers={"X-Admin-Token": "secret"})
+    assert r.status_code == 200 and r.data[:2] == b"PK"
+    r.close()

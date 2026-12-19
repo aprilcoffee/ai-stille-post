@@ -499,6 +499,10 @@ class Store:
             "ORDER BY created_at DESC", (pid, x["chain"], x["node"]))
         return [self._draft(r) for r in rows]
 
+    def all_drafts(self) -> list[dict]:
+        """Every image made, oldest first (for the research export)."""
+        return [self._draft(r) for r in self.db.execute("SELECT * FROM drafts ORDER BY created_at")]
+
     def tries_of(self, node: dict) -> list[dict]:
         """Every image its author made for the same given image, the chosen one included."""
         if not node.get("author") or not node.get("parent"):

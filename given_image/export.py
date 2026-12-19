@@ -1,0 +1,97 @@
+"""Exports of the archive, read straight from the store (no models, no web app needed).
+
+research.csv  one row per image made (draft), chosen or not, with the words, the machine's scores,
+              the models, and how long and how many tries it took. Participants are a keyed hash.
+bundle (zip)  everything, to keep: archive.db, chains/<id>/chain.json, every PNG (steps and drafts),
+              research.csv. Written to disk entry by entry, never held in memory.
+"""
+from __future__ import annotations
+
+import csv
+import hashlib
+import hmac
+import io
+import json
+import os
+import tempfile
+import time
+import zipfile
+from pathlib import Path
+
+SIGLIP_TOKENS = 64   # SigLIP reads at most this many text tokens (embed_score.py)
+
+COLUMNS = ["chain", "chain_status", "draft", "given", "given_depth", "chosen", "node", "node_hidden",
+           "prompt", "words", "text_tokens", "siglip_truncated", "match", "similarity", "to_seed",
+           "scores_fake", "drafts_made", "seconds_spent", "created_at", "generator", "scorer",
+           "participant"]
+
+
+def pseudonym(pid: str, key: str) -> str:
+    """The same participant gets the same short id in every export, not reversible without key."""
+    return hmac.new(key.encode(), pid.encode(), hashlib.sha256).hexdigest()[:12]
+
+
+def rows(store, key: str):
+    chains = {c["id"]: c for c in store.all_chains()}
+    for d in store.all_drafts():
+        c = chains.get(d["chain"]) or {"nodes": {}}
+        given = c["nodes"].get(d["given"]) or {}
+        node = c["nodes"].get(d.get("node")) if d.get("node") else None
+        sc = d.get("scores") or {}
+        tokens = sc.get("text_tokens")
+        yield {
+            "chain": d["chain"], "chain_status": c.get("status"), "draft": d["id"],
+            "given": d["given"], "given_depth": given.get("depth"),
+            "chosen": int(node is not None), "node": d.get("node"),
+            "node_hidden": int(bool(node.get("hidden"))) if node else None,
+            "prompt": d.get("prompt"), "words": len((d.get("prompt") or "").split()),
+            "text_tokens": tokens,
+            "siglip_truncated": None if tokens is None else int(tokens > SIGLIP_TOKENS),
+            "match": sc.get("match"), "similarity": sc.get("similarity"), "to_seed": sc.get("to_seed"),
+            "scores_fake": int(bool(sc.get("fake"))) if sc else None,
+            "drafts_made": node.get("drafts_made") if node else None,
+            "seconds_spent": node.get("seconds_spent") if node else None,
+            "created_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(d["created_at"])),
+            "generator": d.get("generator"), "scorer": d.get("scorer"),
+            "participant": pseudonym(d["participant"], key),
+        }
+
+
+def write_csv(store, out, key: str) -> int:
+    """Write research.csv to a text stream; returns the number of rows."""
+    w = csv.DictWriter(out, COLUMNS)
+    w.writeheader()
+    n = 0
+    for r in rows(store, key):
+        w.writerow(r)
+        n += 1
+    return n
+
+
+def write_bundle(store, dest: Path, key: str) -> Path:
+    """The whole archive as one zip at dest (written beside it, then moved into place)."""
+    dest = Path(dest)
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp = tempfile.mkstemp(dir=dest.parent, suffix=".tmp")
+    os.close(fd)
+    try:
+        with zipfile.ZipFile(tmp, "w", zipfile.ZIP_STORED) as z:   # PNGs do not compress further
+            with tempfile.TemporaryDirectory() as td:
+                db = Path(td) / "archive.db"
+                store.backup(db)
+                z.write(db, "archive.db")
+            for cid, chain in store.export_json().items():
+                z.writestr(f"chains/{cid}/chain.json", json.dumps(chain, indent=2, ensure_ascii=False))
+            for base, name in ((store.chains_dir, "chains"), (store.drafts_dir, "drafts")):
+                for p in sorted(base.rglob("*.png")):
+                    z.write(p, Path(name) / p.relative_to(base))
+            with z.open("research.csv", "w") as f:
+                text = io.TextIOWrapper(f, encoding="utf-8", newline="")
+                write_csv(store, text, key)
+                text.flush()
+                text.detach()
+        os.replace(tmp, dest)
+    except BaseException:
+        Path(tmp).unlink(missing_ok=True)
+        raise
+    return dest
