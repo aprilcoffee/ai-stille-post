@@ -26,10 +26,8 @@ const ICON = {
   again: '<svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M19 12a7 7 0 1 1-2.05-4.95"/><path d="M19 4v4h-4"/></svg>',
   pass: '<svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12h13M11 6l6 6-6 6"/><path d="M21 4v16"/></svg>',
   another: '<svg class="i" viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="4" width="16" height="16"/><path d="M12 8v8M8 12h8"/></svg>',
-  chains: '<svg class="i" viewBox="0 0 24 24" aria-hidden="true"><rect x="2" y="9" width="6" height="6"/><path d="M8 12h2"/><rect x="10" y="9" width="6" height="6"/><path d="M16 12h2"/><rect x="18" y="9" width="4" height="6"/></svg>',
 };
 const DAY_DONE = "Today's images have all been made. Come back tomorrow.";   // same words as server.py's 429
-const ARCHIVE = !!document.querySelector('a[href="/chains"]');
 
 // ------------------------------------------------------------------ what survives a reload
 const WORDS_KEY = () => (givenUrl ? `es_words_${givenUrl}` : null);
@@ -73,8 +71,36 @@ function setBeat(b) {
   prompt.readOnly = !writing;
   read.style.display = writing ? "none" : "block";
   $("ph").hidden = b !== "looking";
+  const locked = b === "seeing" || b === "passing" || b === "done";   // an image exists: the words are set
+  app.classList.toggle("locked", locked);
+  $("lock").hidden = !locked || b === "done";   // in done the bar says it
   drawBar();
+  followLine();
 }
+
+// ------------------------------------------------------------------ the red line
+// One segment from the top edge. It ends at the given print while you look and write, at the
+// print of your image while it is made and shown, and past the bottom edge once it has gone on.
+const chute = $("chute");
+function drawLine() {
+  const pic = $("pic").getBoundingClientRect(), g = $("gs").querySelector(".fit").getBoundingClientRect();
+  const m = $("ms").querySelector(".fit").getBoundingClientRect();
+  const end = beat === "done" ? pic.height
+    : (beat === "making" || beat === "seeing" || beat === "passing") && m.height ? m.top - pic.top
+    : g.top - pic.top;
+  chute.style.setProperty("--cx", `${Math.round(g.left - pic.left + 64)}px`);
+  chute.style.setProperty("--cy", `${Math.max(0, Math.round(end))}px`);
+}
+let lineUntil = 0;
+function followLine() {          // the prints move for .8s when a beat changes: keep the line on them
+  const first = !lineUntil || performance.now() > lineUntil;
+  lineUntil = performance.now() + 1000;
+  if (!first) return;
+  const step = () => { drawLine(); if (performance.now() < lineUntil) requestAnimationFrame(step); else lineUntil = 0; };
+  requestAnimationFrame(step);
+}
+addEventListener("resize", followLine);
+$("pic").addEventListener("transitionend", followLine);
 
 function drawBar() {
   const left = data ? data.drafts_left : 0;
@@ -84,13 +110,13 @@ function drawBar() {
     telling: say("Only your words reach the machine.") +
       `<button class="go" id="btn-make" type="button" aria-label="Make an image" title="Make an image (Enter)" aria-keyshortcuts="Enter">${ICON.make}</button>`,
     making: say("An image is being made from your words alone. It can take up to a minute."),
-    seeing: say("Only the chosen image goes on. Your words stay here.") +
-      `<button class="alt" id="btn-again" type="button" aria-label="Try again: another image from the same words, ${left} left" title="Try again: same words, another image" ${left ? "" : "disabled"}>${ICON.again}<span class="n" aria-hidden="true">${left}</span></button>` +
+    seeing: say(drafts().length > 1 ? "Choose the image to pass on."
+      : left && !dayDone() ? "Pass it on, or make another from the same words." : "Pass it on.") +
+      `<button class="alt" id="btn-again" type="button" aria-label="Try again: another image from the same words, ${left} left" title="Try again: same words, another image" ${left && !dayDone() ? "" : "disabled"}>${ICON.again}<span class="n" aria-hidden="true">${left}</span></button>` +
       `<button class="go" id="btn-pass" type="button" aria-label="Pass it on" title="Pass it on">${ICON.pass}</button>`,
     passing: say("Passing it on."),
-    done: say(`Your image has gone on. Someone you will not meet will be given it, not your words.${ARCHIVE ? "" : ""}`) +
-      `<button class="alt" id="btn-another" type="button" aria-label="Describe another image" title="Describe another image">${ICON.another}</button>` +
-      (ARCHIVE ? `<a class="go" href="/chains" aria-label="All chains" title="All chains">${ICON.chains}</a>` : ""),
+    done: say("Your image has gone on. Someone you will not meet will be given it, not your words.") +
+      `<button class="go" id="btn-another" type="button" aria-label="Describe another image" title="Describe another image">${ICON.another}</button>`,
   }[beat] || "";
   bar.innerHTML = html;
   const on = (id, f) => { const b = $(id); if (b) b.onclick = f; };
@@ -100,6 +126,7 @@ function drawBar() {
 // ------------------------------------------------------------------ the prints
 function fitTo(slot, img) {               // size a print to its image (aspect ratio), so nothing is cropped
   if (img.naturalWidth) $(slot).style.setProperty("--ar", (img.naturalWidth / img.naturalHeight).toFixed(4));
+  followLine();
 }
 
 
@@ -181,15 +208,26 @@ function stamp(d, animate) {
 function keepShown() { if (givenUrl && chosen) store.set(`es_shown_${givenUrl}`, chosen); }
 
 // ------------------------------------------------------------------ render a /api/given payload
+const dayDone = () => !!data && data.day_left === 0;
+let waitTimer = 0;
+function showNone(day) {         // no image to give: none waiting (look again every minute), or the day is used up
+  app.hidden = true; $("none").hidden = false;
+  $("none-wait").hidden = day; $("none-day").hidden = !day;
+  clearTimeout(waitTimer);
+  if (!day) waitTimer = setTimeout(() => load(), 60_000);
+}
+
 function render(next, { arrived = false } = {}) {
   data = next;
-  if (!data || !data.given) {
-    app.hidden = true; $("none").hidden = false;
-    return;
-  }
+  const fresh = !data || !data.given || !(data.drafts || []).length;
+  // the day's images are used up and nothing is made or written yet: say so before anyone writes
+  const dayScreen = dayDone() && fresh && !store.get(MAKING_KEY) && !prompt.value.trim() &&
+    !(data && data.given && (store.get(`es_words_${data.given.url}`) || "").trim());
+  if (!data || !data.given || dayScreen) { showNone(dayScreen || dayDone()); return; }
+  clearTimeout(waitTimer);
   $("none").hidden = true; app.hidden = false;
-  // the day's images are used up: say so before anyone writes (quiet, not an error)
-  if (data.day_left === 0) setStatus(DAY_DONE);
+  // used up while writing: say so where the words are (quiet, not an error); with images made, try again is off
+  if (dayDone() && fresh) setStatus(DAY_DONE);
   else if ($("status").textContent === DAY_DONE) setStatus("");
   if (data.given.url !== givenUrl) {             // a new image is given (first load, skip, lease ran out)
     givenUrl = data.given.url;
