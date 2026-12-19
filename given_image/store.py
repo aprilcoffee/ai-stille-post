@@ -257,10 +257,14 @@ class Store:
         db.executemany(f"INSERT OR REPLACE INTO nodes ({', '.join(NODE_COLS)}, chain, extra) "
                        f"VALUES ({', '.join('?' * (len(NODE_COLS) + 2))})", rows)
 
-    def all_chains(self) -> list[dict]:
-        rows = self.db.execute("SELECT * FROM chains ORDER BY created_at").fetchall()
+    def all_chains(self, status: str | None = None) -> list[dict]:
+        """Every chain with its nodes; with status ("open"), only those (giving out an image reads
+        only the open ones: most of a long run's archive is closed)."""
+        where, args = ("WHERE status = ?", (status,)) if status else ("", ())
+        rows = self.db.execute(f"SELECT * FROM chains {where} ORDER BY created_at", args).fetchall()
         by_chain: dict[str, list] = {}
-        for r in self.db.execute("SELECT * FROM nodes ORDER BY created_at"):
+        for r in self.db.execute(f"SELECT * FROM nodes WHERE chain IN (SELECT id FROM chains {where}) "
+                                 "ORDER BY created_at", args):
             by_chain.setdefault(r["chain"], []).append(r)
         return [self._chain_from(r, by_chain.get(r["id"], [])) for r in rows]
 
@@ -330,7 +334,7 @@ class Store:
         chains were closed."""
         n = 0
         with self.tx() as db:
-            for chain in self.all_chains():
+            for chain in self.all_chains("open"):
                 if chain["status"] == "open":
                     chain.update(status="closed", closed_at=now(), closed_by="all", updated_at=now())
                     self._write_chain(db, chain)
@@ -400,8 +404,8 @@ class Store:
                 db.execute("DELETE FROM assignments WHERE participant = ?", (pid,))
                 return None
             candidates = []
-            for chain in self.all_chains():
-                if chain["status"] != "open" or self._close_if_due(db, chain):
+            for chain in self.all_chains("open"):
+                if self._close_if_due(db, chain):
                     continue
                 for leaf in self.leaves(chain):
                     if leaf.get("author") == pid or leaf["id"] in skipped or leaf.get("redact_image"):

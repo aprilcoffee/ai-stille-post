@@ -192,6 +192,21 @@ def test_backup_while_writing(tmp_path):
     assert 0 < n <= written[0]                         # a moment of the database, whole
 
 
+def test_open_chains_only(tmp_path):
+    s = Store(tmp_path)
+    shut, live = s.create_chain("shut", png()), s.create_chain("live", png())
+    s.given_for("p1")
+    a = pass_on(s, "p1")                               # the older chain ("shut") gets a step
+    c = s.load_chain(shut["id"])
+    c["status"] = "closed"
+    s.save_chain(c)
+    got = s.all_chains("open")
+    assert [c["id"] for c in got] == [live["id"]] and list(got[0]["nodes"]) == [live["seed"]]
+    assert len(s.all_chains()) == 2 and len(s.all_chains()[0]["nodes"]) == 2
+    assert s.given_for("p2")["chain"] == live["id"]    # a closed chain's end is never given
+    assert a["id"] not in {x["node"] for x in s.assignments().values()}
+
+
 if __name__ == "__main__":
     import tempfile
     from pathlib import Path
