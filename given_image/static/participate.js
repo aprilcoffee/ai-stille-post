@@ -102,23 +102,50 @@ function followLine() {          // the prints move for .8s when a beat changes:
 addEventListener("resize", followLine);
 $("pic").addEventListener("transitionend", followLine);
 
+// ------------------------------------------------------------------ consent
+// The server asks for it in /api/given (consent: {version, agreed}) before the first image is made;
+// no consent field means the server does not ask, and the row stays hidden.
+const agreed = () => !(data && data.consent && !data.consent.agreed);
+function drawConsent() {
+  const box = $("consent"), ask = !agreed() && ["looking", "telling", "seeing"].includes(beat);
+  box.hidden = !ask;
+  if (ask) $("agree").checked = false;
+}
+$("agree").addEventListener("change", async (e) => {
+  if (!e.target.checked || !data || !data.consent) return;
+  e.target.disabled = true;
+  try {
+    await api("/api/consent", { json: { version: data.consent.version } });
+    data.consent.agreed = true;
+    setStatus("");
+    drawBar(); drawConsent();
+    announce("Thank you. You can make the image now.");
+    if (beat === "telling") prompt.focus({ preventScroll: true });
+  } catch (err) {
+    e.target.checked = false;
+    setStatus(err.message, true);
+  } finally { e.target.disabled = false; }
+});
+
 function drawBar() {
   const left = data ? data.drafts_left : 0;
+  const ok = agreed();
   const say = (t) => `<p class="say">${t}</p>`;
   const html = {
     looking: say("You see one image. You write once. You will not see what happens next."),
-    telling: say("Only your words reach the machine.") +
-      `<button class="go" id="btn-make" type="button" aria-label="Make an image" title="Make an image (Enter)" aria-keyshortcuts="Enter">${ICON.make}</button>`,
+    telling: say(ok ? "Only your words reach the machine." : "Nothing is sent until you agree.") +
+      `<button class="go" id="btn-make" type="button" aria-label="Make an image" title="Make an image (Enter)" aria-keyshortcuts="Enter" ${ok ? "" : "disabled"}>${ICON.make}</button>`,
     making: say("An image is being made from your words alone. It can take up to a minute."),
     seeing: say(drafts().length > 1 ? "Choose the image to pass on."
       : left && !dayDone() ? "Pass it on, or make another from the same words." : "Pass it on.") +
-      `<button class="alt" id="btn-again" type="button" aria-label="Try again: another image from the same words, ${left} left" title="Try again: same words, another image" ${left && !dayDone() ? "" : "disabled"}>${ICON.again}<span class="n" aria-hidden="true">${left}</span></button>` +
+      `<button class="alt" id="btn-again" type="button" aria-label="Try again: another image from the same words, ${left} left" title="Try again: same words, another image" ${left && !dayDone() && ok ? "" : "disabled"}>${ICON.again}<span class="n" aria-hidden="true">${left}</span></button>` +
       `<button class="go" id="btn-pass" type="button" aria-label="Pass it on" title="Pass it on">${ICON.pass}</button>`,
     passing: say("Passing it on."),
     done: say("Your image has gone on. Someone you will not meet will be given it, not your words.") +
       `<button class="go" id="btn-another" type="button" aria-label="Describe another image" title="Describe another image">${ICON.another}</button>`,
   }[beat] || "";
   bar.innerHTML = html;
+  drawConsent();
   const on = (id, f) => { const b = $(id); if (b) b.onclick = f; };
   on("btn-make", make); on("btn-again", tryAgain); on("btn-pass", passOn); on("btn-another", another);
 }
@@ -299,6 +326,13 @@ async function recover(e, stay) {
     return;
   }
   if (next) data = next;   // fresh count of images left (a failed one is given back)
+  if (e.data && e.data.limit === "consent") {   // not agreed, or the wording has changed since
+    if (data) data.consent = { ...(data.consent || {}), agreed: false };
+    stay();
+    setStatus("Please read this and agree before the image is made.");
+    $("agree").focus();
+    return;
+  }
   stay();
   setStatus(e.message, !(e.data && e.data.limit === "day"));   // the day's end is not an error
 }
@@ -306,6 +340,7 @@ async function recover(e, stay) {
 async function make() {
   const words = (lockedWords() ?? prompt.value).trim();
   if (!words || busy) return;
+  if (!agreed()) { drawConsent(); $("agree").focus(); return; }
   busy = true; setStatus("");
   const n = drafts().length;
   store.set(WORDS_KEY(), words);

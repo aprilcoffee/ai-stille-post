@@ -102,6 +102,24 @@ html:has(body.take) { height: 100%; }
 .making #read span { color: rgba(17,17,17,.3); transition: color .2s; }
 .making #read span.r { color: var(--ink); }
 #status { font: 500 14px/1.3 var(--ui); min-height: 0; }
+#status:not(:empty) { padding: 8px 0; }
+/* consent: a thin square like a waiting chain end; ticked it fills with ink, never red */
+#consent { flex: none; display: grid; grid-template-columns: 18px 1fr; column-gap: 12px; row-gap: 4px; align-items: start;
+  margin: 14px 0 0; max-width: 62ch; font: 500 13px/1.4 var(--ui); color: var(--grey); }
+#consent[hidden] { display: none; }
+#consent input { appearance: none; margin: 1px 0 0; width: 18px; height: 18px; border: 1.5px solid var(--ink); background: transparent; cursor: pointer; }
+#consent input:checked { background: var(--ink); }
+#consent input:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
+#consent label { cursor: pointer; } #consent b { color: var(--ink); font-weight: 700; }
+#consent a { grid-column: 2; color: var(--grey); font-size: 12px; }
+.legal { flex: none; margin: 0 0 14px; font: 500 11px/1 var(--ui); color: var(--grey); }
+.legal a { color: inherit; }
+/* Impressum and privacy: plain reading pages */
+.page-legal { max-width: 68ch; margin: 0 auto; padding: 40px 24px 80px; font: 500 16px/1.55 var(--ui); }
+.page-legal h1 { font: 700 13px/1 var(--ui); text-transform: uppercase; letter-spacing: .14em; margin: 48px 0 28px; }
+.page-legal h2 { font: 700 16px/1.3 var(--ui); margin: 32px 0 8px; }
+.page-legal .todo { color: var(--grey); }
+.page-legal a { color: var(--ink); }
 #status.error { color: var(--red); font-weight: 700; padding: 6px 0; }
 
 #bar { flex: none; min-height: 84px; display: flex; align-items: center; gap: 10px; padding: 12px 0 20px; border-top: 1px solid var(--rule); }
@@ -137,6 +155,8 @@ html:has(body.take) { height: 100%; }
   .done #bar { flex-wrap: wrap; } .done #bar .say { flex: 1 0 100%; max-width: none; }
   .seeing #bar .say { display: none; }   /* #lock says it above the buttons */
   #lock { font-size: 13px; margin-top: 8px; }
+  #consent { font-size: 12px; margin-top: 10px; column-gap: 10px; }
+  .legal { margin-bottom: 8px; }
   #none .chute { left: 32px; }
   #none-wait, #none-day { margin-left: 32px; }
   #bar button, #bar a.go { flex: 1; height: 48px; }
