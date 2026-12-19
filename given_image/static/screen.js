@@ -2,6 +2,7 @@
 // as a chute going down. An open chain is never played: its images belong to whoever is given them.
 // Options: /screen?seconds=8  (how long each image is held; the other holds scale with it)
 //          &chain=<id>         (only one chain)
+//          &reading=<id>       (only the branches kept in that reading; see chains.js)
 //          &debug=1            (the timeline in the console; nothing on screen)
 //
 // A chain is laid out like the chutes on /chains, larger: one step = one unit down, a branch in its
@@ -16,6 +17,7 @@
 const params = new URLSearchParams(location.search);
 const SECONDS = Number(params.get("seconds")) || 8;
 const ONLY = params.get("chain");
+const READING = params.get("reading");
 const DEBUG = params.get("debug") === "1";
 const SCALE = SECONDS / 8;
 const RM = REDUCED_MOTION;
@@ -157,7 +159,19 @@ async function play(chain) {
 async function closedChains() {
   try {
     const { chains } = await getJSON("/api/archive");
-    return chains.filter((c) => !c.shape && c.status === "closed" && (!ONLY || c.id === ONLY))
+    let list = chains.filter((c) => !c.shape && c.status === "closed" && (!ONLY || c.id === ONLY));
+    if (READING) {   // only the steps on a kept branch; an end no longer in the archive is skipped
+      const r = await getJSON(`/api/reading/${encodeURIComponent(READING)}`), kept = new Map();
+      for (const b of r.branches || []) {
+        const c = list.find((x) => x.id === b.chain), byId = new Map((c ? c.nodes : []).map((n) => [n.id, n]));
+        if (!byId.has(b.end)) continue;
+        const s = kept.get(c.id) || new Set();
+        for (let n = byId.get(b.end); n; n = byId.get(n.parent)) s.add(n.id);
+        kept.set(c.id, s);
+      }
+      list = list.filter((c) => kept.has(c.id)).map((c) => ({ ...c, nodes: c.nodes.filter((n) => kept.get(c.id).has(n.id)) }));
+    }
+    return list
       .sort((a, b) => (b.closed_at || b.updated_at || 0) - (a.closed_at || a.updated_at || 0));   // newest closed first
   } catch { return null; }   // server unreachable: try again shortly
 }
