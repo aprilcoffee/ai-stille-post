@@ -854,7 +854,7 @@ def export_static(out: Path, widths=STATIC_WIDTHS) -> Path:
                                (": its template is needed" if route in ("/impressum", "/privacy") else ""))
         (out / name).write_text(static_html(route, r.get_data(as_text=True)), encoding="utf-8")
     shutil.copytree(ROOT / "static", out / "static",
-                    ignore=shutil.ignore_patterns("admin.js", "participate.js"))   # nobody takes part
+                    ignore=shutil.ignore_patterns("admin.js", "participate.js", "curate.js", "curate.css"))   # nobody takes part or curates
     put("static.json", {"made_at": now(), "widths": list(widths), "chains": len(arch["chains"]),
                         "images": images, "model": amap.get("model"),
                         "default_reading": None,   # which reading the copy opens with: Ting decides
