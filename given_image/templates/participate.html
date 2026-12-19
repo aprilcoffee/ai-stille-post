@@ -7,7 +7,7 @@
 {% block header %}{% endblock %}
 {% block body %}
 {#- Taking part (static/slide.css). Left (on a phone: above) the image you were given, which stays
-    the whole time; the image your words make appears below it, on the same left edge.
+    the whole time; a red line comes down to it from the top edge (where it came from is not shown); the image your words make appears below it, on the same left edge.
     Right (below) your words. The beats are classes on #app:
       looking  an image is given, nothing written yet
       telling  there are words
@@ -20,6 +20,7 @@
 <main id="app" class="looking" hidden>
   <p class="visually-hidden" id="announce" aria-live="polite"></p>
   <figure id="pic" aria-label="The images">
+    <div class="chute" id="chute" aria-hidden="true"></div>
     <div class="slot" id="gs"><div class="fit">
       <div class="print"><img id="given" alt="The image you were given"></div>
       <span class="label">Given</span>
@@ -39,7 +40,6 @@
   <section id="words">
     <header>
       <a class="tag" href="/">Ekphrasis Slide</a>
-      {% if archive_public %}<a class="icon-link" href="/chains" aria-label="All chains" title="All chains"><svg class="i" viewBox="0 0 24 24"><rect x="2" y="9" width="6" height="6"/><path d="M8 12h2"/><rect x="10" y="9" width="6" height="6"/><path d="M16 12h2"/><rect x="18" y="9" width="4" height="6"/></svg></a>{% endif %}
     </header>
     <div id="box">
       <div id="ph" class="type" aria-hidden="true">Write what you see.</div>
@@ -47,14 +47,23 @@
       <textarea id="prompt" class="type" maxlength="1000" spellcheck="false" autocomplete="off" enterkeyhint="send"></textarea>
       <div id="read" class="type" aria-hidden="true"></div>
     </div>
+    <p id="lock" hidden>Your words are set. They stay here; only the image goes on.</p>
     <p id="status" role="status"></p>
     <div id="bar"></div>
   </section>
 </main>
+{#- No image to give: either none is waiting (#none-wait, the page asks again every minute)
+    or the day's images are used up (#none-day). The red line comes in from the top and meets nothing. -#}
 <section id="none" hidden>
-  <h1>No image is waiting.</h1>
-  <p>Every chain end is being described by someone else, or all chains are closed. Try again in a few minutes.</p>
-  <button id="btn-retry" type="button">Try again</button>
+  <div class="chute" aria-hidden="true"></div>
+  <div id="none-wait">
+    <h1>No image is waiting.</h1>
+    <p>Every chain end is being described by someone else, or all chains are closed. This page looks again by itself every minute.</p>
+    <button id="btn-retry" type="button">Look again</button>
+  </div>
+  <div id="none-day" hidden>
+    <h1>Today's images have all been made. Come back tomorrow.</h1>
+  </div>
 </section>
 {% endblock %}
 {% block scripts %}<script type="module" src="/static/participate.js"></script>{% endblock %}
