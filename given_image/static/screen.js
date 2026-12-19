@@ -1,46 +1,43 @@
-// Installation view: plays each chain from its seed to its newest end, one step at a time, on black.
-// Options: /screen?seconds=8  (how long each image is held; the other times scale with it)
+// The installation (templates/screen.html, static/screen.css): closed chains only, one at a time,
+// as a chute going down. An open chain is never played: its images belong to whoever is given them.
+// Options: /screen?seconds=8  (how long each image is held; the other holds scale with it)
 //          &chain=<id>         (only one chain)
 //          &debug=1            (the timeline in the console; nothing on screen)
 //
-// One step, the words as the event:
-//   1. the image before is held (SECONDS)
-//   2. it fades to loss (MOTION.leave on the leave curve) and has gone before anything else comes
-//   3. the words that made the next image stand alone (reading time: wordsHoldMs)
-//   4. the next image comes up (slower than the words go) while the words fade out over it, so the
-//      words have gone before the image has settled
-//   5. the new image is held (back to 1)
-// The seed comes first, with no words: nobody described it ("seed" in the corner line).
-// Every step is played with its words; nothing is skipped or summarised. Between chains: the last image fades to loss, then black, then a seed.
-// Every image is loaded and decoded before its step starts: no frame shows a missing image.
-// Reduced motion: the same order and holds, with cuts instead of fades.
+// A chain is laid out like the chutes on /chains, larger: one step = one unit down, a branch in its
+// own lane to the right of where it forks. The view stops on:
+//   the seed image (none if the seed is private)
+//   then for every step, depth first: the words, with the image they describe above them, held for
+//   their reading time; then the image those words made, held (?seconds)
+//   at the end of a branch, the view travels back up to the fork and down the next branch.
+// Every move goes from rest to rest along the line (one curve, --move in screen.css). Between chains
+// the track goes dark and the next chain is put in place. Newly closed chains are played first.
+// Every image is loaded and decoded before the view travels to it.
 const params = new URLSearchParams(location.search);
 const SECONDS = Number(params.get("seconds")) || 8;
 const ONLY = params.get("chain");
 const DEBUG = params.get("debug") === "1";
-const SCALE = SECONDS / 8;                         // the other holds scale with ?seconds
+const SCALE = SECONDS / 8;
+const RM = REDUCED_MOTION;
 
-// How long the words stand alone before the image made from them arrives: reading time,
-// about 0.25 s a word, at least 3 s, at most 14 s, scaled by ?seconds (8 is the default).
-const WORD_SECONDS = 0.25, WORDS_MIN = 3, WORDS_MAX = 14;
+// Every address this page reads goes through these two, so a static export can map them.
+const getJSON = (path) => api(path);
+const asset = (path) => withToken(path);
+
+// Reading time for the words: about 0.25 s a word, 3 to 14 s, scaled by ?seconds.
 function wordsHoldMs(text) {
   const n = (text || "").trim().split(/\s+/).filter(Boolean).length;
-  const s = Math.min(WORDS_MAX, Math.max(WORDS_MIN, n * WORD_SECONDS));
-  return s * SCALE * 1000;
+  return Math.min(14, Math.max(3, n * 0.25)) * SCALE * 1000;
 }
-const RM = REDUCED_MOTION;
 const T = {
-  leave: RM ? 0 : MOTION.leave * 1000,           // an image fades to loss
-  gap: RM ? 400 : 250,                           // black after the loss, before the words (RM: the cut needs a beat)
-  wordsIn: RM ? 0 : MOTION.arrive * 1000,        // the words come up
-  imageIn: RM ? 0 : MOTION.arrive * 1.5 * 1000,  // the new image comes up...
-  wordsOut: RM ? 0 : MOTION.hand * 1000,         // ...while the words go, faster: gone before it settles
-  black: 2500,                                   // between two chains: a pause, not scaled by ?seconds
-  seed: SECONDS * 1000,                          // the seed is held like any image
+  move: RM ? 0 : 1400,   // screen.css --move
+  back: 1600,            // held on the fork before going down the next branch
+  dark: 2500,            // between two chains
   hold: SECONDS * 1000,
+  gone: 3000 * SCALE,    // a step taken down: its place, briefly
 };
+const gone = (n, what) => Array.isArray(n.redacted) && n.redacted.includes(what);
 
-// ---------------------------------------------------------------- timeline (?debug=1)
 const t0 = performance.now();
 function log(event, extra = {}) {
   if (!DEBUG) return;
@@ -48,136 +45,133 @@ function log(event, extra = {}) {
   console.log(`[screen] ${t}s ${event}`, extra);
   (window.__screenTimeline ||= []).push({ t: +t, event, ...extra });
 }
-
-// ---------------------------------------------------------------- the stage
-const img = document.getElementById("s-img");
-const prompt = document.getElementById("s-prompt");
-const label = document.getElementById("s-label");
-const where = document.getElementById("s-where");
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-// Opacity is driven here (inline), not by the .fade classes of the template, which only set the
-// first state (nothing shown). Under reduced motion style.css turns the transitions off: cuts.
-function fadeTo(node, opacity, ms, curve) {
-  node.style.transition = ms ? `opacity ${ms}ms ${curve}` : "none";
-  node.style.opacity = String(opacity);
-}
-const CROSS = `cubic-bezier(${MOTION.ease.cross.join(",")})`;
-const LEAVE = `cubic-bezier(${MOTION.ease.leave.join(",")})`;
-img.classList.remove("fade"); prompt.classList.remove("fade");
-fadeTo(img, 0, 0); fadeTo(prompt, 0, 0);
-let imageShown = false;
+const track = document.getElementById("track");
 
-function corner(lab, title) { label.textContent = lab; where.textContent = title || ""; }
+// ---------------------------------------------------------------- layout, in px of this screen
+function units() {
+  const vw = innerWidth / 100, vh = innerHeight / 100;
+  if (innerHeight > innerWidth)   // a standing screen (9:16): wider images, a taller place for the words
+    return { lane: 112 * vw, imgW: 80 * vw, imgH: 42 * vh, wordsH: 36 * vh, lineX: -5 * vw, step: 36 * vh + 42 * vh };
+  return { lane: 112 * vw, imgW: 46 * vw, imgH: 54 * vh, wordsH: 30 * vh, lineX: -2.4 * vw, step: 30 * vh + 54 * vh };
+}
+// The words fill their place: set by word count from the screen's long side, then made smaller
+// until they fit the box (up to 1000 characters). Sizes in px of this screen.
+function fitWords(box, text) {
+  const p = box.firstElementChild, L = Math.max(innerWidth, innerHeight);
+  const w = text.trim().split(/\s+/).length;
+  let size = Math.min(64, L * (w > 90 ? 0.0135 : w > 45 ? 0.017 : 0.021));
+  p.style.fontSize = `${size}px`;
+  while (size > 12 && (p.scrollHeight > box.clientHeight || p.scrollWidth > box.clientWidth)) { size -= 1; p.style.fontSize = `${size}px`; }
+}
+function lanes(nodes) {
+  const kids = {}, lane = new Map();
+  for (const n of nodes) (kids[n.parent] ||= []).push(n);
+  for (const k in kids) kids[k].sort((a, b) => a.created_at - b.created_at);
+  const root = nodes.find((n) => !n.parent || !nodes.some((m) => m.id === n.parent));
+  let next = 0;
+  const order = [];
+  const walk = (n, l) => { lane.set(n.id, l); order.push(n); (kids[n.id] || []).forEach((k, i) => walk(k, i ? ++next : l)); };
+  if (root) walk(root, 0);
+  return { kids, lane, order, root };
+}
+const put = (cls, css, html = "") => { const d = document.createElement("div"); d.className = cls; d.style.cssText = css; d.innerHTML = html; return d; };
+const esc = (t) => String(t).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 
-// Load and decode an image before it is needed. Resolves to the url, or null if it failed.
-async function preload(url) {
-  const p = new Image();
-  p.src = url;
-  try { await p.decode(); return url; } catch { return null; }
-}
-// Put a decoded image in the stage <img> (while it is invisible).
-async function place(url) {
-  img.src = url;
-  try { await img.decode(); } catch { /* shown as soon as it is there */ }
-}
-
-async function loseImage() {
-  if (!imageShown) return;
-  log("image leaves");
-  fadeTo(img, 0, T.leave, LEAVE);
-  await sleep(T.leave);
-  imageShown = false;
-}
-async function showImage(url, ms = T.imageIn) {
-  await place(url);
-  fadeTo(img, 1, ms, CROSS);
-  imageShown = true;
-}
-
-// ---------------------------------------------------------------- chains
-function newestPath(chain) {
-  // Follow the branch whose end is newest, so the screen shows what is happening now.
-  const kids = childrenMap(chain.nodes);
-  const newestBelow = {};
-  const visit = (n) => {
-    let t = n.created_at;
-    for (const c of kids[n.id] || []) t = Math.max(t, visit(c));
-    return (newestBelow[n.id] = t);
-  };
-  const seed = chain.nodes.find((n) => n.id === chain.seed);
-  if (!seed) return [];
-  visit(seed);
-  const path = [seed];
-  let cur = seed;
-  while ((kids[cur.id] || []).length) {
-    cur = kids[cur.id].reduce((a, b) => (newestBelow[b.id] > newestBelow[a.id] ? b : a));
-    path.push(cur);
+// Build one chain's track; returns the stops in playing order.
+function build(chain) {
+  const u = units(), L = lanes(chain.nodes);
+  track.textContent = "";
+  const X = (n) => L.lane.get(n.id) * u.lane, imgY = (n) => n.depth * u.step + u.wordsH, wordsY = (n) => n.depth * u.step;
+  const byId = new Map(chain.nodes.map((n) => [n.id, n]));
+  for (const n of chain.nodes) {
+    const p = byId.get(n.parent);
+    if (p) {   // the line: from the middle of the parent image down to the middle of this one
+      if (X(p) !== X(n)) track.append(put("seg", `left:${X(p) + u.lineX}px;top:${imgY(p) + u.imgH / 2}px;width:${X(n) - X(p) + 2}px;height:2px`));
+      track.append(put("seg", `left:${X(n) + u.lineX}px;top:${imgY(p) + u.imgH / 2}px;width:2px;height:${u.step}px`));
+    }
+    if (n.url) track.append(put("pic", `left:${X(n)}px;top:${imgY(n)}px;width:${u.imgW}px;height:${u.imgH}px`, `<img alt="" src="${esc(asset(n.url))}">`));
+    else if (gone(n, "image")) track.append(put("pic gone", `left:${X(n)}px;top:${imgY(n)}px;width:${u.imgW}px;height:${u.imgH}px`, "Image taken down."));
+    else track.append(put("hush", `left:${X(n) + u.lineX - 8}px;top:${imgY(n) + u.imgH / 2 - 9}px`));
+    if (n.prompt) {
+      const box = put("words", `left:${X(n)}px;top:${wordsY(n)}px;width:${u.imgW}px;height:${u.wordsH}px`, `<p>${esc(n.prompt)}</p>`);
+      track.append(box);
+      fitWords(box, n.prompt);
+    } else if (gone(n, "text")) track.append(put("words gone", `left:${X(n)}px;top:${wordsY(n)}px;width:${u.imgW}px;height:${u.wordsH}px`, "<p>Words taken down.</p>"));
+    if (!(L.kids[n.id] || []).length) {   // how this end stopped
+      const cut = chain.closed_by === "days";
+      track.append(put(`end${cut ? " cut" : ""}`, cut
+        ? `left:${X(n) + u.lineX - 8}px;top:${imgY(n) + u.imgH / 2 + 24}px;width:18px;height:18px`
+        : `left:${X(n) + u.lineX - 9}px;top:${imgY(n) + u.imgH / 2 + 24}px;width:20px;height:2px`));
+    }
   }
-  return path;
-}
-
-async function playChain(chain, path) {
-  const url = (n) => withToken(n.url);
-  const total = path.length - 1;  // steps after the seed
-  log("chain", { chain: chain.title, steps: total });
-
-  // the seed: no words; nobody described it. A private seed is not shown: the chain starts at step 1.
-  const seedUrl = path[0].private || !path[0].url ? null : await preload(url(path[0]));
-  if (seedUrl) {
-    corner("seed", chain.title);
-    log("seed", { node: path[0].id });
-    await showImage(seedUrl);
-    await sleep(T.seed);
+  // the stops: centre of the view on (x, y)
+  const stops = [], cx = (n) => X(n) + u.imgW / 2;
+  let prev = null;
+  for (const n of L.order) {
+    if (prev && n.parent !== prev.id) {   // a new branch: back up to the fork first
+      const f = byId.get(n.parent);
+      stops.push({ kind: "fork", x: cx(f), y: imgY(f) + u.imgH / 2, hold: T.back, node: f });
+    }
+    // a part taken down keeps its stop, held briefly: the chain went on from it
+    if (n.prompt) stops.push({ kind: "words", x: cx(n), y: wordsY(n) + u.wordsH / 2, hold: wordsHoldMs(n.prompt), node: n });
+    else if (gone(n, "text")) stops.push({ kind: "words gone", x: cx(n), y: wordsY(n) + u.wordsH / 2, hold: T.gone, node: n });
+    if (n.url) stops.push({ kind: "image", x: cx(n), y: imgY(n) + u.imgH / 2, hold: T.hold, node: n, url: asset(n.url) });
+    else if (gone(n, "image")) stops.push({ kind: "image gone", x: cx(n), y: imgY(n) + u.imgH / 2, hold: T.gone, node: n });
+    prev = n;
   }
+  return stops;
+}
+function look(x, y) { track.style.transform = `translate(${Math.round(innerWidth / 2 - x)}px, ${Math.round(innerHeight / 2 - y)}px)`; }
+async function ready(url) { const p = new Image(); p.src = url; try { await p.decode(); } catch { /* shown when it comes */ } }
 
-  for (let i = 1; i < path.length; i++) {
-    await playStep(chain, path[i], total, url(path[i]));
+// ---------------------------------------------------------------- playing
+function when(c) {
+  const t = c.closed_at || c.updated_at || c.created_at;
+  const d = new Date(t * 1000).toLocaleDateString("en-GB", { day: "numeric", month: "long" });
+  return c.closed_by === "days" ? `cut on ${d}` : `closed ${d}`;
+}
+async function play(chain) {
+  track.classList.add("cut", "away");
+  await sleep(RM ? 0 : 800);
+  const stops = build(chain);
+  if (!stops.length) return;
+  await Promise.all(stops.filter((s) => s.url).slice(0, 2).map((s) => ready(s.url)));
+  look(stops[0].x, stops[0].y);
+  document.getElementById("s-title").textContent = chain.title || "";
+  document.getElementById("s-when").textContent = when(chain);
+  void track.offsetWidth;
+  track.classList.remove("away");
+  log("chain", { chain: chain.title, stops: stops.length });
+  await sleep(RM ? 0 : 800);
+  track.classList.remove("cut");
+  for (let i = 0; i < stops.length; i++) {
+    const s = stops[i];
+    if (i) { if (s.url) await ready(s.url); look(s.x, s.y); log(`to ${s.kind}`, { depth: s.node.depth }); await sleep(T.move); }
+    const next = stops.slice(i + 1).find((x) => x.url);
+    if (next) ready(next.url);   // decode the next image while this one is held
+    await sleep(s.hold);
   }
 }
 
-async function playStep(chain, n, total, src) {
-  const ready = await preload(src);        // 0. the next image is there before the step starts
-  if (!ready) { log("skip: image failed", { node: n.id }); return; }
-  await loseImage();                         // 2. the image before fades to loss, and has gone
-  await sleep(T.gap);
-  const text = (n.prompt || "").trim();
-  corner(`step ${n.depth} of ${total}`, chain.title);
-  prompt.textContent = text;
-  prompt.classList.toggle("long", text.split(/\s+/).filter(Boolean).length > 60);  // one step smaller
-  const hold = wordsHoldMs(text);
-  log("words", { step: n.depth, words: text.split(/\s+/).filter(Boolean).length, holdMs: Math.round(hold) });
-  fadeTo(prompt, 1, T.wordsIn, CROSS);      // 3. the words stand alone
-  await sleep(hold);
-  log("image arrives", { step: n.depth });
-  await place(ready);                        // 4. the image comes up while the words go
-  fadeTo(prompt, 0, T.wordsOut, CROSS);
-  fadeTo(img, 1, T.imageIn, CROSS);
-  imageShown = true;
-  await sleep(T.imageIn);
-  log("hold", { step: n.depth, ms: T.hold });
-  await sleep(T.hold);                       // 5. held
-}
-
-async function archive() {
+async function closedChains() {
   try {
-    const { chains } = await api("/api/archive");
-    return chains.filter((c) => !c.shape && (!ONLY || c.id === ONLY))   // open chains: shape only, nothing to play
-      .map((c) => ({ chain: c, path: newestPath(c) }))
-      .filter((x) => x.path.length >= 2);  // nothing to show yet beyond the seed
-  } catch { return null; }  // server unreachable: try again shortly
+    const { chains } = await getJSON("/api/archive");
+    return chains.filter((c) => !c.shape && c.status === "closed" && (!ONLY || c.id === ONLY))
+      .sort((a, b) => (b.closed_at || b.updated_at || 0) - (a.closed_at || a.updated_at || 0));   // newest closed first
+  } catch { return null; }   // server unreachable: try again shortly
 }
 
 (async function loop() {
   for (;;) {
-    const list = await archive();
-    if (!list || !list.length) { log("nothing to show; waiting"); await sleep(10_000); continue; }
-    for (const { chain, path } of list) {
-      await playChain(chain, path);
-      // between chains: the last image fades to loss, then black
-      await loseImage();
-      corner("", "");
-      log("black", { ms: Math.round(T.black) });
-      await sleep(T.black);
+    const list = await closedChains();
+    if (!list || !list.length) { log("nothing closed yet; waiting"); await sleep(10_000); continue; }
+    for (const c of list) {
+      await play(c);
+      track.classList.add("away");
+      document.getElementById("s-title").textContent = ""; document.getElementById("s-when").textContent = "";
+      log("dark", { ms: T.dark });
+      await sleep(T.dark);
     }
   }
 })();
