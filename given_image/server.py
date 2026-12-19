@@ -325,14 +325,15 @@ def api_generate():
     earlier = store.drafts_for(pid, x)
     if earlier and earlier[-1].get("prompt"):
         prompt = earlier[-1]["prompt"]
-    if x["drafts"] >= store.max_drafts:
-        abort(429, f"You have used all {store.max_drafts} generations for this image. "
-                   "Submit one of your drafts.")
-    store.touch(pid, count_draft=True)
+    # counted before generating (so parallel requests cannot pass the cap), given back on failure
+    if not store.take_draft(pid):
+        abort(429, f"You have used all {store.max_drafts} images for this one. "
+                   "Choose one of them and pass it on.")
     try:
         png = generator.generate(prompt, aspect)
     except Exception as e:
         print(f"[generate] failed: {e}")
+        store.refund_draft(pid)
         abort(502, str(e))
     try:
         given_png = store.node_image(x["chain"], x["node"]).read_bytes()

@@ -193,6 +193,7 @@ function render(next, { arrived = false } = {}) {
     given.onload = () => { fitTo("gs", given); given.classList.add("ready"); };
     given.src = givenUrl;
     made.className = ""; made.removeAttribute("src"); chosen = null;
+    $("tries").textContent = ""; $("score").hidden = true;   // the old image's tries are not this one's
     prompt.value = "";
   }
   const all = drafts();
@@ -243,6 +244,23 @@ function poll() {
 }
 
 // ------------------------------------------------------------------ the acts
+// After a failed make or pass: ask the server what this person holds now. If the image moved on
+// (lease ran out, chain closed, step hidden), show what they hold instead of repeating the error.
+async function recover(e, stay) {
+  let next = null;
+  try { next = await api("/api/given"); } catch { /* offline: keep the page as it is */ }
+  if (next && (!next.given || next.given.url !== givenUrl)) {
+    store.del(WORDS_KEY());
+    render(next);
+    setStatus("This image is no longer yours to pass on: it has gone to someone else or its chain was closed." +
+      (next.given ? " Here is another one." : ""), true);
+    return;
+  }
+  if (next) data = next;   // fresh count of images left (a failed one is given back)
+  stay();
+  setStatus(e.message, true);
+}
+
 async function make() {
   const words = (lockedWords() ?? prompt.value).trim();
   if (!words || busy) return;
@@ -268,8 +286,7 @@ async function make() {
     store.del(MAKING_KEY);
     busy = false;
     cancelAnimationFrame(raf);
-    if (n) { setBeat("seeing"); showDraft(chosen, { animate: false }); } else setBeat("telling");
-    setStatus(e.message, true);
+    await recover(e, () => { if (n) { setBeat("seeing"); showDraft(chosen, { animate: false }); } else setBeat("telling"); });
   }
 }
 function tryAgain() { make(); }
@@ -289,8 +306,7 @@ async function passOn() {
     setTimeout(() => { const b = $("btn-another"); if (b) b.focus({ preventScroll: true }); }, 60);
   } catch (e) {
     busy = false;
-    setBeat("seeing"); showDraft(d ? d.id : chosen, { animate: true });
-    setStatus(e.message, true);
+    await recover(e, () => { setBeat("seeing"); showDraft(d ? d.id : chosen, { animate: true }); });
   }
 }
 

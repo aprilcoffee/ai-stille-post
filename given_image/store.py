@@ -362,7 +362,7 @@ class Store:
             self._put_assignment(db, pid, x)
             return x
 
-    def touch(self, pid: str, count_draft: bool = False) -> dict | None:
+    def touch(self, pid: str) -> dict | None:
         """Extend the lease while the participant is working."""
         with self.tx() as db:
             r = db.execute("SELECT * FROM assignments WHERE participant = ? AND expires > ?",
@@ -371,10 +371,28 @@ class Store:
                 return None
             x = self._assignment(r)
             x["expires"] = now() + self.lease_seconds
-            if count_draft:
-                x["drafts"] += 1
             self._put_assignment(db, pid, x)
             return x
+
+    def take_draft(self, pid: str) -> dict | None:
+        """Count one generation before it is made; None if no lease or none left.
+        Check and count in one transaction, so parallel requests cannot pass the cap together."""
+        with self.tx() as db:
+            r = db.execute("SELECT * FROM assignments WHERE participant = ? AND expires > ?",
+                           (pid, now())).fetchone()
+            if not r or r["drafts"] >= self.max_drafts:
+                return None
+            x = self._assignment(r)
+            x["drafts"] += 1
+            x["expires"] = now() + self.lease_seconds
+            self._put_assignment(db, pid, x)
+            return x
+
+    def refund_draft(self, pid: str) -> None:
+        """Give back a generation counted by take_draft that did not produce an image."""
+        with self.tx() as db:
+            db.execute("UPDATE assignments SET drafts = drafts - 1 WHERE participant = ? AND drafts > 0",
+                       (pid,))
 
     # ----------------------------------------------------------------- drafts
     def draft_image(self, pid: str, did: str) -> Path:
