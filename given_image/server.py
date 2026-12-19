@@ -273,7 +273,7 @@ def img_node(cid, nid):
 
 
 THUMB_WIDTHS = (96,)
-JPEG_WIDTHS = (480, 960, 1440)
+JPEG_WIDTHS = (160, 320, 480, 960, 1440)   # 160, 320: the map in chains.js
 
 
 def _jpeg(cid: str, nid: str, src: Path, w: int) -> Path:
