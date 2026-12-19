@@ -77,7 +77,8 @@ class ArchiveIndex:
         c.private = bool(raw.get("seed_private"))
         c.nodes = {nid: {"id": nid, "parent": n.get("parent"), "depth": n.get("depth", 0),
                          "prompt": n.get("prompt"), "created_at": n.get("created_at", 0),
-                         "scores": n.get("scores")}
+                         "scores": n.get("scores"),
+                         "redacted": [k for k in ("text", "image") if n.get(f"redact_{k}")]}
                    for nid, n in vis.items()}
         c.kids = {nid: [] for nid in c.nodes}
         for n in sorted(c.nodes.values(), key=lambda n: n["created_at"]):
@@ -117,12 +118,20 @@ class ArchiveIndex:
         w, h = self.sizes.get((c.id, nid), (1344, 768))
         kids = c.kids[nid]
         par = n["parent"]
-        return {"id": nid, "depth": n["depth"], "prompt": n["prompt"],
-                "url": f"/img/{c.id}/{nid}.png", "w": w, "h": h, "created_at": n["created_at"],
-                "score": self.score(n),
-                "fork": len(kids), "end": not kids,
-                "paths": len(c.kids[par]) if par in c.kids else 1,
-                "being_described": (not kids) and (c.id, nid) in live}
+        it = {"id": nid, "depth": n["depth"], "prompt": n["prompt"],
+              "url": f"/img/{c.id}/{nid}.png", "w": w, "h": h, "created_at": n["created_at"],
+              "score": self.score(n),
+              "fork": len(kids), "end": not kids,
+              "paths": len(c.kids[par]) if par in c.kids else 1,
+              "being_described": (not kids) and (c.id, nid) in live}
+        red = n["redacted"]
+        if red:   # taken down: the step stays in the chain, without what was taken down or any score
+            it.update(redacted=red, score=None)
+            if "text" in red:
+                it["prompt"] = None
+            if "image" in red:
+                it["url"] = None
+        return it
 
     @staticmethod
     def score(n: dict) -> float | None:

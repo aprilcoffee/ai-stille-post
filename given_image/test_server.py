@@ -5,7 +5,8 @@ import tempfile
 
 # before server is imported: it reads these at import time
 os.environ.update(DATA_DIR=tempfile.mkdtemp(), GENERATOR="fake", SCORER="off", ADMIN_TOKEN="secret",
-                  DEMO="0", ARCHIVE_PUBLIC="1", MAX_DEPTH="2", MAX_CHAIN_DAYS="0", DAILY_GENERATIONS="0")
+                  DEMO="0", ARCHIVE_PUBLIC="1", MAX_DEPTH="2", MAX_CHAIN_DAYS="0", DAILY_GENERATIONS="0",
+                  GENERATIONS_PER_IP_HOUR="0", TRUSTED_PROXIES="1")
 
 import server  # noqa: E402
 
@@ -120,6 +121,79 @@ def test_exports_are_admin_only():
     r.close()
 
 
+TAKEN_DOWN = "zebracrossingwords"   # must never reach anything public
+
+
+def test_taking_down_one_step_keeps_the_chain():
+    adm = {"X-Admin-Token": "secret"}
+    server.store.close_all()   # earlier tests' chains: only this one is given out
+    cid = server.store.create_chain("d", SEED)["id"]
+    p1, p2, stranger = client(), client(), client()
+    pass_on(p1, f"the words {TAKEN_DOWN}")
+    step1 = [n for n in server.store.load_chain(cid)["nodes"].values() if n["depth"] == 1][0]["id"]
+    r = stranger.post(f"/api/admin/nodes/{cid}/{step1}", json={"redact_text": True, "redact_image": True},
+                      headers=adm)
+    assert r.status_code == 200
+    assert p2.get("/api/given").get_json()["given"] is None   # its only end: a taken-down image is not given
+    # undo the image, give step 1 on, close the chain (MAX_DEPTH=2), take the image down again
+    stranger.post(f"/api/admin/nodes/{cid}/{step1}", json={"redact_image": False}, headers=adm)
+    server.store.clear_assignments()
+    pass_on(p2, "the next words")
+    stranger.post(f"/api/admin/nodes/{cid}/{step1}", json={"redact_image": True}, headers=adm)
+    assert server.store.load_chain(cid)["status"] == "closed"
+    server.archive_ix.checked, server.atlas.payload = 0, None
+
+    arch = [c for c in stranger.get("/api/archive").get_json()["chains"] if c["id"] == cid][0]
+    n1 = [n for n in arch["nodes"] if n["id"] == step1][0]
+    n2 = [n for n in arch["nodes"] if n["depth"] == 2][0]
+    assert n1["redacted"] == ["text", "image"] and n1["prompt"] is n1["url"] is n1["scores"] is None
+    assert n2["prompt"] == "the next words" and n2["url"]          # what came after stays public
+    one = stranger.get(f"/api/map/chain/{cid}").get_json()
+    assert [it["depth"] for it in one["items"]] == [0, 1, 2]
+    m = [c for c in stranger.get("/api/map").get_json()["chains"] if c["id"] == cid][0]
+    assert [n[3:] for n in m["nodes"] if n[0] == step1] == [[None] * 6]
+    assert stranger.get(f"/img/{cid}/{step1}.png").status_code == 404
+    assert stranger.get(f"/img/{cid}/{step1}.png", headers=adm).status_code == 200
+    for path in ("/api/archive", "/api/map", f"/api/map/chain/{cid}"):
+        assert TAKEN_DOWN not in stranger.get(path).get_data(as_text=True)
+    # admin and research keep the words
+    assert TAKEN_DOWN in stranger.get("/api/archive", headers=adm).get_data(as_text=True)
+    csv_text = stranger.get("/api/admin/export.csv", headers=adm).get_data(as_text=True)
+    assert TAKEN_DOWN in csv_text and "text image" in csv_text
+
+
+def test_hiding_needs_the_key_and_a_seed_is_never_hidden():
+    adm = {"X-Admin-Token": "secret"}
+    chain = server.store.create_chain("e", SEED)
+    c = client()
+    assert c.post(f"/api/admin/nodes/{chain['id']}/{chain['seed']}", json={"redact_image": True},
+                  headers=adm).status_code == 200                 # a seed's image can be taken down
+    assert c.post(f"/api/admin/nodes/{chain['id']}/{chain['seed']}", json={"hidden": True},
+                  headers=adm).status_code == 400
+    assert server.store.load_chain(chain["id"])["nodes"][chain["seed"]]["redact_image"]
+    c.post(f"/api/admin/nodes/{chain['id']}/{chain['seed']}", json={"redact_image": False}, headers=adm)
+
+
+def test_generations_per_ip():
+    server.GENERATIONS_PER_IP_HOUR = 2
+    try:
+        server.store.create_chain("f", SEED)
+        here, there = {"X-Forwarded-For": "203.0.113.7"}, {"X-Forwarded-For": "198.51.100.9"}
+        a, b = client(), client()
+        assert a.get("/api/given").get_json()["given"] and b.get("/api/given").get_json()["given"]
+        for _ in range(2):
+            assert a.post("/api/generate", json={"prompt": "w"}, headers=here).status_code == 200
+        r = a.post("/api/generate", json={"prompt": "w"}, headers=here)
+        assert r.status_code == 429 and r.get_json()["limit"] == "ip"
+        r = b.post("/api/generate", json={"prompt": "w"}, headers=here)       # another person, same place
+        assert r.status_code == 429
+        assert b.post("/api/generate", json={"prompt": "w"}, headers=there).status_code == 200
+        assert "203.0.113.7" not in str(server.store.db.execute("SELECT * FROM hits").fetchall())
+    finally:
+        server.GENERATIONS_PER_IP_HOUR = 0
+        server.store.clear_assignments()
+
+
 def test_archive_phase():
     server.ARCHIVE_PHASE = True
     try:
@@ -163,5 +237,7 @@ def test_close_all_then_static_copy(tmp_path):   # last: it closes every chain
     assert jpgs == {f"{cid}/{nid}-{w}.jpg" for cid, nid in public for w in server.STATIC_WIDTHS}
     meta = json.loads((out / "static.json").read_text(encoding="utf-8"))
     assert meta["images"] == len(public) and not (out / "drafts").exists()
+    for f in out.rglob("*.json"):
+        assert TAKEN_DOWN not in f.read_text(encoding="utf-8")
     with pytest.raises(RuntimeError, match="not empty"):
         server.export_static(out)

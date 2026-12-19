@@ -64,7 +64,9 @@ class Atlas:
         chains = self._public()
         model = self.model_name()
         emb = self.store.embeddings(model) if model else {}
-        img_ids = [nid for c, ids in chains if c.status == "closed" for nid in ids if (nid, "image") in emb]
+        img_ids = [nid for c, ids in chains if c.status == "closed" for nid in ids
+                   if (nid, "image") in emb and "image" not in c.nodes[nid]["redacted"]]
+        no_text = {nid for c, _ in chains for nid in c.nodes if "text" in c.nodes[nid]["redacted"]}
         measured = len(img_ids) >= 4
         pos, tpos = {}, {}
         if measured:
@@ -75,7 +77,7 @@ class Atlas:
             P = (X - mean) @ axes
             scale = float(np.percentile(np.abs(P), 98)) or 1.0
             pos = {n: P[i] / scale for i, n in enumerate(img_ids)}
-            txt_ids = [n for n in img_ids if (n, "text") in emb]
+            txt_ids = [n for n in img_ids if (n, "text") in emb and n not in no_text]
             if txt_ids:
                 T = np.stack([np.frombuffer(emb[(n, "text")], dtype="<f4") for n in txt_ids]).astype(np.float64)
                 Q = (T - T.mean(axis=0)) @ axes
@@ -92,19 +94,21 @@ class Atlas:
                 r, th = math.sqrt(1 - yv * yv), i * 2.39996
                 d = np.array([r * math.cos(th), yv, r * math.sin(th)])
                 for nid in ids:
-                    pos[nid] = d * (.15 + .85 * min(c.nodes[nid]["depth"], 60) / 60)
+                    if "image" not in c.nodes[nid]["redacted"]:
+                        pos[nid] = d * (.15 + .85 * min(c.nodes[nid]["depth"], 60) / 60)
 
         out = []
         for c, ids in chains:
             shape = c.status != "closed"
-            here = ids if shape else [n for n in ids if n in pos]
+            # a step whose image was taken down stays in its chain, with no place (null)
+            here = ids if shape else [n for n in ids if n in pos or "image" in c.nodes[n]["redacted"]]
             if not here:
                 continue
             index = {n: i for i, n in enumerate(here)}
             nodes = []
             for nid in here:
                 n = c.nodes[nid]
-                if shape:   # where it is in the tree, never where the model places it
+                if shape or nid not in pos:   # where it is in the tree, never where the model places it
                     nodes.append([nid, n["depth"], index.get(n["parent"], -1), *(None,) * 6])
                     continue
                 x, y, z = (round(float(v), 4) for v in pos[nid])

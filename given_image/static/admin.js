@@ -1,4 +1,4 @@
-// Admin: start chains, release held images, close / reopen chains, hide steps.
+// Admin: start chains, release held images, close / reopen chains, take down words or images.
 // The chain list is drawn here (plain rows, small images); the public archive (/chains) is the
 // journey in chains.js and has no admin controls.
 let lastSig = "";
@@ -12,9 +12,18 @@ function adminChainRow(chain, n) {
     el("div", {},
       el("a", { href: withToken(`/chains/${chain.id}/${n.id}`), target: "_blank" },
         el("img", { src: withToken(`${n.url}?w=480`), loading: "lazy", alt: n.prompt || "Seed image" })),
-      n.kind === "seed" ? null : el("button", { class: "small quiet", type: "button", onclick: () => setHidden(chain, n, !n.hidden) },
-        n.hidden ? "Show" : "Hide")));
+      // take down one step's words or image; the chain goes on (the public sees the step without it)
+      n.prompt ? el("button", { class: "small quiet", type: "button", onclick: () => setNode(chain, n, { redact_text: !red(n, "text") }) },
+        red(n, "text") ? "Show words" : "Hide words") : null,
+      el("button", { class: "small quiet", type: "button", onclick: () => setNode(chain, n, { redact_image: !red(n, "image") }) },
+        red(n, "image") ? "Show image" : "Hide image"),
+      // the extreme case: this step and every step after it
+      n.kind === "seed" ? null : el("button", { class: "small quiet", type: "button", onclick: () => {
+        if (!n.hidden && !confirm("Hide this step and every step after it?")) return;
+        setNode(chain, n, { hidden: !n.hidden });
+      } }, n.hidden ? "Show all after" : "Hide all after")));
 }
+const red = (n, k) => (n.redacted || []).includes(k);
 
 function adminChain(chain) {
   chain._kids = childrenMap(chain.nodes);
@@ -55,8 +64,8 @@ function adminChainControls(chain) {
     } }, chain.seed_private ? "Show seed in archive" : "Keep seed private"));
 }
 
-async function setHidden(chain, n, hidden) {
-  await api(`/api/admin/nodes/${chain.id}/${n.id}`, { json: { hidden } });
+async function setNode(chain, n, change) {
+  await api(`/api/admin/nodes/${chain.id}/${n.id}`, { json: change });
   refresh();
 }
 

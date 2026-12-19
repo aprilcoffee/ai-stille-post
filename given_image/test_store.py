@@ -146,6 +146,27 @@ def test_chain_closes_after_its_days(tmp_path):
     assert c["status"] == "closed" and c["closed_by"] == "days"
 
 
+def test_a_taken_down_image_is_not_given(tmp_path):
+    s = Store(tmp_path)
+    chain = s.create_chain("t", png())
+    a = pass_on(s, "p1")
+    c = s.load_chain(chain["id"])
+    c["nodes"][a["id"]]["redact_text"] = True          # words only: the image can still go on
+    s.save_chain(c)
+    assert s.given_for("p2")["node"] == a["id"]
+    c["nodes"][a["id"]]["redact_image"] = True
+    s.save_chain(c)
+    assert s.given_for("p2") is None                   # held, but no longer valid: not given
+    assert s.given_for("p3") is None
+
+
+def test_hits(tmp_path):
+    s = Store(tmp_path)
+    assert s.hit("k", 2, 60) and s.hit("k", 2, 60) and not s.hit("k", 2, 60)
+    assert s.hit("other", 2, 60)
+    assert s.hit("k", 2, -1)                           # every earlier hit is out of the window
+
+
 if __name__ == "__main__":
     import tempfile
     from pathlib import Path

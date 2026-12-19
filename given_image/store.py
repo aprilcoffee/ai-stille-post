@@ -96,6 +96,12 @@ CREATE TABLE IF NOT EXISTS assignments (
   drafts INTEGER NOT NULL DEFAULT 0,
   skipped TEXT                                   -- JSON list of node ids
 );
+CREATE TABLE IF NOT EXISTS hits (                -- recent requests per key (a hashed IP), for rate limits
+  key TEXT NOT NULL,
+  at REAL NOT NULL
+);
+CREATE INDEX IF NOT EXISTS hits_key ON hits(key, at);
+CREATE INDEX IF NOT EXISTS hits_at ON hits(at);
 CREATE TABLE IF NOT EXISTS daily (               -- generations counted per day, for the site-wide cap
   day TEXT PRIMARY KEY,                          -- YYYY-MM-DD, server local time
   generations INTEGER NOT NULL DEFAULT 0
@@ -364,7 +370,8 @@ class Store:
     def _still_valid(self, x: dict) -> bool:
         chain = self.load_chain(x["chain"])
         return bool(chain and chain["status"] == "open"
-                    and x["node"] in self.visible_nodes(chain))
+                    and x["node"] in self.visible_nodes(chain)
+                    and not chain["nodes"][x["node"]].get("redact_image"))
 
     def given_for(self, pid: str, skip: bool = False) -> dict | None:
         """Return the participant's current assignment, creating one if needed.
@@ -397,8 +404,8 @@ class Store:
                 if chain["status"] != "open" or self._close_if_due(db, chain):
                     continue
                 for leaf in self.leaves(chain):
-                    if leaf.get("author") == pid or leaf["id"] in skipped:
-                        continue
+                    if leaf.get("author") == pid or leaf["id"] in skipped or leaf.get("redact_image"):
+                        continue   # a redacted image cannot be given: nobody may see it
                     if self.max_depth and leaf["depth"] >= self.max_depth:
                         continue   # this end is as deep as a chain goes
                     candidates.append((chain["id"], leaf))
@@ -472,6 +479,17 @@ class Store:
             # shortcut: a failure that crosses midnight is given back to the new day; one slot, rare
             db.execute("UPDATE daily SET generations = generations - 1 WHERE day = ? AND generations > 0",
                        (today(),))
+
+    def hit(self, key: str, limit: int, window: float) -> bool:
+        """Count one request for key; False (and not counted) if key already made limit requests
+        within the last window seconds. Older hits of every key are dropped on the way."""
+        with self.tx() as db:
+            db.execute("DELETE FROM hits WHERE at < ?", (now() - window,))
+            n = db.execute("SELECT COUNT(*) FROM hits WHERE key = ?", (key,)).fetchone()[0]
+            if n >= limit:
+                return False
+            db.execute("INSERT INTO hits VALUES (?, ?)", (key, now()))
+            return True
 
     def day_left(self) -> int | None:
         """Generations still free today on the whole site; None when there is no daily cap."""

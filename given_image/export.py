@@ -1,6 +1,7 @@
 """Exports of the archive, read straight from the store (no models, no web app needed).
 
-research.csv  one row per image made (draft), chosen or not, with the words, the machine's scores,
+research.csv  not public: the words are kept also where a step was taken down (node_redacted).
+              One row per image made (draft), chosen or not, with the words, the machine's scores,
               the models, and how long and how many tries it took. Participants are a keyed hash.
 bundle (zip)  everything, to keep: archive.db, chains/<id>/chain.json, every PNG (steps and drafts),
               research.csv. Written to disk entry by entry, never held in memory.
@@ -20,7 +21,7 @@ from pathlib import Path
 
 SIGLIP_TOKENS = 64   # SigLIP reads at most this many text tokens (embed_score.py)
 
-COLUMNS = ["chain", "chain_status", "draft", "given", "given_depth", "chosen", "node", "node_hidden",
+COLUMNS = ["chain", "chain_status", "draft", "given", "given_depth", "chosen", "node", "node_hidden", "node_redacted",
            "prompt", "words", "text_tokens", "siglip_truncated", "match", "similarity", "to_seed",
            "scores_fake", "drafts_made", "seconds_spent", "created_at", "generator", "scorer",
            "participant"]
@@ -44,6 +45,8 @@ def rows(store, key: str):
             "given": d["given"], "given_depth": given.get("depth"),
             "chosen": int(node is not None), "node": d.get("node"),
             "node_hidden": int(bool(node.get("hidden"))) if node else None,
+            # taken down in public ("text", "image", "text image"); the words stay here, for research
+            "node_redacted": " ".join(k for k in ("text", "image") if node.get(f"redact_{k}")) if node else None,
             "prompt": d.get("prompt"), "words": len((d.get("prompt") or "").split()),
             "text_tokens": tokens,
             "siglip_truncated": None if tokens is None else int(tokens > SIGLIP_TOKENS),

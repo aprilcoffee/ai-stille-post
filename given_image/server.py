@@ -21,6 +21,8 @@ Seed: python server.py add-seed [--private] path/to/image.jpg [more images...]
 """
 from __future__ import annotations
 
+import hashlib
+import hmac
 import io
 import json
 import os
@@ -36,6 +38,7 @@ from dotenv import load_dotenv
 from flask import (Flask, abort, jsonify, redirect, render_template, request,
                    send_file, session)
 from PIL import Image
+from werkzeug.middleware.proxy_fix import ProxyFix
 
 ROOT = Path(__file__).resolve().parent
 for env_path in (ROOT / ".env", ROOT.parent / ".env"):
@@ -59,6 +62,8 @@ ARCHIVE_PUBLIC = os.environ.get("ARCHIVE_PUBLIC", "1") not in ("0", "false", "of
 # PHASE=archive: the run is over. Nobody takes part; the archive is read only (admin may still hide
 # a step and export). Until the static copy (export-static) is online, this serves the same pages.
 ARCHIVE_PHASE = os.environ.get("PHASE", "running").lower() == "archive"
+GENERATIONS_PER_IP_HOUR = int(os.environ.get("GENERATIONS_PER_IP_HOUR", 20))   # 0: no limit
+TRUSTED_PROXIES = int(os.environ.get("TRUSTED_PROXIES", 0))   # proxies in front (Caddy, nginx): 1
 TAKING_PART = ("/api/given", "/api/skip", "/api/generate", "/api/submit")
 MAX_PROMPT_CHARS = 1000
 
@@ -106,6 +111,8 @@ def embed_pending(verbose: bool = False) -> int:
 
 app = Flask(__name__, static_folder="static", template_folder="templates")
 app.config["MAX_CONTENT_LENGTH"] = 25 * 1024 * 1024
+if TRUSTED_PROXIES:   # the client's address from X-Forwarded-For, as set by that many proxies
+    app.wsgi_app = ProxyFix(app.wsgi_app, x_for=TRUSTED_PROXIES, x_proto=TRUSTED_PROXIES)
 
 
 def _secret_key() -> str:
@@ -130,6 +137,12 @@ def participant() -> str:
         session["pid"] = secrets.token_hex(8)
         session.permanent = True
     return session["pid"]
+
+
+def ip_key() -> str:
+    """The client's address, keyed and hashed: the database never holds an IP."""
+    return hmac.new(app.secret_key.encode(), (request.remote_addr or "").encode(),
+                    hashlib.sha256).hexdigest()[:16]
 
 
 def is_admin() -> bool:
@@ -208,6 +221,15 @@ def public_node(chain: dict, n: dict, admin: bool) -> dict:
         out["private"] = True  # the seed is not shown in the archive or on /screen
         if not admin:
             out["url"] = None
+    red = [k for k in ("text", "image") if n.get(f"redact_{k}")]
+    if red:   # taken down: the step stays in the chain without it (admin still sees all)
+        out["redacted"] = red
+        if not admin:
+            out["scores"] = None
+            if "text" in red:
+                out["prompt"] = None
+            if "image" in red:
+                out["url"] = None
     if admin:
         out.update({k: n.get(k) for k in ("drafts_made", "seconds_spent", "author")})
     return out
@@ -308,6 +330,8 @@ def img_node(cid, nid):
             abort(404)   # a private seed is seen only by the person it was given to
     if nid not in store.visible_nodes(chain) and not admin:
         abort(404)
+    if chain["nodes"][nid].get("redact_image") and not admin:
+        abort(404)   # taken down, for everyone (also whoever was given it)
     path = store.node_image(cid, nid)
     w = request.args.get("w", type=int)
     if w in JPEG_WIDTHS:  # the journey: a JPEG copy, cached on disk (it never loads the full PNG)
@@ -389,6 +413,9 @@ def api_generate():
     earlier = store.drafts_for(pid, x)
     if earlier and earlier[-1].get("prompt"):
         prompt = earlier[-1]["prompt"]
+    if GENERATIONS_PER_IP_HOUR and not store.hit(ip_key(), GENERATIONS_PER_IP_HOUR, 3600):
+        return jsonify({"error": "Many images were made from here in the last hour. Please come back later.",
+                        "limit": "ip"}), 429
     # counted before generating (so parallel requests cannot pass a cap), given back on failure
     taken, why = store.take_draft(pid)
     if why == "day":
@@ -552,9 +579,14 @@ def api_admin_update_node(cid, nid):
     with store.lock:
         chain = store.load_chain(cid) or abort(404)
         node = chain["nodes"].get(nid) or abort(404)
-        if node["kind"] == "seed":
-            abort(400, "Close the chain instead of hiding its seed.")
-        node["hidden"] = bool(data.get("hidden"))
+        # take down the words or the image of one step; the chain goes on (only keys sent change)
+        for k in ("redact_text", "redact_image"):
+            if k in data:
+                node[k] = bool(data[k])
+        if "hidden" in data:   # the extreme case: this step and everything after it
+            if node["kind"] == "seed":
+                abort(400, "Close the chain instead of hiding its seed.")
+            node["hidden"] = bool(data["hidden"])
         store.save_chain(chain)
     return jsonify({"ok": True})
 

@@ -19,7 +19,7 @@ no groups: anyone can join at any time.
 | `/` | participants | The given image at the top of a red line, a place to write beside it. The words are written once: after the first image is made they are locked, and "try again" makes a new image from the same words. Each try appears under the given image with its SigLIP 2 resemblance; earlier tries stay as small prints to choose from. "Pass on" sends the chosen image into the chain. New images take the given image's format. |
 | `/chains` | public, linked from `/` | A map of the whole archive. Every image passed on is a point in 3D, placed by how the machine (SigLIP 2) sees it: images it finds alike are near each other, and each chain is a thin line from step to step, so how far a chain drifted is a distance you can see. Drag to turn, scroll or pinch to zoom. Click a point to read its chain beside the map, straight down: step number, the words, the image those words made, the machine's score. Open circles show where the machine places the words themselves. The address follows what you read (`/chains/<chain>/<step>`); the shuffle button opens a chain at random; `?drift=1` turns the map slowly by itself. |
 | `/screen` | installation | Full-screen slideshow: each chain from seed to newest end, image and description. `?seconds=8` sets the time per image, `?chain=<id>` shows one chain. |
-| `/admin` | you | Start chains from seed images, close/reopen chains, hide unwanted images, release held images, download the archive. |
+| `/admin` | you | Start chains from seed images, close/reopen chains, take down the words or the image of one step (the chain goes on; the public gets `prompt`/`url` null and `redacted`), hide a step with everything after it (the extreme case), release held images, download the archive. |
 
 ## How a chain moves
 
@@ -88,6 +88,8 @@ cache, or downloaded on first use). The terminal prints `[score] loaded ...`, or
 | `LEASE_MINUTES` | `30` | How long a given image is held for one participant. |
 | `MAX_DRAFTS` | `8` | Generations per participant per given image. |
 | `PHASE` | `running` | `archive` once the run is over (after `python server.py close-all`): `/` goes to `/chains`, taking part answers 410, the model is not loaded; admin can still hide a step and export. |
+| `GENERATIONS_PER_IP_HOUR` | `20` | Images one address may make in an hour (counted under a keyed hash, never the IP itself). Over it, `/api/generate` answers 429 with `limit: "ip"`. `0`: no limit. |
+| `TRUSTED_PROXIES` | `0` | How many proxies (Caddy, nginx) stand in front of the app; `1` behind one. Needed for the limit above, else every request comes from the proxy's address. Never set it higher than true: the address could then be faked. |
 | `MAX_DEPTH` | `12` | A chain grows this many steps: an end this deep is not given out, and the chain closes when every end has reached it. `0`: no limit. (Not decided yet.) |
 | `MAX_CHAIN_DAYS` | `30` | A chain closes this many days after it started, wherever its ends are, so a stalled end does not hold it open. `0`: no limit. (Not decided yet.) |
 | `BRANCH_ON_CONFLICT` | `1` | `0` = never split chains. |
