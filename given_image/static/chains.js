@@ -311,7 +311,7 @@
     let data;
     try { data = await fetch("/api/map").then((r) => r.ok ? r.json() : Promise.reject(new Error(r.status))); }
     catch { $("key").textContent = "The map could not be loaded."; return; }
-    chains = data.chains;
+    chains = data.chains.filter((ch) => !ch.shape);   // open chains come as shape only (no places); not drawn yet
     if (!chains.length) { $("key").textContent = "Nothing has been passed on yet."; return; }
     if (!data.measured) $("key").insertAdjacentHTML("beforeend", `<br><span class="warn">Not measured here: without the embedding model, chains are laid out by order and depth only.</span>`);
     chains.forEach((ch, c) => {

@@ -57,7 +57,8 @@ def test_day_cap_holds_across_people(tmp_path):
 
 def test_day_cap_holds_in_parallel(tmp_path):
     people = [f"p{i}" for i in range(10)]
-    s, _ = setup(tmp_path, max_drafts=8, daily=4, people=people)
+    s, _ = setup(tmp_path, max_drafts=8, people=people)   # images given before the cap is set:
+    s.daily_generations = 4                                # with it, new ones stop at 4 held
     with ThreadPoolExecutor(10) as ex:
         got = list(ex.map(lambda p: s.take_draft(p), people))
     assert sum(1 for x, _ in got if x) == 4
@@ -84,6 +85,44 @@ def test_failed_generation_is_given_back(tmp_path):
     s.refund_draft("p1")                              # never below zero
     assert s.assignments()["p1"]["drafts"] == 0 and s.generations_on(today()) == 0
     assert s.take_draft("p1")[0]                      # both caps have room again
+
+
+def pass_on(s, pid, words="words"):
+    x = s.given_for(pid)
+    assert x, f"{pid} was given nothing"
+    x, _ = s.take_draft(pid)
+    return s.submit(pid, s.save_draft(pid, x, png(), {"prompt": words}))[1]
+
+
+def test_chain_closes_when_every_end_is_deep_enough(tmp_path):
+    s = Store(tmp_path, max_depth=2)
+    chain = s.create_chain("t", png())
+    assert pass_on(s, "p1")["depth"] == 1
+    assert pass_on(s, "p2")["depth"] == 2
+    c = s.load_chain(chain["id"])
+    assert c["status"] == "closed" and c["closed_by"] == "depth"
+    assert s.given_for("p3") is None
+
+
+def test_an_end_at_max_depth_is_not_given(tmp_path):
+    s = Store(tmp_path, max_depth=2)
+    chain = s.create_chain("t", png())
+    s.given_for("p1"), s.given_for("p2")              # both given the seed: the chain branches
+    a, b = pass_on(s, "p1"), pass_on(s, "p2")
+    assert pass_on(s, "p3")["parent"] == a["id"]      # the older end first: now at depth 2
+    assert s.load_chain(chain["id"])["status"] == "open"   # b is still at depth 1
+    assert s.given_for("p4")["node"] == b["id"]       # the depth-2 end is not given out
+
+
+def test_chain_closes_after_its_days(tmp_path):
+    s = Store(tmp_path, max_chain_days=1)
+    chain = s.create_chain("t", png())
+    c = s.load_chain(chain["id"])
+    c["created_at"] -= 2 * 86400
+    s.save_chain(c)
+    assert s.given_for("p1") is None
+    c = s.load_chain(chain["id"])
+    assert c["status"] == "closed" and c["closed_by"] == "days"
 
 
 if __name__ == "__main__":

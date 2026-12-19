@@ -84,9 +84,11 @@ cache, or downloaded on first use). The terminal prints `[score] loaded ...`, or
 | `DATA_DIR` | `./data` | Where the database and the images are stored. |
 | `DEMO` | `0` | `1` serves the sample chains in `DEMO_DATA_DIR` instead of the archive, to try out layouts. The real archive is never touched; `/admin` says when demo data is on. |
 | `DEMO_DATA_DIR` | `./data-demo` | The sample data folder. Any data folder works here, including an old one of JSON files (it is imported on first start). |
-| `ARCHIVE_PUBLIC` | `1` | `0` hides `/chains` and `/screen` from the public (admin can still see them with the token). With `1`, participants can read earlier descriptions in `/chains` before writing their own. |
+| `ARCHIVE_PUBLIC` | `1` | `0` hides `/chains` and `/screen` from the public (admin can still see them with the token). With `1`, a closed chain is public whole (images, words, scores, its place on the map); an open chain only as its shape (steps, branches, times), so nobody reads the words before writing their own. Reopening a chain by hand closes it again if it is due. |
 | `LEASE_MINUTES` | `30` | How long a given image is held for one participant. |
 | `MAX_DRAFTS` | `8` | Generations per participant per given image. |
+| `MAX_DEPTH` | `12` | A chain grows this many steps: an end this deep is not given out, and the chain closes when every end has reached it. `0`: no limit. (Not decided yet.) |
+| `MAX_CHAIN_DAYS` | `30` | A chain closes this many days after it started, wherever its ends are, so a stalled end does not hold it open. `0`: no limit. (Not decided yet.) |
 | `BRANCH_ON_CONFLICT` | `1` | `0` = never split chains. |
 | `GENERATOR` | `stability` | `fake` for placeholder images. |
 | `FAKE_POOL` | — | With `GENERATOR=fake`: a folder of PNGs to return instead of placeholders (for demos). |

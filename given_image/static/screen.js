@@ -161,7 +161,7 @@ async function playStep(chain, n, total, src) {
 async function archive() {
   try {
     const { chains } = await api("/api/archive");
-    return chains.filter((c) => !ONLY || c.id === ONLY)
+    return chains.filter((c) => !c.shape && (!ONLY || c.id === ONLY))   // open chains: shape only, nothing to play
       .map((c) => ({ chain: c, path: newestPath(c) }))
       .filter((x) => x.path.length >= 2);  // nothing to show yet beyond the seed
   } catch { return null; }  // server unreachable: try again shortly

@@ -10,7 +10,10 @@ the gap between a step's words and its image is what the translation did.
 Without a model (SCORER=fake or off) nothing is measured; the map then lays chains out by order
 and depth only, and says so ("measured": false).
 
-Public means what the journey shows: no hidden steps, no hidden chains, never a private seed.
+Public means: no hidden steps, no hidden chains, never a private seed. A chain still open is given
+as its shape only (steps, parents, depths, times): no images, words, scores, or places on the map,
+since a place is the model's reading of the image and the words. Only closed chains are measured
+and projected, so an open chain does not move the axes either.
 """
 from __future__ import annotations
 
@@ -20,6 +23,8 @@ import time
 
 import numpy as np
 
+# what an open chain's step gives away: its place in the tree, and that someone is at it now
+SHAPE_ITEM = ("id", "parent", "depth", "created_at", "fork", "end", "paths", "branch", "being_described")
 REBUILD_EVERY = 20.0   # seconds: at most this often a changed archive is projected again
 
 
@@ -59,7 +64,7 @@ class Atlas:
         chains = self._public()
         model = self.model_name()
         emb = self.store.embeddings(model) if model else {}
-        img_ids = [nid for _, ids in chains for nid in ids if (nid, "image") in emb]
+        img_ids = [nid for c, ids in chains if c.status == "closed" for nid in ids if (nid, "image") in emb]
         measured = len(img_ids) >= 4
         pos, tpos = {}, {}
         if measured:
@@ -80,8 +85,9 @@ class Atlas:
                 tpos = {n: Q[i] * (p / q) / scale for i, n in enumerate(txt_ids)}
         else:
             # not measured: chains spread on a sphere by order, steps outward by depth
-            k = max(len(chains), 1)
-            for i, (c, ids) in enumerate(chains):
+            closed = [(c, ids) for c, ids in chains if c.status == "closed"]
+            k = max(len(closed), 1)
+            for i, (c, ids) in enumerate(closed):
                 yv = 1 - 2 * (i + .5) / k
                 r, th = math.sqrt(1 - yv * yv), i * 2.39996
                 d = np.array([r * math.cos(th), yv, r * math.sin(th)])
@@ -90,28 +96,35 @@ class Atlas:
 
         out = []
         for c, ids in chains:
-            here = [n for n in ids if n in pos]
+            shape = c.status != "closed"
+            here = ids if shape else [n for n in ids if n in pos]
             if not here:
                 continue
             index = {n: i for i, n in enumerate(here)}
             nodes = []
             for nid in here:
                 n = c.nodes[nid]
+                if shape:   # where it is in the tree, never where the model places it
+                    nodes.append([nid, n["depth"], index.get(n["parent"], -1), *(None,) * 6])
+                    continue
                 x, y, z = (round(float(v), 4) for v in pos[nid])
                 t = tpos.get(nid)
                 nodes.append([nid, n["depth"], index.get(n["parent"], -1), x, y, z,
                               *((round(float(v), 4) for v in t) if t is not None else (None, None, None))])
-            out.append({"id": c.id, "title": c.title, "status": c.status, "nodes": nodes})
+            out.append({"id": c.id, "status": c.status, "nodes": nodes, "shape": True} if shape else
+                       {"id": c.id, "title": c.title, "status": c.status, "nodes": nodes})
         return {"measured": measured, "model": model if measured else None,
                 "points": sum(len(c["nodes"]) for c in out), "chains": out}
 
     # ------------------------------------------------------------------ one chain, for reading
-    def chain(self, cid: str, live: set = frozenset()) -> dict | None:
-        """Every public step of a chain, in reading order (depth first along the walked path)."""
+    def chain(self, cid: str, live: set = frozenset(), full: bool = False) -> dict | None:
+        """Every public step of a chain, in reading order (depth first along the walked path).
+        An open chain is given as its shape only, unless full (admin)."""
         self.ix.fresh()
         c = self.ix.chains.get(cid)
         if not c:
             return None
+        shape = not full and c.status != "closed"
         order, stack = [], [c.seed]
         while stack:
             nid = stack.pop()
@@ -129,7 +142,11 @@ class Atlas:
             it = self.ix.item(c, nid, live)
             it["parent"] = c.nodes[nid]["parent"]
             it["branch"] = it["paths"] > 1 and c.next.get(it["parent"]) != nid
+            if shape:
+                it = {k: it[k] for k in SHAPE_ITEM}
             items.append(it)
-        return {"id": c.id, "title": c.title, "status": c.status,
-                "steps": max((n["depth"] for n in c.nodes.values()), default=0),
+        steps = max((n["depth"] for n in c.nodes.values()), default=0)
+        if shape:
+            return {"id": c.id, "status": c.status, "steps": steps, "shape": True, "items": items}
+        return {"id": c.id, "title": c.title, "status": c.status, "steps": steps,
                 "private_seed": c.private, "items": items}

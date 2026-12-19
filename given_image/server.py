@@ -58,9 +58,11 @@ store = Store(
     max_drafts=int(os.environ.get("MAX_DRAFTS", 8)),
     branch_on_conflict=os.environ.get("BRANCH_ON_CONFLICT", "1") not in ("0", "false", "off"),
     daily_generations=int(os.environ.get("DAILY_GENERATIONS", 110)),
+    max_depth=int(os.environ.get("MAX_DEPTH", 12)),
+    max_chain_days=float(os.environ.get("MAX_CHAIN_DAYS", 30)),
 )
 
-archive_ix = ArchiveIndex(store)  # the journey's in-memory index (journey.py)
+archive_ix = ArchiveIndex(store)  # the chains in memory, for the map (journey.py)
 atlas = Atlas(store, archive_ix, lambda: embed_score.MODEL_NAME)  # the map in /chains (atlas.py)
 
 _embedding = threading.Lock()
@@ -165,6 +167,15 @@ def node_url(cid: str, nid: str) -> str:
     return f"/img/{cid}/{nid}.png"
 
 
+def full_view(chain: dict, admin: bool) -> bool:
+    """A chain is public whole once it is closed; while open, only its shape is (admin sees all).
+    The unit is the whole chain: showing one branch would show the trunk and seed it shares."""
+    return admin or chain.get("status") == "closed"
+
+
+SHAPE_NODE = ("id", "parent", "depth", "created_at")
+
+
 def public_node(chain: dict, n: dict, admin: bool) -> dict:
     out = {k: n.get(k) for k in ("id", "parent", "depth", "kind", "prompt",
                                   "scores", "created_at", "hidden", "note")}
@@ -251,16 +262,18 @@ def img_node(cid, nid):
     if not chain or nid not in chain["nodes"]:
         abort(404)
     pid = session.get("pid")
+    admin = is_admin()
     mine = store.assignments().get(pid) if pid else None
-    given = mine and mine["chain"] == cid and mine["node"] == nid
-    if not (given or ARCHIVE_PUBLIC or is_admin()):
-        abort(404)
-    if chain.get("seed_private") and nid == chain["seed"] and not (given or is_admin()):
-        # a private seed is seen only by the person it is given to (also after they pass it on)
-        if not (pid and any(n.get("parent") == nid and n.get("author") == pid
-                            for n in chain["nodes"].values())):
-            abort(404)
-    if nid not in store.visible_nodes(chain) and not is_admin():
+    given = bool(mine and mine["chain"] == cid and mine["node"] == nid)
+    # passed on: this person was given it and made its next step (the hand-over still shows it)
+    passed = bool(pid and any(n.get("parent") == nid and n.get("author") == pid
+                              for n in chain["nodes"].values()))
+    if not (admin or given or passed):
+        if not ARCHIVE_PUBLIC or chain.get("status") != "closed":
+            abort(404)   # an open chain is shape only: its images are seen by whoever is given them
+        if chain.get("seed_private") and nid == chain["seed"]:
+            abort(404)   # a private seed is seen only by the person it was given to
+    if nid not in store.visible_nodes(chain) and not admin:
         abort(404)
     path = store.node_image(cid, nid)
     w = request.args.get("w", type=int)
@@ -398,6 +411,12 @@ def api_archive():
     out = []
     for c in store.all_chains():
         nodes = c["nodes"] if admin else store.visible_nodes(c)
+        if not full_view(c, admin):
+            out.append({"id": c["id"], "status": c["status"], "created_at": c["created_at"],
+                        "updated_at": c.get("updated_at"), "seed": c["seed"], "shape": True,
+                        "nodes": [{k: n.get(k) for k in SHAPE_NODE} for n in nodes.values()],
+                        "leaves": len(store.leaves(c))})
+            continue
         out.append({
             "id": c["id"], "title": c["title"], "status": c["status"],
             "created_at": c["created_at"], "updated_at": c.get("updated_at"),
@@ -409,9 +428,7 @@ def api_archive():
     return jsonify({"chains": out})
 
 
-# ------------------------------------------------------------- journey API
-# The archive as one endless line (journey.py, ui/ARCHIVE_PLAN.md 2.8). Additive: /api/archive
-# stays as it was for /screen and /admin.
+# ------------------------------------------------------------- map API
 def _archive_open():
     if not (ARCHIVE_PUBLIC or is_admin()):
         abort(404)
@@ -420,15 +437,6 @@ def _archive_open():
 def _live_ends() -> set:
     """(chain, node) pairs given to someone right now (a live lease). No identity leaves here."""
     return {(x["chain"], x["node"]) for x in store.assignments().values()}
-
-
-@app.get("/api/archive/random")
-def api_archive_random():
-    _archive_open()
-    place = archive_ix.random_place()
-    if not place:
-        abort(404, "The archive is empty.")
-    return jsonify(place)
 
 
 @app.get("/api/map")
@@ -442,37 +450,9 @@ def api_map():
 def api_map_chain(cid):
     """One chain's public steps in reading order, for the list beside the map."""
     _archive_open()
-    out = atlas.chain(cid, live=_live_ends())
+    out = atlas.chain(cid, live=_live_ends(), full=is_admin())
     if not out:
         abort(404, "That chain is not in the archive.")
-    return jsonify(out)
-
-
-@app.get("/api/journey/elsewhere")
-def api_journey_elsewhere():
-    _archive_open()
-    seen = [s for s in (request.args.get("seen") or "").split(",") if s][-1000:]
-    forks = {s for s in (request.args.get("forks") or "").split(",") if s}
-    out = archive_ix.elsewhere(request.args.get("cid", ""), request.args.get("nid") or None, seen, forks,
-                               at_end=request.args.get("at") == "end", read=request.args.get("read") or None,
-                               avoid=request.args.get("avoid") or None)
-    if not out:
-        abort(404, "The archive is empty.")
-    return jsonify(out)
-
-
-@app.get("/api/journey/<cid>")
-def api_journey(cid):
-    _archive_open()
-    direction = "back" if request.args.get("dir") == "back" else "fwd"
-    out = archive_ix.journey(cid, request.args.get("from") or None, direction,
-                             request.args.get("limit", 24, type=int) or 24,
-                             via=request.args.get("via") or None, live=_live_ends(),
-                             rev=request.args.get("rev", type=float))
-    if not out:
-        if request.args.get("soft"):  # a permalink to a place that is gone: no error in the console
-            return jsonify({"missing": True})
-        abort(404, "That place is not in the archive.")
     return jsonify(out)
 
 

@@ -161,7 +161,7 @@ def _join(row: sqlite3.Row, cols: tuple[str, ...]) -> dict:
 class Store:
     def __init__(self, root: Path, lease_minutes: float = 30,
                  max_drafts: int = 8, branch_on_conflict: bool = True,
-                 daily_generations: int = 0):
+                 daily_generations: int = 0, max_depth: int = 0, max_chain_days: float = 0):
         self.root = Path(root)
         self.chains_dir = self.root / "chains"
         self.drafts_dir = self.root / "drafts"
@@ -172,6 +172,8 @@ class Store:
         self.max_drafts = max_drafts
         self.branch_on_conflict = branch_on_conflict
         self.daily_generations = daily_generations   # 0: no site-wide cap
+        self.max_depth = max_depth                   # 0: chains grow without end
+        self.max_chain_days = max_chain_days         # 0: chains stay open until closed by hand
         self.lock = RLock()          # one writer at a time (reads need no lock)
         self._local = threading.local()
         with self.lock:   # executescript manages its own transaction
@@ -297,6 +299,26 @@ class Store:
             stack.extend(kids.get(n["id"], []))
         return out
 
+    def _due(self, chain: dict) -> str | None:
+        """Why an open chain should close now: "days" (open long enough) or "depth" (every
+        visible end has reached max_depth). None if it stays open."""
+        if chain["status"] != "open":
+            return None
+        if self.max_chain_days and now() - chain["created_at"] >= self.max_chain_days * 86400:
+            return "days"
+        ends = self.leaves(chain) if self.max_depth else []
+        if ends and all(n["depth"] >= self.max_depth for n in ends):
+            return "depth"
+        return None
+
+    def _close_if_due(self, db, chain: dict) -> bool:
+        """Close the chain (inside the caller's transaction) if it is due. A closed chain is public."""
+        why = self._due(chain)
+        if why:
+            chain.update(status="closed", closed_at=now(), closed_by=why, updated_at=now())
+            self._write_chain(db, chain)
+        return bool(why)
+
     def leaves(self, chain: dict) -> list[dict]:
         vis = self.visible_nodes(chain)
         has_child = {n["parent"] for n in vis.values()}
@@ -352,11 +374,13 @@ class Store:
             held = {(x["chain"], x["node"]) for p, x in a.items() if p != pid}
             candidates = []
             for chain in self.all_chains():
-                if chain["status"] != "open":
+                if chain["status"] != "open" or self._close_if_due(db, chain):
                     continue
                 for leaf in self.leaves(chain):
                     if leaf.get("author") == pid or leaf["id"] in skipped:
                         continue
+                    if self.max_depth and leaf["depth"] >= self.max_depth:
+                        continue   # this end is as deep as a chain goes
                     candidates.append((chain["id"], leaf))
             free = [c for c in candidates if (c[0], c[1]["id"]) not in held]
             pool = free or (candidates if self.branch_on_conflict else [])
@@ -511,6 +535,7 @@ class Store:
             self._write_chain(db, chain)
             db.execute("UPDATE drafts SET node = ? WHERE id = ?", (nid, did))
             db.execute("DELETE FROM assignments WHERE participant = ?", (pid,))
+            self._close_if_due(db, chain)
             return chain, node
 
     # ------------------------------------------------------------- embeddings
