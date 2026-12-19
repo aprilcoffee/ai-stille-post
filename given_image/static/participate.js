@@ -110,7 +110,8 @@ function drawBar() {
     telling: say("Only your words reach the machine.") +
       `<button class="go" id="btn-make" type="button" aria-label="Make an image" title="Make an image (Enter)" aria-keyshortcuts="Enter">${ICON.make}</button>`,
     making: say("An image is being made from your words alone. It can take up to a minute."),
-    seeing: say("Choose the image to pass on.") +
+    seeing: say(drafts().length > 1 ? "Choose the image to pass on."
+      : left && !dayDone() ? "Pass it on, or make another from the same words." : "Pass it on.") +
       `<button class="alt" id="btn-again" type="button" aria-label="Try again: another image from the same words, ${left} left" title="Try again: same words, another image" ${left && !dayDone() ? "" : "disabled"}>${ICON.again}<span class="n" aria-hidden="true">${left}</span></button>` +
       `<button class="go" id="btn-pass" type="button" aria-label="Pass it on" title="Pass it on">${ICON.pass}</button>`,
     passing: say("Passing it on."),
