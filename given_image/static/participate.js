@@ -223,7 +223,7 @@ function render(next, { arrived = false } = {}) {
   // the day's images are used up and nothing is made or written yet: say so before anyone writes
   const dayScreen = dayDone() && fresh && !store.get(MAKING_KEY) && !prompt.value.trim() &&
     !(data && data.given && (store.get(`es_words_${data.given.url}`) || "").trim());
-  if (!data || !data.given || dayScreen) { showNone(dayScreen || dayDone()); return; }
+  if (!data || !data.given || dayScreen) { showNone(dayScreen || dayDone() || (data && data.paused === "day")); return; }
   clearTimeout(waitTimer);
   $("none").hidden = true; app.hidden = false;
   // used up while writing: say so where the words are (quiet, not an error); with images made, try again is off
