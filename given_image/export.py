@@ -24,7 +24,7 @@ SIGLIP_TOKENS = 64   # SigLIP reads at most this many text tokens (embed_score.p
 COLUMNS = ["chain", "chain_status", "draft", "given", "given_depth", "chosen", "node", "node_hidden", "node_redacted",
            "prompt", "words", "text_tokens", "siglip_truncated", "match", "similarity", "to_seed",
            "scores_fake", "drafts_made", "seconds_spent", "created_at", "generator", "scorer",
-           "participant"]
+           "participant", "consent_version", "consent_at"]
 
 
 def pseudonym(pid: str, key: str) -> str:
@@ -34,7 +34,11 @@ def pseudonym(pid: str, key: str) -> str:
 
 def rows(store, key: str):
     chains = {c["id"]: c for c in store.all_chains()}
+    consents = store.all_consents()
     for d in store.all_drafts():
+        # the terms in force for this draft: the latest agreed to before it was made
+        agreed = [c for c in consents.get(d["participant"], []) if c[0] <= d["created_at"]]
+        c_at, c_version = agreed[-1] if agreed else (None, None)
         c = chains.get(d["chain"]) or {"nodes": {}}
         given = c["nodes"].get(d["given"]) or {}
         node = c["nodes"].get(d.get("node")) if d.get("node") else None
@@ -57,6 +61,8 @@ def rows(store, key: str):
             "created_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(d["created_at"])),
             "generator": d.get("generator"), "scorer": d.get("scorer"),
             "participant": pseudonym(d["participant"], key),
+            "consent_version": c_version,
+            "consent_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(c_at)) if c_at else None,
         }
 
 

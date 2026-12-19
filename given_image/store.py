@@ -96,6 +96,12 @@ CREATE TABLE IF NOT EXISTS assignments (
   drafts INTEGER NOT NULL DEFAULT 0,
   skipped TEXT                                   -- JSON list of node ids
 );
+CREATE TABLE IF NOT EXISTS consents (            -- who agreed to which version of the terms, when
+  participant TEXT NOT NULL,
+  version TEXT NOT NULL,
+  at REAL NOT NULL,
+  PRIMARY KEY (participant, version)
+);
 CREATE TABLE IF NOT EXISTS hits (                -- recent requests per key (a hashed IP), for rate limits
   key TEXT NOT NULL,
   at REAL NOT NULL
@@ -483,6 +489,22 @@ class Store:
             # shortcut: a failure that crosses midnight is given back to the new day; one slot, rare
             db.execute("UPDATE daily SET generations = generations - 1 WHERE day = ? AND generations > 0",
                        (today(),))
+
+    def agree(self, pid: str, version: str) -> None:
+        """Record that pid agreed to this version (the first time counts)."""
+        with self.tx() as db:
+            db.execute("INSERT OR IGNORE INTO consents VALUES (?, ?, ?)", (pid, version, now()))
+
+    def agreed(self, pid: str, version: str) -> bool:
+        return self.db.execute("SELECT 1 FROM consents WHERE participant = ? AND version = ?",
+                               (pid, version)).fetchone() is not None
+
+    def all_consents(self) -> dict[str, list[tuple[float, str]]]:
+        """{participant: [(at, version), ...] oldest first}, for the research export."""
+        out: dict[str, list] = {}
+        for r in self.db.execute("SELECT * FROM consents ORDER BY at"):
+            out.setdefault(r["participant"], []).append((r["at"], r["version"]))
+        return out
 
     def hit(self, key: str, limit: int, window: float) -> bool:
         """Count one request for key; False (and not counted) if key already made limit requests

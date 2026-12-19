@@ -10,14 +10,22 @@ os.environ.update(DATA_DIR=tempfile.mkdtemp(), GENERATOR="fake", SCORER="off", A
 
 import server  # noqa: E402
 
+from jinja2 import ChoiceLoader, DictLoader  # noqa: E402
+
+# the legal pages are the designer's templates; until they exist, stand-ins (the real ones win)
+server.app.jinja_loader = ChoiceLoader([server.app.jinja_loader, DictLoader({
+    "impressum.html": "<h1>Impressum</h1>", "privacy.html": "<h1>Privacy {{ consent_version }}</h1>"})])
+
 SEED = server.generator._fake("a seed", "1:1")   # a real PNG: the static copy makes JPEGs of it
 
 SECRET = ("prompt", "url", "score", "scores", "title", "w", "h")
 
 
-def client():
+def client(agree=True):
     c = server.app.test_client()
     c.get("/")   # a participant id in the session
+    if agree:
+        assert c.post("/api/consent", json={"version": server.CONSENT_VERSION}).get_json() == {"ok": True}
     return c
 
 
@@ -86,7 +94,8 @@ def test_paused_payload():
         c = client()
         server.store.create_chain("b", SEED)
         assert c.get("/api/given").get_json()["given"]                    # 1 left, none held
-        assert client().get("/api/given").get_json() == {"given": None, "day_left": 1, "paused": "day"}
+        g = client().get("/api/given").get_json()
+        assert {k: g[k] for k in ("given", "day_left", "paused")} == {"given": None, "day_left": 1, "paused": "day"}
     finally:
         server.store.daily_generations = 0
         server.store.clear_assignments()
@@ -99,7 +108,8 @@ def test_day_used_up_releases_an_empty_lease():
         c = client()
         assert c.get("/api/given").get_json()["given"]
         server.store.daily_generations -= 1                                # the day is used up
-        assert c.get("/api/given").get_json() == {"given": None, "day_left": 0, "paused": "day"}
+        g = c.get("/api/given").get_json()
+        assert {k: g[k] for k in ("given", "day_left", "paused")} == {"given": None, "day_left": 0, "paused": "day"}
         assert not server.store.assignments()
     finally:
         server.store.daily_generations = 0
@@ -248,12 +258,36 @@ def test_closed_by_and_being_described():
     server.store.clear_assignments()
 
 
+def test_consent_before_any_words_leave():
+    server.store.create_chain("j", SEED)
+    c = client(agree=False)
+    g = c.get("/api/given").get_json()
+    assert g["given"] and g["consent"] == {"version": server.CONSENT_VERSION, "agreed": False}
+    r = c.post("/api/generate", json={"prompt": "w"})
+    assert r.status_code == 403 and r.get_json()["limit"] == "consent"
+    assert c.get("/api/given").get_json()["drafts_left"] == g["drafts_left"]   # nothing counted
+    assert c.post("/api/consent", json={"version": "an-old-one"}).status_code == 409
+    assert c.post("/api/consent", json={"version": server.CONSENT_VERSION}).status_code == 200
+    assert c.get("/api/given").get_json()["consent"]["agreed"] is True
+    assert c.post("/api/generate", json={"prompt": "w"}).status_code == 200
+    # a new version asks again
+    old, server.CONSENT_VERSION = server.CONSENT_VERSION, "draft-2"
+    try:
+        assert c.post("/api/generate", json={"prompt": "w"}).get_json()["limit"] == "consent"
+    finally:
+        server.CONSENT_VERSION = old
+        server.store.clear_assignments()
+    assert c.get("/impressum").status_code == 200 and c.get("/privacy").status_code == 200
+
+
 def test_archive_phase():
     server.ARCHIVE_PHASE = True
     try:
-        c, adm = client(), {"X-Admin-Token": "secret"}
+        c, adm = client(agree=False), {"X-Admin-Token": "secret"}
         assert c.get("/").status_code == 302 and c.get("/").location.endswith("/chains")
         assert c.get("/api/given").status_code == 410
+        assert c.post("/api/consent", json={"version": server.CONSENT_VERSION}).status_code == 410
+        assert c.get("/privacy").status_code == 200
         assert c.post("/api/generate", json={"prompt": "x"}).status_code == 410
         assert c.get("/draft/abc.png").status_code == 410
         assert c.post("/api/admin/chains/x", json={"status": "open"}, headers=adm).status_code == 410
@@ -289,6 +323,7 @@ def test_close_all_then_static_copy(tmp_path):   # last: it closes every chain
     public = [(c["id"], n["id"]) for c in arch["chains"] for n in c["nodes"] if n.get("url")]
     jpgs = {p.relative_to(out / "img").as_posix() for p in (out / "img").rglob("*.jpg")}
     assert jpgs == {f"{cid}/{nid}-{w}.jpg" for cid, nid in public for w in server.STATIC_WIDTHS}
+    assert (out / "impressum.html").exists() and (out / "privacy.html").exists()
     meta = json.loads((out / "static.json").read_text(encoding="utf-8"))
     assert meta["images"] == len(public) and not (out / "drafts").exists()
     for f in out.rglob("*.json"):

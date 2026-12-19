@@ -88,6 +88,7 @@ cache, or downloaded on first use). The terminal prints `[score] loaded ...`, or
 | `LEASE_MINUTES` | `30` | How long a given image is held for one participant. |
 | `MAX_DRAFTS` | `8` | Generations per participant per given image. |
 | `PHASE` | `running` | `archive` once the run is over (after `python server.py close-all`): `/` goes to `/chains`, taking part answers 410, the model is not loaded; admin can still hide a step and export. |
+| `CONSENT_VERSION` | `draft-1` | The version of the terms on `/privacy`. A participant agrees to it (`POST /api/consent`) before any image is made, since the words leave this server then; a new version asks everyone again. research.csv records which version applied to each image. |
 | `GENERATIONS_PER_IP_HOUR` | `20` | Images one address may make in an hour (counted under a keyed hash, never the IP itself). Over it, `/api/generate` answers 429 with `limit: "ip"`. `0`: no limit. |
 | `RATE_EXEMPT_IPS` | — | Comma-separated addresses the hourly limit does not apply to, e.g. the venue's network, where every visitor shares one address. The daily cap still applies. |
 | `TRUSTED_PROXIES` | `0` | How many proxies (Caddy, nginx) stand in front of the app; `1` behind one. Needed for the limit above, else every request comes from the proxy's address. Never set it higher than true: the address could then be faked. |

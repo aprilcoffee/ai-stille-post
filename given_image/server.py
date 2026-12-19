@@ -66,7 +66,10 @@ GENERATIONS_PER_IP_HOUR = int(os.environ.get("GENERATIONS_PER_IP_HOUR", 20))   #
 # addresses the hourly limit does not apply to (the venue's network: every visitor shares it)
 RATE_EXEMPT_IPS = {a.strip() for a in os.environ.get("RATE_EXEMPT_IPS", "").split(",") if a.strip()}
 TRUSTED_PROXIES = int(os.environ.get("TRUSTED_PROXIES", 0))   # proxies in front (Caddy, nginx): 1
-TAKING_PART = ("/api/given", "/api/skip", "/api/generate", "/api/submit")
+TAKING_PART = ("/api/given", "/api/skip", "/api/generate", "/api/submit", "/api/consent")
+# the terms a participant agrees to before anything they write leaves this server (privacy page);
+# a new version asks everyone again
+CONSENT_VERSION = os.environ.get("CONSENT_VERSION", "draft-1")
 MAX_PROMPT_CHARS = 1000
 
 store = Store(
@@ -237,10 +240,14 @@ def public_node(chain: dict, n: dict, admin: bool) -> dict:
     return out
 
 
+def consent_of(pid: str) -> dict:
+    return {"version": CONSENT_VERSION, "agreed": store.agreed(pid, CONSENT_VERSION)}
+
+
 def given_payload(pid: str, x: dict | None) -> dict:
     if not x:
         # paused: no new image today, the rest is kept for the images already held
-        out = {"given": None, "day_left": store.day_left()}
+        out = {"given": None, "day_left": store.day_left(), "consent": consent_of(pid)}
         return {**out, "paused": "day"} if store.paused() else out
     drafts = store.drafts_for(pid, x)
     chain = store.load_chain(x["chain"]) or {}
@@ -257,6 +264,7 @@ def given_payload(pid: str, x: dict | None) -> dict:
         "day_left": store.day_left(),
         "scorer": embed_score.name(),
         "aspect_ratios": generator.ASPECT_RATIOS,
+        "consent": consent_of(pid),
     }
 
 
@@ -284,6 +292,16 @@ def page_chains_place(cid, nid=None):
 @app.route("/archive")
 def page_archive_old():
     return redirect("/chains")
+
+
+@app.route("/impressum")
+def page_impressum():
+    return render_template("impressum.html")
+
+
+@app.route("/privacy")
+def page_privacy():
+    return render_template("privacy.html", consent_version=CONSENT_VERSION)
 
 
 @app.route("/screen")
@@ -392,6 +410,15 @@ def api_skip():
     return jsonify(given_payload(pid, store.given_for(pid, skip=True)))
 
 
+@app.post("/api/consent")
+def api_consent():
+    version = (request.get_json(force=True) or {}).get("version")
+    if version != CONSENT_VERSION:
+        abort(409, "These terms have changed. Please read them again.")
+    store.agree(participant(), CONSENT_VERSION)
+    return jsonify({"ok": True})
+
+
 @app.post("/api/generate")
 def api_generate():
     pid = participant()
@@ -400,6 +427,9 @@ def api_generate():
     aspect = data.get("aspect_ratio") or "1:1"
     if not prompt:
         abort(400, "Write a description first.")
+    if not store.agreed(pid, CONSENT_VERSION):   # the words leave this server when an image is made
+        return jsonify({"error": "Please agree to how your words are kept and used before an image is made.",
+                        "limit": "consent"}), 403
     x = store.given_for(pid)
     if not x:
         abort(409, "There is no image to describe right now.")
@@ -705,6 +735,11 @@ def export_static(out: Path, widths=STATIC_WIDTHS) -> Path:
                 dest.parent.mkdir(parents=True, exist_ok=True)
                 shutil.copyfile(_jpeg(c["id"], n["id"], src, w), dest)
             images += 1
+    for page in ("impressum", "privacy"):   # required to be reachable, also in the archive
+        r = web.get(f"/{page}")
+        if r.status_code != 200:
+            raise RuntimeError(f"/{page} answered {r.status_code}: its template is needed")
+        (out / f"{page}.html").write_bytes(r.data)
     put("static.json", {"made_at": now(), "widths": list(widths), "chains": len(arch["chains"]),
                         "images": images, "model": amap.get("model"),
                         "urls": "/api/X -> api/X.json; /img/<cid>/<nid>.png?w=W -> img/<cid>/<nid>-W.jpg"})

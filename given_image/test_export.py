@@ -37,6 +37,24 @@ def test_csv(tmp_path):
     assert rows[0]["participant"] == r["participant"]          # the same person, the same id
 
 
+def test_consent_in_csv(tmp_path):
+    s = Store(tmp_path)
+    s.agree("p1", "draft-1")                           # before the drafts below
+    s.create_chain("t", PNG)
+    x = s.given_for("p1")
+    s.take_draft("p1")
+    s.save_draft("p1", x, PNG, {"prompt": "w"})
+    made = s.all_drafts()[0]["created_at"]
+    with s.tx() as db:   # a later version, agreed to after the draft (an explicit time: no clock ties)
+        db.execute("INSERT INTO consents VALUES ('p1', 'draft-2', ?)", (made + 60,))
+    s.agree("p1", "draft-2")                           # agreeing again keeps the first time
+    out = io.StringIO()
+    export.write_csv(s, out, "key")
+    r = list(csv.DictReader(io.StringIO(out.getvalue())))[0]
+    assert r["consent_version"] == "draft-1" and r["consent_at"].endswith("Z")
+    assert len(s.all_consents()["p1"]) == 2
+
+
 def test_bundle(tmp_path):
     s, chain, chosen = made(tmp_path / "data")
     path = export.write_bundle(s, tmp_path / "out" / "archive.zip", "key")
