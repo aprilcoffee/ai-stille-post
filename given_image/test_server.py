@@ -274,6 +274,18 @@ def test_consent_before_any_words_leave():
     assert c.get("/impressum").status_code == 200 and c.get("/privacy").status_code == 200
 
 
+def test_no_page_loads_fonts_from_elsewhere():
+    # a font from Google sends every visitor's IP there (LG Muenchen I, 2022): all fonts are ours
+    names = [t for t in server.app.jinja_env.list_templates() if t.endswith(".html")]
+    assert {"base.html", "participate.html", "chains.html", "screen.html", "admin.html"} <= set(names)
+    with server.app.test_request_context("/"):
+        for t in names:
+            html = server.render_template(t, consent_version="x")
+            assert "fonts.googleapis" not in html and "fonts.gstatic" not in html, t
+    css = "".join(f.read_text(encoding="utf-8") for f in (server.ROOT / "static").glob("*.css"))
+    assert "googleapis" not in css and "gstatic" not in css and "@import" not in css
+
+
 def test_archive_phase():
     server.ARCHIVE_PHASE = True
     try:
