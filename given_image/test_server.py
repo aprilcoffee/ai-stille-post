@@ -194,6 +194,27 @@ def test_generations_per_ip():
         server.store.clear_assignments()
 
 
+def test_exempt_address():
+    server.GENERATIONS_PER_IP_HOUR, server.RATE_EXEMPT_IPS = 1, {"192.0.2.1"}
+    try:
+        server.store.create_chain("g", SEED)
+        venue = {"X-Forwarded-For": "192.0.2.1"}
+        a = client()
+        assert a.get("/api/given").get_json()["given"]
+        for _ in range(3):   # over the hourly limit of 1, from the venue
+            assert a.post("/api/generate", json={"prompt": "w"}, headers=venue).status_code == 200
+    finally:
+        server.GENERATIONS_PER_IP_HOUR, server.RATE_EXEMPT_IPS = 0, set()
+        server.store.clear_assignments()
+
+
+def test_healthz():
+    r = client().get("/healthz")
+    d = r.get_json()
+    assert r.status_code == 200 and d["ok"] and d["db"] and d["phase"] == "running"
+    assert set(d) == {"ok", "db", "phase", "scorer", "daily_generations", "generations_today"}
+
+
 def test_archive_phase():
     server.ARCHIVE_PHASE = True
     try:

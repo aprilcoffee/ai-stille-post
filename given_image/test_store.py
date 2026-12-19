@@ -167,6 +167,31 @@ def test_hits(tmp_path):
     assert s.hit("k", 2, -1)                           # every earlier hit is out of the window
 
 
+def test_backup_while_writing(tmp_path):
+    import sqlite3
+    import threading
+    import time
+    s = Store(tmp_path / "data")
+    stop, written = threading.Event(), [0]
+
+    def write():
+        while not stop.is_set():   # another connection (thread), writing all the time
+            s.put_embeddings("m", [(f"n{written[0]}", "image", [0.5] * 256)])
+            written[0] += 1
+
+    t = threading.Thread(target=write)
+    t.start()
+    time.sleep(0.2)
+    s.backup(tmp_path / "copy.db")
+    stop.set()
+    t.join()
+    copy = sqlite3.connect(tmp_path / "copy.db")
+    assert copy.execute("PRAGMA integrity_check").fetchone()[0] == "ok"
+    n = copy.execute("SELECT COUNT(*) FROM embeddings").fetchone()[0]
+    copy.close()
+    assert 0 < n <= written[0]                         # a moment of the database, whole
+
+
 if __name__ == "__main__":
     import tempfile
     from pathlib import Path

@@ -89,6 +89,7 @@ cache, or downloaded on first use). The terminal prints `[score] loaded ...`, or
 | `MAX_DRAFTS` | `8` | Generations per participant per given image. |
 | `PHASE` | `running` | `archive` once the run is over (after `python server.py close-all`): `/` goes to `/chains`, taking part answers 410, the model is not loaded; admin can still hide a step and export. |
 | `GENERATIONS_PER_IP_HOUR` | `20` | Images one address may make in an hour (counted under a keyed hash, never the IP itself). Over it, `/api/generate` answers 429 with `limit: "ip"`. `0`: no limit. |
+| `RATE_EXEMPT_IPS` | — | Comma-separated addresses the hourly limit does not apply to, e.g. the venue's network, where every visitor shares one address. The daily cap still applies. |
 | `TRUSTED_PROXIES` | `0` | How many proxies (Caddy, nginx) stand in front of the app; `1` behind one. Needed for the limit above, else every request comes from the proxy's address. Never set it higher than true: the address could then be faked. |
 | `MAX_DEPTH` | `12` | A chain grows this many steps: an end this deep is not given out, and the chain closes when every end has reached it. `0`: no limit. (Not decided yet.) |
 | `MAX_CHAIN_DAYS` | `30` | A chain closes this many days after it started, wherever its ends are, so a stalled end does not hold it open. `0`: no limit. (Not decided yet.) |
@@ -165,8 +166,46 @@ pip install gunicorn
 gunicorn -w 1 --threads 8 -b 0.0.0.0:5070 server:app
 ```
 
-Put it behind HTTPS (e.g. Caddy or nginx), set `ADMIN_TOKEN` and `SECRET_KEY`,
-and back up `data/` (a nightly `python server.py backup` plus the image folders).
+Put it behind HTTPS (e.g. Caddy or nginx), set `ADMIN_TOKEN` and `SECRET_KEY`
+(and `TRUSTED_PROXIES=1` behind one proxy), and back up `data/` every night (below).
+
+`/healthz` is for a monitor (an uptime service, or a cron job with `curl -f`): 200 with
+`{"ok", "db", "phase", "scorer", "daily_generations", "generations_today"}`, 503 if the database
+cannot be read. It gives no content.
+
+### Nightly backup
+
+`python server.py backup <file>` copies the database with SQLite's own backup API: a whole,
+consistent copy even while the app is writing (WAL mode), so the app keeps running. The images
+are plain files that are only ever added, so `rsync` copies the new ones. Keep the copies on
+another machine: a backup on the same disk is lost with it.
+
+An example (every name and path below is a placeholder; put in your own):
+
+```sh
+#!/bin/sh
+# backup.sh: the database, then the images, to another machine
+set -eu
+APP=/srv/ekphrasis/given_image             # where server.py is
+DATA=/srv/ekphrasis/data                   # DATA_DIR
+KEEP=/srv/ekphrasis/backups                # database copies on this machine
+DEST="backup-user@BACKUP-HOST:ekphrasis"   # the other machine (placeholder)
+DAYS=14                                    # how many nightly database copies to keep
+
+mkdir -p "$KEEP"
+cd "$APP" && DATA_DIR="$DATA" python server.py backup "$KEEP/archive-$(date +%F).db"
+find "$KEEP" -name 'archive-*.db' -mtime +"$DAYS" -delete
+rsync -a --delete "$KEEP/" "$DEST/db/"                 # the same DAYS copies there
+rsync -a "$DATA/chains" "$DATA/drafts" "$DEST/images/" # never --delete: images are kept
+```
+
+```cron
+# crontab -e on the server: every night at 03:30 (server time)
+30 3 * * * /srv/ekphrasis/backup.sh >> /var/log/ekphrasis-backup.log 2>&1
+```
+
+To restore: stop the app, put a copy back as `DATA_DIR/archive.db` and the image folders back in
+`DATA_DIR`, start the app. Try a restore once on another machine before the run starts.
 
 ## Design
 

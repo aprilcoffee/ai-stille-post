@@ -63,6 +63,8 @@ ARCHIVE_PUBLIC = os.environ.get("ARCHIVE_PUBLIC", "1") not in ("0", "false", "of
 # a step and export). Until the static copy (export-static) is online, this serves the same pages.
 ARCHIVE_PHASE = os.environ.get("PHASE", "running").lower() == "archive"
 GENERATIONS_PER_IP_HOUR = int(os.environ.get("GENERATIONS_PER_IP_HOUR", 20))   # 0: no limit
+# addresses the hourly limit does not apply to (the venue's network: every visitor shares it)
+RATE_EXEMPT_IPS = {a.strip() for a in os.environ.get("RATE_EXEMPT_IPS", "").split(",") if a.strip()}
 TRUSTED_PROXIES = int(os.environ.get("TRUSTED_PROXIES", 0))   # proxies in front (Caddy, nginx): 1
 TAKING_PART = ("/api/given", "/api/skip", "/api/generate", "/api/submit")
 MAX_PROMPT_CHARS = 1000
@@ -413,7 +415,8 @@ def api_generate():
     earlier = store.drafts_for(pid, x)
     if earlier and earlier[-1].get("prompt"):
         prompt = earlier[-1]["prompt"]
-    if GENERATIONS_PER_IP_HOUR and not store.hit(ip_key(), GENERATIONS_PER_IP_HOUR, 3600):
+    if (GENERATIONS_PER_IP_HOUR and request.remote_addr not in RATE_EXEMPT_IPS
+            and not store.hit(ip_key(), GENERATIONS_PER_IP_HOUR, 3600)):
         return jsonify({"error": "Many images were made from here in the last hour. Please come back later.",
                         "limit": "ip"}), 429
     # counted before generating (so parallel requests cannot pass a cap), given back on failure
@@ -514,6 +517,22 @@ def api_map_chain(cid):
     if not out:
         abort(404, "That chain is not in the archive.")
     return jsonify(out)
+
+
+# ------------------------------------------------------------------- health
+@app.get("/healthz")
+def healthz():
+    """For a monitor: is the database readable, how much of today is used. No content."""
+    try:
+        store.db.execute("SELECT 1 FROM chains LIMIT 1").fetchall()
+        db_ok = True
+    except Exception as e:
+        print(f"[healthz] database: {e}")
+        db_ok = False
+    out = {"ok": db_ok, "db": db_ok, "phase": "archive" if ARCHIVE_PHASE else "running",
+           "scorer": embed_score.name(), "daily_generations": store.daily_generations,
+           "generations_today": store.generations_on(store_today()) if db_ok else None}
+    return jsonify(out), 200 if db_ok else 503
 
 
 # --------------------------------------------------------------- admin API
