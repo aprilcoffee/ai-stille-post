@@ -1,0 +1,66 @@
+{% extends "base.html" %}
+{% block title %}Curate · Ekphrasis Slide{% endblock %}
+{% block head %}
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Courier+Prime:wght@400;700&family=Archivo+Narrow:wght@500;700&display=swap">
+  <link rel="stylesheet" href="/static/slide.css">
+  <link rel="stylesheet" href="/static/curate.css">
+{% endblock %}
+{% block body_class %}slide curate{% endblock %}
+{% block header %}{% endblock %}
+{% block body %}
+{#- Curating a reading (admin only, static/curate.js). The chutes of /chains: every closed chain a red
+    line going down; open chains as shape only, with nothing to mark. Each branch (a path from the
+    seed to one end, named by that end) is marked at its end: keep, out, or nothing (undecided).
+    Choosing a branch lays it out below as one long strip, image, words, image, with a note under
+    every step and one for the branch. No filter or order uses the machine's score. -#}
+<header class="cu-head">
+  <a class="tag" href="/admin">Ekphrasis Slide</a>
+  <span class="cu-title">Curate</span>
+  <p id="count" class="cu-count" aria-live="polite"></p>
+  <button id="btn-fix" class="cu-btn" type="button">Fix this reading</button>
+</header>
+<form id="filters" class="cu-filters" aria-label="Show only">
+  <label>Chain <select name="chain"><option value="">All</option></select></label>
+  <label>At least <input name="steps" type="number" min="0" max="99" inputmode="numeric" placeholder="0"> steps</label>
+  <label>Closed from <input name="from" type="date"></label>
+  <label>to <input name="to" type="date"></label>
+  <fieldset><legend>Stopped</legend>
+    <label><input type="checkbox" name="by" value="depth" checked> length</label>
+    <label><input type="checkbox" name="by" value="days" checked> age</label>
+    <label><input type="checkbox" name="by" value="hand" checked> by hand</label>
+    <label><input type="checkbox" name="by" value="all" checked> all closed</label>
+  </fieldset>
+  <label>Mark <select name="mark"><option value="">Any</option><option value="keep">Kept</option><option value="none">Undecided</option><option value="out">Out</option></select></label>
+  <label><input type="checkbox" name="notes"> with notes</label>
+  <label><input type="checkbox" name="gone"> with a step taken down</label>
+  <button type="reset" class="cu-link">Clear</button>
+</form>
+<main id="field" class="cu-field" aria-label="Every chain as a line going down. Closed chains can be marked at each branch end.">
+  <div id="plane"></div>
+</main>
+<section id="strip" hidden aria-labelledby="strip-title">
+  <header>
+    <h2 id="strip-title"></h2>
+    <div class="marks" role="radiogroup" aria-label="This branch">
+      <button type="button" data-mark="keep" role="radio" aria-checked="false"><i class="m keep"></i>Keep <kbd>K</kbd></button>
+      <button type="button" data-mark="none" role="radio" aria-checked="false"><i class="m none"></i>Undecided <kbd>U</kbd></button>
+      <button type="button" data-mark="out" role="radio" aria-checked="false"><i class="m out"></i>Out <kbd>O</kbd></button>
+    </div>
+    <span class="keys"><kbd>←</kbd><kbd>→</kbd> branch · <kbd>J</kbd><kbd>L</kbd> step</span>
+    <button id="strip-close" class="cu-x" type="button" aria-label="Close the strip">×</button>
+  </header>
+  <ol id="steps"></ol>
+</section>
+<dialog id="fix">
+  <form method="dialog">
+    <h2>Fix this reading</h2>
+    <p id="fix-count"></p>
+    <label>Title <input name="title" required maxlength="200"></label>
+    <label>Introduction <textarea name="intro" rows="5" maxlength="4000"></textarea></label>
+    <p class="cu-note">Once fixed, it is published under today's date and cannot be changed. The marks stay here for the next reading.</p>
+    <div class="row"><button value="cancel" class="cu-link" formnovalidate>Cancel</button><button value="fix" class="cu-btn">Fix</button></div>
+  </form>
+</dialog>
+<p class="visually-hidden" id="announce" aria-live="polite"></p>
+{% endblock %}
+{% block scripts %}<script src="/static/curate.js"></script>{% endblock %}
