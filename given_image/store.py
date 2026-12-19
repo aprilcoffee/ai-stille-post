@@ -372,6 +372,9 @@ class Store:
                 skipped.append(mine["node"])
 
             held = {(x["chain"], x["node"]) for p, x in a.items() if p != pid}
+            if self._paused(len([p for p in a if p != pid])):
+                db.execute("DELETE FROM assignments WHERE participant = ?", (pid,))
+                return None
             candidates = []
             for chain in self.all_chains():
                 if chain["status"] != "open" or self._close_if_due(db, chain):
@@ -395,6 +398,16 @@ class Store:
                  "skipped": skipped[-50:]}
             self._put_assignment(db, pid, x)
             return x
+
+    def _paused(self, held: int) -> bool:
+        """No new image is given while today's images left would not cover one more try for each
+        image already held (so nobody writes and then meets the day's end)."""
+        left = self.day_left()
+        return left is not None and left <= held
+
+    def paused(self) -> bool:
+        """For the page: is giving out images paused for today?"""
+        return self._paused(len(self.assignments()))
 
     def touch(self, pid: str) -> dict | None:
         """Extend the lease while the participant is working."""

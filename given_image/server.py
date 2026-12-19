@@ -191,7 +191,8 @@ def public_node(chain: dict, n: dict, admin: bool) -> dict:
 
 def given_payload(pid: str, x: dict | None) -> dict:
     if not x:
-        return {"given": None}
+        # paused: no new image today, the rest is kept for the images already held
+        return {"given": None, "paused": "day"} if store.paused() else {"given": None}
     drafts = store.drafts_for(pid, x)
     chain = store.load_chain(x["chain"]) or {}
     depth = (chain.get("nodes", {}).get(x["node"]) or {}).get("depth", 0)

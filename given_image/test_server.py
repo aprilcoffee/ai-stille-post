@@ -76,6 +76,18 @@ def test_open_chain_is_shape_only_then_whole_when_closed():
     assert stranger.get(f"/img/{cid}/{step1}.png").status_code == 200
 
 
+def test_paused_payload():
+    server.store.daily_generations = server.store.generations_on(server.store_today()) + 1   # 1 left
+    try:
+        c = client()
+        server.store.create_chain("b", b"\x89PNG fake")
+        assert c.get("/api/given").get_json()["given"]                    # 1 left, none held
+        assert client().get("/api/given").get_json() == {"given": None, "paused": "day"}
+    finally:
+        server.store.daily_generations = 0
+        server.store.clear_assignments()
+
+
 def test_journey_routes_are_gone():
     c = client()
     for path in ("/api/journey/x", "/api/journey/elsewhere", "/api/archive/random"):

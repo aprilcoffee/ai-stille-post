@@ -77,6 +77,16 @@ def test_day_left(tmp_path):
     assert s2.day_left() is None
 
 
+def test_no_new_image_when_the_day_is_nearly_used(tmp_path):
+    s, _ = setup(tmp_path, max_drafts=8, daily=3, people=("p1", "p2"))
+    s.create_chain("u", png())                        # free ends are there
+    assert s.given_for("p3")                          # 3 left, 2 held: one more is given
+    assert s.given_for("p4") is None and s.paused()   # 3 left, 3 held: no new image
+    assert s.given_for("p1")                          # an image already held is kept
+    s.take_draft("p1")                                # 2 left, 3 held
+    assert s.given_for("p5") is None
+
+
 def test_failed_generation_is_given_back(tmp_path):
     s, _ = setup(tmp_path, max_drafts=1, daily=1)
     assert s.take_draft("p1")[0]
