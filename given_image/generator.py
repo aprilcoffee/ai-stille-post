@@ -63,6 +63,8 @@ def _stability(prompt: str, aspect_ratio: str) -> bytes:
 COMFY_URL = os.environ.get("COMFY_URL", "https://cloud.comfy.org")
 COMFY_CKPT = os.environ.get("COMFY_CKPT", "sd3.5_medium_incl_clips_t5xxlfp8scaled.safetensors")
 COMFY_STEPS = int(os.environ.get("COMFY_STEPS", 28))
+# seconds to wait for one image (one took about 37 s); the page tells people "up to a minute"
+COMFY_TIMEOUT = float(os.environ.get("COMFY_TIMEOUT", 120))
 # about one megapixel, sides divisible by 64, as SD3.5 expects
 COMFY_SIZES = {"1:1": (1024, 1024), "3:2": (1216, 832), "2:3": (832, 1216),
                "16:9": (1344, 768), "9:16": (768, 1344)}
@@ -84,7 +86,20 @@ def _comfy_workflow(prompt: str, aspect_ratio: str, seed: int) -> dict:
     }
 
 
-def _comfy(prompt: str, aspect_ratio: str, timeout: float = 300) -> bytes:
+def _comfy_cancel(pid: str, headers: dict) -> None:
+    """Ask Comfy Cloud to drop a job we no longer wait for, so it stops using GPU time.
+    POST /api/queue {"delete": [id]} is documented (docs.comfy.org/development/cloud/api-reference,
+    "Cancel a Job") but under the v1 API, which "may change without notice"; whether GPU time used
+    before the cancel is billed is not documented. Best effort: a failure here is only logged."""
+    try:
+        r = requests.post(f"{COMFY_URL}/api/queue", headers=headers, json={"delete": [pid]}, timeout=10)
+        if r.status_code != 200:
+            print(f"[comfy] cancel {pid} answered {r.status_code}")
+    except Exception as e:   # noqa: BLE001  the timeout is the error to report, not this
+        print(f"[comfy] cancel {pid} failed: {type(e).__name__}")
+
+
+def _comfy(prompt: str, aspect_ratio: str, timeout: float | None = None) -> bytes:
     key = os.environ.get("COMFY_API_KEY")
     if not key:
         raise RuntimeError("COMFY_API_KEY is not set (check your .env file)")
@@ -94,7 +109,7 @@ def _comfy(prompt: str, aspect_ratio: str, timeout: float = 300) -> bytes:
     if r.status_code != 200 or not r.json().get("prompt_id"):
         raise RuntimeError(f"Image generation failed ({r.status_code}): {r.text[:300]}")
     pid = r.json()["prompt_id"]
-    deadline = time.time() + timeout
+    deadline = time.time() + (COMFY_TIMEOUT if timeout is None else timeout)
     while True:
         j = requests.get(f"{COMFY_URL}/api/jobs/{pid}", headers=headers, timeout=30)
         if j.status_code != 200:
@@ -106,6 +121,7 @@ def _comfy(prompt: str, aspect_ratio: str, timeout: float = 300) -> bytes:
         if status in ("failed", "error", "cancelled"):
             raise RuntimeError(f"Image generation failed on Comfy Cloud ({status})")
         if time.time() > deadline:
+            _comfy_cancel(pid, headers)
             raise RuntimeError("Image generation timed out on Comfy Cloud")
         time.sleep(2)
     images = [img for out in (job.get("outputs") or {}).values() for img in out.get("images", [])]

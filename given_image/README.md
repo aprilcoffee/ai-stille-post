@@ -100,6 +100,7 @@ cache, or downloaded on first use). The terminal prints `[score] loaded ...`, or
 | `COMFY_API_KEY` | — | Required with `GENERATOR=comfy` (from platform.comfy.org; needs a Comfy Cloud subscription). |
 | `COMFY_CKPT` | `sd3.5_medium_incl_clips_t5xxlfp8scaled.safetensors` | Checkpoint on Comfy Cloud. |
 | `COMFY_STEPS` | `28` | Sampling steps (more is slower and finer). |
+| `COMFY_TIMEOUT` | `120` | Seconds to wait for one image (one takes about 40). Then the job is cancelled on Comfy Cloud (best effort) and the try is given back to the participant. |
 | `STABILITY_MODEL` | `sd3.5-flash` | |
 | `SCORER` | `siglip2` | `off` to skip scoring, `fake` for made-up scores while testing. |
 | `EMBED_MODEL` | `google/siglip2-base-patch16-224` | Any SigLIP / SigLIP 2 checkpoint name or local folder, e.g. `google/siglip2-so400m-patch14-384` for a larger model. |

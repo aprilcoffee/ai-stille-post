@@ -69,10 +69,34 @@ def test_failures_raise(cloud, change, message):
         generator.generate("w", "1:1")
 
 
-def test_timeout(cloud):
-    cloud["jobs"] = [Res(data={"status": "running"})]   # never finishes
+def test_timeout_cancels_the_job(cloud, monkeypatch):
+    assert generator.COMFY_TIMEOUT > 0
+    monkeypatch.setattr(generator, "COMFY_TIMEOUT", -1)   # COMFY_TIMEOUT: already past
+    cloud["jobs"] = [Res(data={"status": "running"})]     # never finishes
+    with pytest.raises(RuntimeError, match="timed out"):
+        generator.generate("w", "1:1")
+    url, headers, body = cloud["calls"]["post"][-1]
+    assert url.endswith("/api/queue") and body == {"delete": ["p1"]} and headers == {"X-API-Key": "k"}
+
+
+def test_a_failed_cancel_still_reports_the_timeout(cloud, monkeypatch):
+    cloud["jobs"] = [Res(data={"status": "running"})]
+    posts = []
+
+    def post(url, headers=None, json=None, timeout=None):
+        posts.append(url)
+        if url.endswith("/api/queue"):
+            raise ConnectionError("down")
+        return cloud["submit"]
+    monkeypatch.setattr(generator.requests, "post", post)
     with pytest.raises(RuntimeError, match="timed out"):
         generator._comfy("w", "1:1", timeout=-1)
+    assert posts[-1].endswith("/api/queue")
+
+
+def test_no_cancel_when_it_finishes(cloud):
+    generator.generate("w", "1:1")
+    assert [u for u, _, _ in cloud["calls"]["post"]] == [f"{generator.COMFY_URL}/api/prompt"]
 
 
 def test_no_key(cloud, monkeypatch):
