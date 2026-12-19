@@ -465,17 +465,24 @@ def api_archive():
     if not (ARCHIVE_PUBLIC or admin):
         abort(404)
     out = []
+    live = _live_ends()
     for c in store.all_chains():
         nodes = c["nodes"] if admin else store.visible_nodes(c)
         if not full_view(c, admin):
+            has_kids = {n["parent"] for n in nodes.values()}
             out.append({"id": c["id"], "status": c["status"], "created_at": c["created_at"],
                         "updated_at": c.get("updated_at"), "seed": c["seed"], "shape": True,
-                        "nodes": [{k: n.get(k) for k in SHAPE_NODE} for n in nodes.values()],
+                        # being_described: an end someone holds right now (no who, no what)
+                        "nodes": [{**{k: n.get(k) for k in SHAPE_NODE},
+                                   "being_described": n["id"] not in has_kids and (c["id"], n["id"]) in live}
+                                  for n in nodes.values()],
                         "leaves": len(store.leaves(c))})
             continue
         out.append({
             "id": c["id"], "title": c["title"], "status": c["status"],
             "created_at": c["created_at"], "updated_at": c.get("updated_at"),
+            # closed_by: "depth" | "days" (by the rules), "hand" (admin), "all" (close-all); None if open
+            "closed_at": c.get("closed_at"), "closed_by": c.get("closed_by"),
             "seed": c["seed"],
             "seed_private": bool(c.get("seed_private")),
             "nodes": [public_node(c, n, admin) for n in nodes.values()],
@@ -574,8 +581,13 @@ def api_admin_update_chain(cid):
     data = request.get_json(force=True) or {}
     with store.lock:
         chain = store.load_chain(cid) or abort(404)
-        if data.get("status") in ("open", "closed"):
+        if data.get("status") in ("open", "closed") and data["status"] != chain["status"]:
             chain["status"] = data["status"]
+            if data["status"] == "closed":
+                chain.update(closed_at=now(), closed_by="hand")
+            else:   # reopened: it is no longer closed (it may close again by the rules)
+                chain.pop("closed_at", None)
+                chain.pop("closed_by", None)
         if data.get("title"):
             chain["title"] = data["title"].strip()[:200]
         if "seed_private" in data:

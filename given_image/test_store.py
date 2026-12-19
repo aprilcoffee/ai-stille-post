@@ -130,9 +130,10 @@ def test_an_end_at_max_depth_is_not_given(tmp_path):
     chain = s.create_chain("t", png())
     s.given_for("p1"), s.given_for("p2")              # both given the seed: the chain branches
     a, b = pass_on(s, "p1"), pass_on(s, "p2")
-    assert pass_on(s, "p3")["parent"] == a["id"]      # the older end first: now at depth 2
-    assert s.load_chain(chain["id"])["status"] == "open"   # b is still at depth 1
-    assert s.given_for("p4")["node"] == b["id"]       # the depth-2 end is not given out
+    deep = pass_on(s, "p3")                           # one of the two ends, now at depth 2
+    other = b if deep["parent"] == a["id"] else a      # (which one: a clock tick may tie them)
+    assert s.load_chain(chain["id"])["status"] == "open"   # the other is still at depth 1
+    assert s.given_for("p4")["node"] == other["id"]   # the depth-2 end is not given out
 
 
 def test_chain_closes_after_its_days(tmp_path):
@@ -194,15 +195,16 @@ def test_backup_while_writing(tmp_path):
 
 def test_open_chains_only(tmp_path):
     s = Store(tmp_path)
-    shut, live = s.create_chain("shut", png()), s.create_chain("live", png())
-    s.given_for("p1")
-    a = pass_on(s, "p1")                               # the older chain ("shut") gets a step
+    shut = s.create_chain("shut", png())
+    a = pass_on(s, "p1")                               # the only chain yet: it gets a step
+    live = s.create_chain("live", png())
     c = s.load_chain(shut["id"])
     c["status"] = "closed"
     s.save_chain(c)
     got = s.all_chains("open")
     assert [c["id"] for c in got] == [live["id"]] and list(got[0]["nodes"]) == [live["seed"]]
-    assert len(s.all_chains()) == 2 and len(s.all_chains()[0]["nodes"]) == 2
+    every = {c["id"]: c for c in s.all_chains()}
+    assert set(every) == {shut["id"], live["id"]} and len(every[shut["id"]]["nodes"]) == 2
     assert s.given_for("p2")["chain"] == live["id"]    # a closed chain's end is never given
     assert a["id"] not in {x["node"] for x in s.assignments().values()}
 

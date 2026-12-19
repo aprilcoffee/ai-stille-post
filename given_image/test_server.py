@@ -73,6 +73,7 @@ def test_open_chain_is_shape_only_then_whole_when_closed():
     server.archive_ix.checked, server.atlas.payload = 0, None   # the map's caches (up to 20 s in use)
     arch = stranger.get("/api/archive").get_json()["chains"][0]
     assert not arch.get("shape") and arch["title"] == "a seed title"
+    assert arch["closed_by"] == "depth" and arch["closed_at"]
     assert {n["prompt"] for n in arch["nodes"]} == {None, "first words", "second words"}
     m = stranger.get("/api/map").get_json()["chains"][0]
     assert "shape" not in m and all(n[3] is not None for n in m["nodes"])
@@ -226,6 +227,24 @@ def test_a_failed_generation_tells_the_public_nothing(monkeypatch):
     r = c.post("/api/generate", json={"prompt": "w"})
     assert r.status_code == 502 and "raw provider" not in r.get_data(as_text=True)
     assert c.get("/api/given").get_json()["drafts_left"] == left          # given back
+    server.store.clear_assignments()
+
+
+def test_closed_by_and_being_described():
+    adm = {"X-Admin-Token": "secret"}
+    cid = server.store.create_chain("i", SEED)["id"]
+    holder, stranger = client(), client()
+    server.store.close_all()                     # only chain "i" open from here
+    server.store.save_chain({**server.store.load_chain(cid), "status": "open"})
+    assert holder.get("/api/given").get_json()["given"]["url"].startswith(f"/img/{cid}/")
+    arch = {c["id"]: c for c in stranger.get("/api/archive").get_json()["chains"]}
+    assert [n["being_described"] for n in arch[cid]["nodes"]] == [True]
+    stranger.post(f"/api/admin/chains/{cid}", json={"status": "closed"}, headers=adm)
+    c = {c["id"]: c for c in stranger.get("/api/archive").get_json()["chains"]}[cid]
+    assert c["closed_by"] == "hand" and c["closed_at"]
+    stranger.post(f"/api/admin/chains/{cid}", json={"status": "open"}, headers=adm)
+    c = {c["id"]: c for c in stranger.get("/api/archive", headers=adm).get_json()["chains"]}[cid]
+    assert c["status"] == "open" and c["closed_by"] is None
     server.store.clear_assignments()
 
 
