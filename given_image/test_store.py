@@ -41,7 +41,7 @@ def test_events_given_skip_expired_paused(tmp_path):
         db.execute("UPDATE assignments SET expires = 0 WHERE participant = 'p1'")
     s.given_for("p9")
     gone = [e for e in s.all_events() if e["kind"] == "lease_expired"]
-    assert [(e["participant"], e["node"], e["data"]) for e in gone] == [("p1", x1["node"], {"drafts": 0})]
+    assert [(e["participant"], e["node"], e["data"]) for e in gone] == [("p1", x1["node"], {"drafts": 0, "expired_at": 0})]
     s.given_for("p9")
     assert len([e for e in s.all_events() if e["kind"] == "lease_expired"]) == 1   # once
 

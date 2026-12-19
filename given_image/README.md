@@ -145,7 +145,8 @@ time for the chosen one. Participants are a keyed hash, the same in every export
 `events.csv` (`/api/admin/events.csv`; `export-csv out.csv` writes it beside, as
 `out-events.csv`) is what left no image behind: `given` (with `branch`: the end was already held,
 and `depth`), `skip`, `generate_failed` (the kind of error only, never the provider's message),
-`lease_expired` (let go without passing on; `drafts` made by then) and `paused` (no image to give
+`lease_expired` (let go without passing on; `drafts` made by then, `expired_at`: when, since the
+row's time is when it was noticed) and `paused` (no image to give
 today; at most once an hour per participant). One row per event, with time, participant (the same
 keyed hash), chain and step. No words: what was written and not sent is not kept. Never public.
 

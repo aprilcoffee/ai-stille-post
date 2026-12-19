@@ -416,8 +416,10 @@ class Store:
         """
         with self.tx() as db:
             for r in db.execute("SELECT * FROM assignments WHERE expires <= ?", (now(),)).fetchall():
-                x = self._assignment(r)   # let go: nothing passed on within the lease
-                self._event(db, r["participant"], x, "lease_expired", {"drafts": x.get("drafts", 0)})
+                x = self._assignment(r)   # let go: nothing passed on within the lease. Noticed only
+                # when someone is next given an image, so the event's time is late; expired_at is not
+                self._event(db, r["participant"], x, "lease_expired",
+                            {"drafts": x.get("drafts", 0), "expired_at": round(r["expires"], 3)})
             db.execute("DELETE FROM assignments WHERE expires <= ?", (now(),))
             a = self.assignments()
             mine = a.get(pid)
