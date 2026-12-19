@@ -65,6 +65,17 @@ def test_day_cap_holds_in_parallel(tmp_path):
     assert s.generations_on(today()) == 4
 
 
+def test_day_left(tmp_path):
+    s, _ = setup(tmp_path, max_drafts=8, daily=2)
+    assert s.day_left() == 2
+    s.take_draft("p1")
+    assert s.day_left() == 1
+    s.take_draft("p1")
+    assert s.day_left() == 0
+    s2, _ = setup(tmp_path / "nocap", daily=0)
+    assert s2.day_left() is None
+
+
 def test_failed_generation_is_given_back(tmp_path):
     s, _ = setup(tmp_path, max_drafts=1, daily=1)
     assert s.take_draft("p1")[0]

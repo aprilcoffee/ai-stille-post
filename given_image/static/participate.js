@@ -28,6 +28,7 @@ const ICON = {
   another: '<svg class="i" viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="4" width="16" height="16"/><path d="M12 8v8M8 12h8"/></svg>',
   chains: '<svg class="i" viewBox="0 0 24 24" aria-hidden="true"><rect x="2" y="9" width="6" height="6"/><path d="M8 12h2"/><rect x="10" y="9" width="6" height="6"/><path d="M16 12h2"/><rect x="18" y="9" width="4" height="6"/></svg>',
 };
+const DAY_DONE = "Today's images have all been made. Come back tomorrow.";   // same words as server.py's 429
 const ARCHIVE = !!document.querySelector('a[href="/chains"]');
 
 // ------------------------------------------------------------------ what survives a reload
@@ -187,6 +188,9 @@ function render(next, { arrived = false } = {}) {
     return;
   }
   $("none").hidden = true; app.hidden = false;
+  // the day's images are used up: say so before anyone writes (quiet, not an error)
+  if (data.day_left === 0) setStatus(DAY_DONE);
+  else if ($("status").textContent === DAY_DONE) setStatus("");
   if (data.given.url !== givenUrl) {             // a new image is given (first load, skip, lease ran out)
     givenUrl = data.given.url;
     given.classList.remove("ready");

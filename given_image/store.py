@@ -415,6 +415,12 @@ class Store:
             db.execute("UPDATE daily SET generations = generations - 1 WHERE day = ? AND generations > 0",
                        (today(),))
 
+    def day_left(self) -> int | None:
+        """Generations still free today on the whole site; None when there is no daily cap."""
+        if not self.daily_generations:
+            return None
+        return max(0, self.daily_generations - self.generations_on(today()))
+
     def generations_on(self, day: str) -> int:
         r = self.db.execute("SELECT generations FROM daily WHERE day = ?", (day,)).fetchone()
         return r[0] if r else 0

@@ -193,6 +193,7 @@ def given_payload(pid: str, x: dict | None) -> dict:
                     "scores": d.get("scores"),
                     "url": f"/draft/{d['id']}.png"} for d in drafts],
         "drafts_left": max(0, store.max_drafts - x["drafts"]),
+        "day_left": store.day_left(),
         "scorer": embed_score.name(),
         "aspect_ratios": generator.ASPECT_RATIOS,
     }
