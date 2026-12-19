@@ -101,7 +101,7 @@ function build(chain) {
       fitWords(box, n.prompt);
     } else if (gone(n, "text")) track.append(put("words gone", `left:${X(n)}px;top:${wordsY(n)}px;width:${u.imgW}px;height:${u.wordsH}px`, "<p>Words taken down.</p>"));
     if (!(L.kids[n.id] || []).length) {   // how this end stopped
-      const cut = chain.closed_by === "days";
+      const cut = ["days", "hand", "all"].includes(chain.closed_by);   // stopped on the way: a slanted grey stroke (chains.js)
       track.append(put(`end${cut ? " cut" : ""}`, `left:${X(n) + u.lineX - 9}px;top:${imgY(n) + u.imgH / 2 + 24}px;width:20px;height:2px`));
     }
   }

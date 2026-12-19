@@ -388,7 +388,9 @@
     const h = (Date.now() / 1000 - t) / 3600;
     return h < 1 ? "under an hour" : h < 48 ? `${Math.round(h)} h` : `${Math.round(h / 24)} days`;
   }
-  // how a closed chain stopped (chain.closed_by, when the archive gives it)
+  // how a closed chain stopped (chain.closed_by, when the archive gives it). Only "depth" walked to its end:
+  // "days", "hand" and "all" stopped it on the way, drawn as a slanted grey stroke
+  const CUT_TITLE = { days: "Cut by age: closed before it reached its length", hand: "Closed by hand before it reached its length", all: "Closed when the work ended" };
   const stopped = (c) => c.shape ? "open" : c.closed_by === "days" ? `cut on ${day(c.closed_at || c.updated_at)}` : `closed ${day(c.closed_at || c.updated_at || c.created_at)}`;
 
   // the tree as lanes: a first child stays in its parent's lane, every other child opens a new lane
@@ -446,9 +448,9 @@
         else if (!c.shape && n.private) col.append(div("hush", `left:${lx(n) - 5}px;top:${ly(n) - 6}px`));
         else if (!end) col.append(div("tick", `left:${lx(n) - 3}px;top:${ly(n)}px`));
         if (end) {
-          const kind = c.shape ? (n.being_described ? "now" : "wait") : c.closed_by === "days" ? "cut" : "bar";
+          const kind = c.shape ? (n.being_described ? "now" : "wait") : CUT_TITLE[c.closed_by] ? "cut" : "bar";
           const e = div(`end ${kind}`, `left:${lx(n)}px;top:${ly(n) + (c.shape ? 0 : 40)}px`);
-          e.title = { now: "Being described now", wait: "Waiting for someone", bar: "Reached its length", cut: "Cut by age: closed before it reached its length" }[kind];
+          e.title = kind === "cut" ? CUT_TITLE[c.closed_by] : { now: "Being described now", wait: "Waiting for someone", bar: "Reached its length" }[kind];
           col.append(e);
         }
       }
