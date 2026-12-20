@@ -1,11 +1,12 @@
 // All chains (templates/chains.html, static/slide.css, atlas.py). Two ways of looking:
 //
 // The chutes (first): every chain is a red line going down, one step = one unit, so all chains share
-// one vertical axis. A chain still open is its shape only: the line, a tick per step, its forks and
-// its ends (dashed square: waiting; red dot: someone is describing it now). A closed chain is
-// public whole: its images sit on the line, and a click reads it beside the field.
+// one vertical axis. A chain still open is its shape only: a bare red line, its forks and its ends
+// (dashed square: waiting; red dot: someone is describing it now). Nothing on an open chain looks
+// finished: no ticks, and an end that has reached its length (node.full) gets no marker at all.
+// A closed chain is public whole: its images sit on the line, and a click reads it beside the field.
 // How a closed chain stopped is drawn at each end: a short bar (it reached its length) or a
-// dashed square (cut by age).
+// slanted grey stroke (cut by age, by hand, or when the work ended).
 //
 // The map (second, ?view=map): only closed chains, placed by how the machine sees each image.
 //
@@ -446,8 +447,8 @@
           col.append(b);
         } else if (!c.shape && gone(n, "image")) col.append(div("shot gone", `left:${lx(n) + 12}px;top:${ly(n) - 34}px`, "Image taken down."));
         else if (!c.shape && n.private) col.append(div("hush", `left:${lx(n) - 5}px;top:${ly(n) - 6}px`));
-        else if (!end) col.append(div("tick", `left:${lx(n) - 3}px;top:${ly(n)}px`));
-        if (end) {
+        else if (!end && !c.shape) col.append(div("tick", `left:${lx(n) - 3}px;top:${ly(n)}px`));
+        if (end && !(c.shape && n.full)) {   // a full end on an open chain says nothing until the chain is revealed
           const kind = c.shape ? (n.being_described ? "now" : "wait") : CUT_TITLE[c.closed_by] ? "cut" : "bar";
           const e = div(`end ${kind}`, `left:${lx(n)}px;top:${ly(n) + (c.shape ? 0 : 40)}px`);
           e.title = kind === "cut" ? CUT_TITLE[c.closed_by] : { now: "Being described now", wait: "Waiting for someone", bar: "Reached its length" }[kind];
