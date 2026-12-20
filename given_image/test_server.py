@@ -53,7 +53,7 @@ def test_open_chain_is_shape_only_then_whole_when_closed():
     assert arch["shape"] and not leaks(arch)
     assert {n["id"] for n in arch["nodes"]} == {seed, step1}
     m = stranger.get("/api/map").get_json()["chains"][0]
-    assert m["shape"] and "title" not in m and all(n[3:] == [None] * 6 for n in m["nodes"])
+    assert m["shape"] and "title" not in m and all(n[3:9] == [None] * 6 and n[9] in (True, False) for n in m["nodes"])
     one = stranger.get(f"/api/map/chain/{cid}").get_json()
     assert one["shape"] and not leaks(one) and len(one["items"]) == 2
     assert stranger.get(f"/img/{cid}/{seed}.png").status_code == 404
@@ -295,6 +295,18 @@ def test_an_end_at_max_depth_is_full_while_the_chain_is_open(monkeypatch):
     nodes = {n["id"]: n for n in server.app.test_client().get("/api/archive").get_json()["chains"][0]["nodes"]}
     assert set(nodes[next(iter(nodes))]) == {*server.SHAPE_NODE, "being_described", "full"}   # still no words
     assert sorted((n["depth"], n["full"]) for n in nodes.values()) == [(0, False), (1, False), (1, False), (2, True)]
+    # the same in the map and in the chain read beside it
+    from atlas import SHAPE_ITEM, Atlas
+    from journey import ArchiveIndex
+    ix = ArchiveIndex(st)
+    monkeypatch.setattr(server, "archive_ix", ix)
+    monkeypatch.setattr(server, "atlas", Atlas(st, ix, lambda: server.embed_score.MODEL_NAME))
+    anyone = server.app.test_client()
+    m = anyone.get("/api/map").get_json()["chains"][0]
+    assert m["shape"] and sorted((n[1], n[9]) for n in m["nodes"]) == [(0, False), (1, False), (1, False), (2, True)]
+    items = anyone.get(f"/api/map/chain/{cid}").get_json()["items"]
+    assert set(items[0]) == set(SHAPE_ITEM)
+    assert sorted((i["depth"], i["full"]) for i in items) == [(0, False), (1, False), (1, False), (2, True)]
 
 
 def test_consent_before_any_words_leave():
@@ -420,7 +432,7 @@ def test_six_months(tmp_path, monkeypatch, capsys):
     import json
     import random
     import re
-    from atlas import Atlas
+    from atlas import SHAPE_ITEM, Atlas
     from journey import ArchiveIndex
     from store import Store
     st = Store(tmp_path / "data", max_drafts=2, max_depth=3, max_chain_days=0, daily_generations=0)

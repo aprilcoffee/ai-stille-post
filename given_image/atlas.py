@@ -24,7 +24,7 @@ import time
 import numpy as np
 
 # what an open chain's step gives away: its place in the tree, and that someone is at it now
-SHAPE_ITEM = ("id", "parent", "depth", "created_at", "fork", "end", "paths", "branch", "being_described")
+SHAPE_ITEM = ("id", "parent", "depth", "created_at", "fork", "end", "paths", "branch", "being_described", "full")
 REBUILD_EVERY = 20.0   # seconds: at most this often a changed archive is projected again
 
 
@@ -108,7 +108,10 @@ class Atlas:
             nodes = []
             for nid in here:
                 n = c.nodes[nid]
-                if shape or nid not in pos:   # where it is in the tree, never where the model places it
+                if shape:   # where it is in the tree, never where the model places it; last: full
+                    nodes.append([nid, n["depth"], index.get(n["parent"], -1), *(None,) * 6, self.full(c, nid)])
+                    continue
+                if nid not in pos:
                     nodes.append([nid, n["depth"], index.get(n["parent"], -1), *(None,) * 6])
                     continue
                 x, y, z = (round(float(v), 4) for v in pos[nid])
@@ -119,6 +122,11 @@ class Atlas:
                        {"id": c.id, "title": c.title, "status": c.status, "nodes": nodes})
         return {"measured": measured, "model": model if measured else None,
                 "points": sum(len(c["nodes"]) for c in out), "chains": out}
+
+    def full(self, c, nid: str) -> bool:
+        """An end at MAX_DEPTH: nobody is given it, the open chain waits for its other ends."""
+        md = self.store.max_depth
+        return bool(md) and not c.kids.get(nid) and c.nodes[nid]["depth"] >= md
 
     # ------------------------------------------------------------------ one chain, for reading
     def chain(self, cid: str, live: set = frozenset(), full: bool = False) -> dict | None:
@@ -147,7 +155,7 @@ class Atlas:
             it["parent"] = c.nodes[nid]["parent"]
             it["branch"] = it["paths"] > 1 and c.next.get(it["parent"]) != nid
             if shape:
-                it = {k: it[k] for k in SHAPE_ITEM}
+                it = {**{k: it[k] for k in SHAPE_ITEM if k != "full"}, "full": self.full(c, nid)}
             items.append(it)
         steps = max((n["depth"] for n in c.nodes.values()), default=0)
         if shape:
