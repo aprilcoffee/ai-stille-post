@@ -156,9 +156,16 @@ def is_admin() -> bool:
     # so "from this machine" is not a safe test.)
     if not ADMIN_TOKEN:
         return False
-    token = (request.headers.get("X-Admin-Token") or session.get("admin_token")
-             or request.args.get("token", ""))
+    if secrets.compare_digest(session.get("admin", ""), admin_mark()):
+        return True
+    token = request.headers.get("X-Admin-Token") or request.args.get("token", "")
     return secrets.compare_digest(token.encode(), ADMIN_TOKEN.encode())
+
+
+def admin_mark() -> str:
+    """What the session cookie keeps for the admin: a keyed hash, never the token itself
+    (the cookie is signed, not encrypted). A new ADMIN_TOKEN ends every admin session."""
+    return hmac.new(app.secret_key.encode(), b"admin:" + ADMIN_TOKEN.encode(), hashlib.sha256).hexdigest()
 
 
 @app.before_request
@@ -169,7 +176,7 @@ def token_to_cookie():
         return None
     t = request.args.get("token", "")
     if ADMIN_TOKEN and secrets.compare_digest(t.encode(), ADMIN_TOKEN.encode()):
-        session["admin_token"] = t
+        session["admin"] = admin_mark()
     rest = urlencode([(k, v) for k, v in request.args.items(multi=True) if k != "token"])
     return redirect(request.path + (f"?{rest}" if rest else ""))
 
@@ -200,6 +207,7 @@ def admin_only(f):
 def to_png(data: bytes, max_side: int = 1536) -> bytes:
     img = Image.open(io.BytesIO(data))
     img = img.convert("RGB")
+    img.info.clear()   # no text chunks, EXIF or ICC: a Comfy PNG carries its whole workflow (words, seed)
     img.thumbnail((max_side, max_side))
     buf = io.BytesIO()
     img.save(buf, "PNG")
@@ -371,6 +379,7 @@ def _jpeg(cid: str, nid: str, src: Path, w: int) -> Path:
         pass
     out.parent.mkdir(parents=True, exist_ok=True)
     img = Image.open(src).convert("RGB")
+    img.info.clear()   # nothing of the source's metadata in the copy
     if img.width > w:
         img = img.resize((w, max(1, round(img.height * w / img.width))), Image.LANCZOS)
     tmp = out.with_name(f"{out.stem}.{secrets.token_hex(4)}.tmp")
@@ -382,6 +391,7 @@ def _jpeg(cid: str, nid: str, src: Path, w: int) -> Path:
 @lru_cache(maxsize=1024)
 def _thumb(path: str, mtime: float, w: int) -> bytes:
     img = Image.open(path).convert("RGB")
+    img.info.clear()
     img = img.resize((w, max(1, round(img.height * w / img.width))), Image.LANCZOS)
     buf = io.BytesIO()
     img.save(buf, "PNG")
@@ -455,7 +465,7 @@ def api_generate():
         return jsonify({"error": f"You have used all {store.max_drafts} images for this one. "
                                  "Choose one of them and pass it on.", "limit": "image"}), 429
     try:
-        png = generator.generate(prompt, aspect)
+        png = to_png(generator.generate(prompt, aspect))   # pixels only, no metadata
     except Exception as e:
         print(f"[generate] failed: {e}")   # the provider's own words stay in the log
         store.refund_draft(pid)
@@ -486,7 +496,7 @@ def api_submit():
         chain, node = store.submit(pid, did)
     except ValueError as e:
         abort(409, str(e))
-    print(f"[submit] chain={chain['id']} depth={node['depth']} prompt={node['prompt'][:60]!r}")
+    print(f"[submit] chain={chain['id']} depth={node['depth']} node={node['id']} chars={len(node['prompt'] or '')}")   # never the words
     threading.Thread(target=embed_pending, daemon=True).start()   # its place on the map
     return jsonify({"ok": True, "depth": node["depth"], "chain": chain["title"]})
 
