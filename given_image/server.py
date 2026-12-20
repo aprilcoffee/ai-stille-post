@@ -518,7 +518,10 @@ def api_archive():
                         "updated_at": c.get("updated_at"), "seed": c["seed"], "shape": True,
                         # being_described: an end someone holds right now (no who, no what)
                         "nodes": [{**{k: n.get(k) for k in SHAPE_NODE},
-                                   "being_described": n["id"] not in has_kids and (c["id"], n["id"]) in live}
+                                   "being_described": n["id"] not in has_kids and (c["id"], n["id"]) in live,
+                                   # an end at MAX_DEPTH: nobody is given it, the chain waits for its other ends
+                                   "full": bool(store.max_depth) and n["id"] not in has_kids
+                                           and n["depth"] >= store.max_depth}
                                   for n in nodes.values()],
                         "leaves": len(store.leaves(c))})
             continue

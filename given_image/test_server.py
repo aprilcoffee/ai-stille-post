@@ -279,6 +279,24 @@ def test_closed_by_and_being_described():
     server.store.clear_assignments()
 
 
+def test_an_end_at_max_depth_is_full_while_the_chain_is_open(monkeypatch):
+    from store import Store
+    st = Store(tempfile.mkdtemp(), max_depth=2, branch_on_conflict=True)
+    monkeypatch.setattr(server, "store", st)
+    monkeypatch.setattr(server, "embed_pending", lambda: 0)   # no map thread outliving this store
+    cid = st.create_chain("full", SEED)["id"]
+    a, b = client(), client()
+    a.get("/api/given"), b.get("/api/given")             # both given the seed: a branch
+    pass_on(a, "one")
+    pass_on(b, "two")
+    pass_on(client(), "three")                           # one branch walked to MAX_DEPTH (2)
+    c = st.load_chain(cid)
+    assert c["status"] == "open"
+    nodes = {n["id"]: n for n in server.app.test_client().get("/api/archive").get_json()["chains"][0]["nodes"]}
+    assert set(nodes[next(iter(nodes))]) == {*server.SHAPE_NODE, "being_described", "full"}   # still no words
+    assert sorted((n["depth"], n["full"]) for n in nodes.values()) == [(0, False), (1, False), (1, False), (2, True)]
+
+
 def test_consent_before_any_words_leave():
     server.store.create_chain("j", SEED)
     c = client(agree=False)
