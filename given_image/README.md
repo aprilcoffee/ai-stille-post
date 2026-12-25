@@ -1,4 +1,4 @@
-# The Given Image
+# Ekphrasis Slide
 
 A public, asynchronous web app built around one repeated act: **describing what you see**.
 
@@ -16,10 +16,10 @@ no groups: anyone can join at any time.
 
 | Page | Who | What |
 |---|---|---|
-| `/` | participants | One image and a place to write. After generating, the page shows the given image with the words on the left, and the new image with its SigLIP 2 rating and "Pass it on" on the right. The participant passes it on or tries again. New images take the given image's format. |
-| `/chains` | public, linked from `/` | All chains at once, one row each, from seed to newest end (splits stacked). Switch between an overview and a view with every description; click an image to see it large with its scores. Updates live. |
+| `/` | participants | The given image at the top of a red line, a place to write beside it. The words are written once: after the first image is made they are locked, and "try again" makes a new image from the same words. Each try appears under the given image with its SigLIP 2 resemblance; earlier tries stay as small prints to choose from. "Pass on" sends the chosen image into the chain. New images take the given image's format. |
+| `/chains` | public, linked from `/` | A map of the whole archive. Every image passed on is a point in 3D, placed by how the machine (SigLIP 2) sees it: images it finds alike are near each other, and each chain is a thin line from step to step, so how far a chain drifted is a distance you can see. Drag to turn, scroll or pinch to zoom. Click a point to read its chain beside the map, straight down: step number, the words, the image those words made, the machine's score. Open circles show where the machine places the words themselves. The address follows what you read (`/chains/<chain>/<step>`); the shuffle button opens a chain at random; `?drift=1` turns the map slowly by itself. |
 | `/screen` | installation | Full-screen slideshow: each chain from seed to newest end, image and description. `?seconds=8` sets the time per image, `?chain=<id>` shows one chain. |
-| `/admin` | you | Start chains from seed images, close/reopen chains, hide unwanted images, release held images, download the archive. |
+| `/admin` | you | Start chains from seed images, close/reopen chains, take down the words or the image of one step (the chain goes on; the public gets `prompt`/`url` null and `redacted`), hide a step with everything after it (the extreme case), release held images, download the archive. |
 
 ## How a chain moves
 
@@ -32,6 +32,12 @@ no groups: anyone can join at any time.
   one anyway. Both then submit onto the same image and the chain **splits into a
   tree**. The archive shows splits as stacked branches. Set
   `BRANCH_ON_CONFLICT=0` to keep chains strictly linear (people then wait).
+- **Private seeds.** A chain's seed can be kept private (a personal photo, for
+  example): only the first person given it ever sees it. The archive and `/screen`
+  start that chain at step 1, with the words someone wrote about an image the
+  reader never sees, and the server answers 404 to anyone else asking for the
+  seed image. Set it with `python server.py add-seed --private photo.jpg`, the
+  checkbox when uploading in `/admin`, or "Keep seed private" on an existing chain.
 - **Generations.** Each participant can generate up to 8 drafts per given image
   (`MAX_DRAFTS`), which caps API cost, then passes one on.
 - **Machine reading (SigLIP 2).** Every generation is scored by a multimodal
@@ -71,59 +77,228 @@ cache, or downloaded on first use). The terminal prints `[score] loaded ...`, or
 | Variable | Default | |
 |---|---|---|
 | `STABILITY_API_KEY` | — | Required unless `GENERATOR=fake`. |
-| `ADMIN_TOKEN` | — | **Set this on a public server.** Admin is then at `/admin?token=...`. Without it, admin only works from the same machine. |
+| `ADMIN_TOKEN` | — | Needed for `/admin`; without it nobody is admin, also on your own machine (for local work put e.g. `ADMIN_TOKEN=dev` in `.env`). Open `/admin?token=...` once: the token is kept in the session cookie and taken out of the address. |
+| `DAILY_GENERATIONS` | `110` | Images made per day on the whole site (about 1000 € / 20,000 images over six months). When they are used up, participants are told to come back tomorrow. `0`: no cap. The day turns at the server's midnight (set `TZ`). |
 | `SECRET_KEY` | generated | Signs the anonymous participant cookie. Generated once into `data/.secret_key` if unset. |
 | `PORT` | `5070` | |
-| `DATA_DIR` | `./data` | Where chains, images and drafts are stored. |
-| `ARCHIVE_PUBLIC` | `1` | `0` hides `/chains` and `/screen` from the public (admin can still see them with the token). With `1`, participants can read earlier descriptions in `/chains` before writing their own. |
+| `DATA_DIR` | `./data` | Where the database and the images are stored. |
+| `DEMO` | `0` | `1` serves the sample chains in `DEMO_DATA_DIR` instead of the archive, to try out layouts. The real archive is never touched; `/admin` says when demo data is on. |
+| `DEMO_DATA_DIR` | `./data-demo` | The sample data folder. Any data folder works here, including an old one of JSON files (it is imported on first start). |
+| `ARCHIVE_PUBLIC` | `1` | `0` hides `/chains` and `/screen` from the public (admin can still see them with the token). With `1`, a closed chain is public whole (images, words, scores, its place on the map); an open chain only as its shape (steps, branches, times), so nobody reads the words before writing their own. Reopening a chain by hand closes it again if it is due. |
 | `LEASE_MINUTES` | `30` | How long a given image is held for one participant. |
 | `MAX_DRAFTS` | `8` | Generations per participant per given image. |
+| `PHASE` | `running` | `archive` once the run is over (after `python server.py close-all`): `/` goes to `/chains`, taking part answers 410, the model is not loaded; admin can still hide a step and export. |
+| `CONSENT_VERSION` | `draft-1` | The version of the terms on `/privacy`. A participant agrees to it (`POST /api/consent`) before any image is made, since the words leave this server then; a new version asks everyone again. research.csv records which version applied to each image. |
+| `GENERATIONS_PER_IP_HOUR` | `20` | Images one address may make in an hour (counted under a keyed hash, never the IP itself). Over it, `/api/generate` answers 429 with `limit: "ip"`. `0`: no limit. |
+| `RATE_EXEMPT_IPS` | — | Comma-separated addresses the hourly limit does not apply to, e.g. the venue's network, where every visitor shares one address. The daily cap still applies. |
+| `TRUSTED_PROXIES` | `0` | How many proxies (Caddy, nginx) stand in front of the app; `1` behind one. Needed for the limit above, else every request comes from the proxy's address. Never set it higher than true: the address could then be faked. |
+| `MAX_DEPTH` | `12` | A chain grows this many steps: an end this deep is not given out, and the chain closes when every end has reached it. `0`: no limit. (Not decided yet.) |
+| `MAX_CHAIN_DAYS` | `30` | A chain closes this many days after it started, wherever its ends are, so a stalled end does not hold it open. `0`: no limit. (Not decided yet.) |
 | `BRANCH_ON_CONFLICT` | `1` | `0` = never split chains. |
-| `GENERATOR` | `stability` | `fake` for placeholder images. |
+| `GENERATOR` | `stability` | `comfy` to generate on Comfy Cloud with SD3.5 open weights, `fake` for placeholder images. |
+| `FAKE_POOL` | — | With `GENERATOR=fake`: a folder of PNGs to return instead of placeholders (for demos). |
+| `COMFY_API_KEY` | — | Required with `GENERATOR=comfy` (from platform.comfy.org; needs a Comfy Cloud subscription). |
+| `COMFY_CKPT` | `sd3.5_medium_incl_clips_t5xxlfp8scaled.safetensors` | Checkpoint on Comfy Cloud. |
+| `COMFY_STEPS` | `28` | Sampling steps (more is slower and finer). |
+| `COMFY_TIMEOUT` | `120` | Seconds to wait for one image (one takes about 40). Then the job is cancelled on Comfy Cloud (best effort) and the try is given back to the participant. |
 | `STABILITY_MODEL` | `sd3.5-flash` | |
 | `SCORER` | `siglip2` | `off` to skip scoring, `fake` for made-up scores while testing. |
 | `EMBED_MODEL` | `google/siglip2-base-patch16-224` | Any SigLIP / SigLIP 2 checkpoint name or local folder, e.g. `google/siglip2-so400m-patch14-384` for a larger model. |
 | `EMBED_DEVICE` | auto | `cuda`, `mps` or `cpu`. |
 
+## The map
+
+Each step's image, and the words that made it, are embedded with the same SigLIP 2
+model that scores them (table `embeddings`). The map is a principal-component
+projection of all image embeddings to three axes, rebuilt when the archive changes
+(`atlas.py`). New steps are embedded in the background after they are passed on;
+`python server.py embed` embeds everything not yet on the map (for an imported
+archive, or after changing `EMBED_MODEL`). Without the model (`SCORER=fake` or `off`)
+nothing is measured and the map says so, laying chains out by order and depth only.
+Private seeds are never on the map.
+
 ## Data on disk
 
 ```
 data/
-  chains/<chain_id>/
-    chain.json          # title, status, and every step: parent, description, SigLIP scores, time
-    nodes/<node_id>.png
-  drafts/<participant>/ # every generated draft, including ones not passed on
-  assignments.json      # who currently holds which image
+  archive.db            # SQLite: chains, steps, every draft, who holds which image, map embeddings
+  chains/<chain_id>/nodes/<node_id>.png   # the image of each step
+  drafts/<participant>/<draft_id>.png     # every image made, passed on or not
+  thumbs/               # smaller copies, made on demand (safe to delete)
 ```
 
-Everything is plain JSON and PNG, so the archive stays readable without the app.
+The database has five tables: `embeddings` (for the map), `chains`, `nodes` (each step: its parent, the
+words that made it, SigLIP scores, author, time, hidden or not), `drafts` (every
+try, linked to the image it was made from and, once passed on, to the step it
+became) and `assignments` (who holds which image until when). SQLite is part of
+Python: there is no database server to install or run.
+
+"Download the archive" in `/admin` (or `python server.py export-bundle out.zip`) gives a zip
+anyone can read without the app: `archive.db`, `chains/<id>/chain.json`, every image (the steps and
+every draft, chosen or not), `research.csv` and `events.csv`. It is written to `DATA_DIR/exports/` first.
+
+`research.csv` alone: `/api/admin/export.csv` or `python server.py export-csv out.csv`. One row per
+image made: the words, word and token counts (`siglip_truncated`: SigLIP read only the first 64
+tokens), the scores, the generator and scorer models (recorded from this version on), tries and
+time for the chosen one. Participants are a keyed hash, the same in every export. Note that
+`archive.db` and the draft folders still hold the raw anonymous ids.
+
+`events.csv` (`/api/admin/events.csv`; `export-csv out.csv` writes it beside, as
+`out-events.csv`) is what left no image behind: `given` (with `branch`: the end was already held,
+and `depth`), `skip`, `generate_failed` (the kind of error only, never the provider's message),
+`lease_expired` (let go without passing on; `drafts` made by then, `expired_at`: when, since the
+row's time is when it was noticed) and `paused` (no image to give
+today; at most once an hour per participant). One row per event, with time, participant (the same
+keyed hash), chain and step. No words: what was written and not sent is not kept. Never public.
+
+At the end of the run: `python server.py close-all`, `python server.py embed` (every step needs
+its place on the map), then `python server.py export-static site/`. It writes what the public
+API gives as JSON at the same paths (`api/archive.json`, `api/map.json`,
+`api/map/chain/<cid>.json`) and every public image as `img/<cid>/<nid>-<w>.jpg` (160, 320, 960
+wide), no drafts; `static.json` says what is there. It refuses while a chain is open or a step
+has no place. With it come the pages: `index.html` (the chains; a chain's address is
+`index.html#/<chain>/<step>`), `screen.html` (the installation), `impressum.html`, `privacy.html`,
+and `static/` with the fonts (Anton, Courier Prime, Archivo Narrow, SIL Open Font License, licences
+in `static/fonts/`), so the copy asks nothing of Google or of this server. Any static host will do;
+to look at it: `python -m http.server -d site`.
+
+Curation (`/admin/curate`): a branch is named by its chain and its end (the last step's id) and
+marked keep or out (or left undecided) in one draft, with a title and an introduction. Only a closed
+chain can be marked. Fixing the draft copies the kept branches into a read-only reading named by
+the day (`2026-12-19`, a second one that day `2026-12-19-2`); the draft stays. The public reads
+the fixed readings at `/api/readings` and `/api/reading/<id>`, and the static copy writes them as
+`api/readings.json` and `api/reading/<id>.json`; it warns (on the console and in `static.json`)
+about a kept branch whose end has been hidden since. `static.json`'s `default_reading` is still
+`null`. The curator's notes on a step (`curator_note`, `branch_note`) are shown on the admin
+pages only, never in a public API or the static copy. Marking, fixing and notes stay possible with
+`PHASE=archive`.
+
+A data folder from an earlier version (`chains/*/chain.json`) is imported into
+`archive.db` the first time the app starts on it; the old files are kept,
+renamed `chain.imported.json`.
+
 Participants are anonymous: a random id in a cookie, never shown publicly.
 
-## Running publicly
+## Moving to a server
 
-Run one server process (state is kept in files with a process-wide lock), for example:
+1. Stop the app (or take a consistent copy while it runs:
+   `python server.py backup archive-copy.db`, then copy the image folders).
+2. Copy the whole `data/` folder to the server.
+3. Start the app there with `DATA_DIR` pointing at it. Nothing else moves:
+   everything the archive is lives in that folder.
+
+Run one server process, for example:
 
 ```bash
 pip install gunicorn
 gunicorn -w 1 --threads 8 -b 0.0.0.0:5070 server:app
 ```
 
-Put it behind HTTPS (e.g. Caddy or nginx), set `ADMIN_TOKEN`, and back up `data/`.
+Put it behind HTTPS (e.g. Caddy or nginx), set `ADMIN_TOKEN` and `SECRET_KEY`
+(and `TRUSTED_PROXIES=1` behind one proxy), and back up `data/` every night (below).
+
+`/healthz` is for a monitor (an uptime service, or a cron job with `curl -f`): 200 with
+`{"ok", "db", "phase", "scorer", "daily_generations", "generations_today"}`, 503 if the database
+cannot be read. It gives no content.
+
+### Nightly backup
+
+`python server.py backup <file>` copies the database with SQLite's own backup API: a whole,
+consistent copy even while the app is writing (WAL mode), so the app keeps running. The images
+are plain files that are only ever added, so `rsync` copies the new ones. Keep the copies on
+another machine: a backup on the same disk is lost with it.
+
+An example (every name and path below is a placeholder; put in your own):
+
+```sh
+#!/bin/sh
+# backup.sh: the database, then the images, to another machine
+set -eu
+APP=/srv/ekphrasis/given_image             # where server.py is
+DATA=/srv/ekphrasis/data                   # DATA_DIR
+KEEP=/srv/ekphrasis/backups                # database copies on this machine
+DEST="backup-user@BACKUP-HOST:ekphrasis"   # the other machine (placeholder)
+DAYS=14                                    # how many nightly database copies to keep
+
+mkdir -p "$KEEP"
+cd "$APP" && DATA_DIR="$DATA" python server.py backup "$KEEP/archive-$(date +%F).db"
+find "$KEEP" -name 'archive-*.db' -mtime +"$DAYS" -delete
+rsync -a --delete "$KEEP/" "$DEST/db/"                 # the same DAYS copies there
+rsync -a "$DATA/chains" "$DATA/drafts" "$DEST/images/" # never --delete: images are kept
+```
+
+```cron
+# crontab -e on the server: every night at 03:30 (server time)
+30 3 * * * /srv/ekphrasis/backup.sh >> /var/log/ekphrasis-backup.log 2>&1
+```
+
+To restore: stop the app, put a copy back as `DATA_DIR/archive.db` and the image folders back in
+`DATA_DIR`, start the app. Try a restore once on another machine before the run starts.
+
+## Running the six months
+
+What to run, and when. `APP-HOST` is the server, `example.org` its public address and
+`ARCHIVE-HOST` wherever the static copy will live: placeholders, replace them with your own.
+Commands run on `APP-HOST` in the app folder, with the same `.env` the app uses.
+`test_server.py::test_six_months` walks this whole path on fake data.
+
+**Before the opening**
+
+1. In `.env`: `STABILITY_API_KEY`, `ADMIN_TOKEN`, `SECRET_KEY`, `CONSENT_VERSION` (the version
+   of the text on `/privacy`), `TRUSTED_PROXIES=1` behind Caddy or nginx, `RATE_EXEMPT_IPS` for
+   the venue's network. Keep `DAILY_GENERATIONS`, `MAX_DEPTH` and `MAX_CHAIN_DAYS` unless the
+   budget or the plan changes.
+2. Start the app (see "Moving to a server") and check `https://example.org/healthz`.
+3. Seeds: `python server.py add-seed seeds/*.jpg` (`--private` for a seed only the first
+   participant sees).
+4. Set up the nightly backup (below) and restore it once on another machine.
+5. Walk through it once yourself: agree, describe, pass on. Then `/admin?token=...`.
+
+**Months 1 to 4: running**
+
+- Look at `/admin` now and then: take down words or an image that should not be public, hide a
+  step if it must go with everything after it. Chains close by themselves (depth or days).
+- `/healthz` shows the images made today against `DAILY_GENERATIONS`.
+- New seeds whenever the open chains run low: `python server.py add-seed ...`.
+- If the terms on `/privacy` change, raise `CONSENT_VERSION` and restart: everyone is asked again.
+- For the research, any time: `python server.py export-csv research-$(date +%F).csv` (also writes
+  `research-<date>-events.csv`).
+
+**Month 4: the selection**
+
+- `/admin/curate`: mark the ends of closed chains keep or out, give the reading a title and an
+  introduction, fix it. A fixed reading is public at `/api/readings`; the draft stays, so a
+  later reading can be fixed the same way.
+
+**Month 6: the end**
+
+1. `python server.py close-all`: every open chain closes; nobody is holding an image any more.
+2. Set `PHASE=archive` in `.env` and restart: taking part ends, the archive stays readable,
+   hiding a step and curation still work.
+3. `python server.py embed`: every step gets its place on the map (slow on a CPU; it can run
+   while the archive is online).
+4. The last selection in `/admin/curate`, if there is one.
+5. Keep everything: `python server.py export-bundle ekphrasis-final.zip`,
+   `python server.py export-csv research-final.csv`, `python server.py backup archive-final.db`,
+   and copy them off `APP-HOST`.
+6. `python server.py export-static site/`. Read its warnings (a kept branch hidden since it was
+   fixed). Look at it with `python -m http.server -d site`, then copy `site/` to `ARCHIVE-HOST`
+   (any static host; no server, no database). Which reading it opens with
+   (`default_reading` in `static.json`) is still to be decided.
+7. Once the copy is online and checked, `APP-HOST` can be shut down. The bundle and the backup
+   are the archive from then on; the API keys can be revoked.
 
 ## Design
 
-Three voices, three typefaces: what people write is set in Newsreader (serif),
-what the machine reads or does in IBM Plex Mono, and the interface, kept small,
-in IBM Plex Sans. One colour, ultramarine, is reserved for the machine and only
-ever marks a SigLIP score. Corners are square and buttons are plain blocks, so
-the pages read as a record rather than a product.
+Black on off-white paper, square and straight, with one red: a thin line, the
+slope, running from the given image down to the one made from the words, and
+in `/chains` down through every image. What people write is set in Courier
+Prime; the interface, kept small, in Archivo Narrow. Buttons are icons where
+they can be. The type size never changes with the length of the words. Images
+are never cropped. The SigLIP score is set in red and only shown when it is real.
+`/screen` and `/admin` keep the earlier plain look (`static/style.css`).
 
-In `/chains` the default view reads each row as the act happened: an image, the
-words someone wrote about it, the image made from those words. The words sit
-on the line between two images, as large as the images allow. "Images only"
-hides them. `/screen` shows the words first, then the image made from them.
-
-Animation uses [Motion](https://motion.dev), vendored in `static/vendor/`, only
-in answer to an action (a new image appearing, the image passing into the chain).
-If the font service can't be reached, or the visitor prefers reduced motion,
-the pages work the same with fallback fonts and without animation.
+Motion is plain CSS, a fade, and only in answer to an action (a new image
+appearing, the chosen image passed on). If the font service can't be reached,
+or the visitor prefers reduced motion, the pages work the same with fallback
+fonts and without animation.

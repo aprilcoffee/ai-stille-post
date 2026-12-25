@@ -1,194 +1,438 @@
-// Front page. The layout moves through three stages, set as a class on #work:
-//   looking    only the given image and the line to write on
-//   making     the new image is being generated
-//   deciding   given + words on the left, new image + rating + "Pass it on" on the right
+// Taking part (templates/participate.html, static/slide.css).
+//
+// The server holds everything that matters: the image given to this person (a lease), and the
+// images made for it (drafts, newest first in /api/given). The page keeps only what must survive
+// a reload and is not on the server yet: the words being written, that an image is being made,
+// and the "done" hand-over for a while after passing on.
+//
+// You write once. After the first image the words are locked, here and on the server
+// (server.py /api/generate uses the words of the first image), and "try again" makes another
+// image from the same words. Every image made stays a thumbnail with its number; the one
+// chosen is the one passed on.
+
 const $ = (id) => document.getElementById(id);
-let state = null;      // last /api/given payload
-let selected = null;   // the try currently shown
-let busy = false;
+const app = $("app"), given = $("given"), made = $("made"), prompt = $("prompt"), read = $("read");
+const bar = $("bar");
+const REDUCE = matchMedia("(prefers-reduced-motion: reduce)").matches;
 
-function show(section) {
-  for (const id of ["work", "none", "done"]) $(id).classList.toggle("hidden", id !== section);
-}
-function setStage(stage) {
-  const work = $("work");
-  if (work.classList.contains(stage)) return;
-  const apply = () => {
-    work.classList.remove("looking", "making", "deciding");
-    work.classList.add(stage);
-  };
-  // Leaving or entering "looking" changes the layout from one column to two:
-  // slide the given image and the words to their new place instead of jumping.
-  if (work.classList.contains("looking") || stage === "looking") {
-    flip([$("given")], apply);  // the image moves; text never scales
-    animateIn(document.querySelector(".writing"), { opacity: [0, 1] }, { duration: 0.35, delay: 0.2 });
-    animateIn(document.querySelector(".new-block"), { opacity: [0, 1] }, { duration: 0.4, delay: 0.18 });
-  } else {
-    apply();
-  }
-}
-function setStatus(msg, isError = false) {
-  $("status").textContent = msg || "";
-  $("status").classList.toggle("error", isError);
-}
-function growTextarea() {
-  const t = $("prompt");
-  t.style.height = "auto";
-  t.style.height = `${t.scrollHeight}px`;
-}
-const promptKey = () => (state && state.given ? `tgi_prompt_${state.given.url}` : null);
+let data = null;        // the last /api/given payload
+let chosen = null;      // id of the draft shown and to be passed on
+let beat = "looking";
+let busy = false;       // a request is out
+let givenUrl = null;
 
-// New images take the format of the given image (nearest supported ratio).
+const ICON = {
+  make: '<svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12h15M13 6l6 6-6 6"/></svg>',
+  again: '<svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M19 12a7 7 0 1 1-2.05-4.95"/><path d="M19 4v4h-4"/></svg>',
+  pass: '<svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12h13M11 6l6 6-6 6"/><path d="M21 4v16"/></svg>',
+  another: '<svg class="i" viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="4" width="16" height="16"/><path d="M12 8v8M8 12h8"/></svg>',
+};
+const DAY_DONE = "Today's images have all been made. Come back tomorrow.";   // same words as server.py's 429
+
+// ------------------------------------------------------------------ what survives a reload
+const WORDS_KEY = () => (givenUrl ? `es_words_${givenUrl}` : null);
+const MAKING_KEY = "es_making";        // {url, n, at}: an image was asked for; n drafts existed then
+const MAKING_KEEP_MS = 3 * 60 * 1000;  // longer than any generation
+const DONE_KEY = "es_done";            // {given, words, made, at}
+const DONE_KEEP_MS = 15 * 60 * 1000;
+const store = {
+  get(k) { try { return JSON.parse(sessionStorage.getItem(k)); } catch { return null; } },
+  set(k, v) { try { sessionStorage.setItem(k, JSON.stringify(v)); } catch { /* private mode */ } },
+  del(k) { try { sessionStorage.removeItem(k); } catch { /* private mode */ } },
+};
+
+// ------------------------------------------------------------------ small things
+function announce(msg) { const a = $("announce"); a.textContent = ""; setTimeout(() => { a.textContent = msg; }, 50); }
+function setStatus(msg, error = false) { const s = $("status"); s.textContent = msg || ""; s.classList.toggle("error", !!error && !!msg); }
+const drafts = () => (data && data.drafts ? data.drafts.slice().reverse() : []);   // oldest first
+const draft = (id) => drafts().find((d) => d.id === id);
+const lockedWords = () => { const d = drafts(); return d.length ? d[0].prompt || "" : null; };
+function scoreOf(d) {
+  if (!d || !d.scores || d.scores.fake || !data || data.scorer === "fake") return null;
+  const s = d.scores.similarity;
+  return typeof s === "number" ? s : null;
+}
 function aspectForGiven() {
-  const img = $("given");
-  const ratios = (state && state.aspect_ratios) || ["1:1"];
-  if (!img.naturalWidth) return "1:1";
-  const r = img.naturalWidth / img.naturalHeight;
+  const ratios = (data && data.aspect_ratios) || ["1:1"];
+  if (!given.naturalWidth) return ratios.includes("4:3") ? "4:3" : ratios[0];
+  const r = given.naturalWidth / given.naturalHeight;
   return ratios.reduce((best, a) => {
-    const [w, h] = a.split(":").map(Number);
-    const [bw, bh] = best.split(":").map(Number);
+    const [w, h] = a.split(":").map(Number), [bw, bh] = best.split(":").map(Number);
     return Math.abs(Math.log(w / h / r)) < Math.abs(Math.log(bw / bh / r)) ? a : best;
   });
 }
 
-function updateGenerateButton() {
-  const hasText = $("prompt").value.trim().length > 0;
-  const deciding = $("work").classList.contains("deciding");
-  $("btn-generate").classList.toggle("hidden", !hasText);
-  $("btn-generate").textContent = deciding ? "Try again" : "Make an image";
-  $("btn-generate").classList.toggle("quiet", deciding);
-  $("btn-generate").disabled = busy || (state && state.drafts_left === 0);
+// ------------------------------------------------------------------ the beat
+function setBeat(b) {
+  beat = b;
+  for (const c of ["looking", "telling", "making", "seeing", "passing", "done"]) app.classList.toggle(c, c === b);
+  const writing = b === "looking" || b === "telling";
+  prompt.hidden = !writing;
+  prompt.readOnly = !writing;
+  read.style.display = writing ? "none" : "block";
+  $("ph").hidden = b !== "looking";
+  const locked = b === "seeing" || b === "passing" || b === "done";   // an image exists: the words are set
+  app.classList.toggle("locked", locked);
+  $("lock").hidden = !locked || b === "done";   // in done the bar says it
+  drawBar();
+  followLine();
 }
 
-function render(data) {
-  const previous = selected;
-  state = data;
-  if (!data.given) { show("none"); return; }
-  show("work");
-
-  if ($("given").getAttribute("src") !== data.given.url) {
-    $("given").src = data.given.url;
-    const n = data.given.depth || 0;
-    $("lineage").textContent = n === 0 ? "Nobody has described this image yet."
-      : n === 1 ? "One person looked at this before you." : `${n} people looked at this before you.`;
-    $("prompt").value = localStorage.getItem(promptKey()) || "";
-    selected = null;
-    animateIn($("given"), { opacity: [0, 1] }, { duration: 0.6, ease: "easeOut" });
-  }
-
-  const tries = data.drafts;  // newest first
-  if (!selected || !tries.find((d) => d.id === selected)) selected = tries.length ? tries[0].id : null;
-  const d = tries.find((x) => x.id === selected);
-
-  if (busy && $("work").classList.contains("making")) {
-    // keep the making stage until the request returns
-  } else {
-    setStage(d ? "deciding" : "looking");
-  }
-
-  if (d && d.aspect_ratio) {
-    const [w, h] = d.aspect_ratio.split(":").map(Number);
-    document.querySelector(".new-block").style.setProperty("--pending-r", String(w / h));
-  }
-  if (d && $("draft").getAttribute("src") !== d.url) {
-    $("draft").src = d.url;
-    if (d.id !== previous) {
-      animateIn($("draft"), { opacity: [0, 1], transform: ["translateY(12px)", "none"] },
-        { duration: 0.5, ease: "easeOut" });
-    }
-  }
-
-  const sim = d && d.scores ? d.scores.similarity : null;
-  $("rating").classList.toggle("hidden", sim == null);
-  if (sim != null) {
-    if (d.id !== previous) countTo($("rating-value"), sim);
-    else $("rating-value").textContent = sim.toFixed(2);
-  }
-
-  $("tries").classList.toggle("hidden", tries.length < 2);
-  $("tries").replaceChildren(...tries.slice().reverse().map((t, i) => el("img", {
-    src: t.url, alt: `Try ${i + 1}: ${t.prompt}`, title: t.prompt, tabindex: 0,
-    "aria-pressed": String(t.id === selected),
-    onclick: () => { selected = t.id; render(state); },
-    onkeydown: (e) => { if (e.key === "Enter") { selected = t.id; render(state); } },
-  })));
-
-  $("btn-submit").disabled = busy;
-  $("btn-skip").disabled = busy;
-  if (data.drafts_left === 0 && !busy) setStatus("No more tries for this image. Pass one of your images on, or ask for a different image.");
-  updateGenerateButton();
-  growTextarea();
+// ------------------------------------------------------------------ the red line
+// One segment from the top edge. It ends at the given print while you look and write, at the
+// print of your image while it is made and shown, and past the bottom edge once it has gone on.
+const chute = $("chute");
+function drawLine() {
+  const pic = $("pic").getBoundingClientRect(), g = $("gs").querySelector(".fit").getBoundingClientRect();
+  const m = $("ms").querySelector(".fit").getBoundingClientRect();
+  const end = beat === "done" ? pic.height
+    : (beat === "making" || beat === "seeing" || beat === "passing") && m.height ? m.top - pic.top
+    : g.top - pic.top;
+  chute.style.setProperty("--cx", `${Math.round(g.left - pic.left + 64)}px`);
+  chute.style.setProperty("--cy", `${Math.max(0, Math.round(end))}px`);
 }
-
-async function load(path = "/api/given", opts = {}) {
-  try { render(await api(path, opts)); } catch (e) { setStatus(e.message, true); }
+let lineUntil = 0;
+function followLine() {          // the prints move for .8s when a beat changes: keep the line on them
+  const first = !lineUntil || performance.now() > lineUntil;
+  lineUntil = performance.now() + 1000;
+  if (!first) return;
+  const step = () => { drawLine(); if (performance.now() < lineUntil) requestAnimationFrame(step); else lineUntil = 0; };
+  requestAnimationFrame(step);
 }
+addEventListener("resize", followLine);
+$("pic").addEventListener("transitionend", followLine);
 
-async function withBusy(fn) {
-  busy = true; render(state); setStatus("");
-  try { await fn(); } catch (e) { setStatus(e.message, true); }
-  finally { busy = false; if (state) render(state); }
+// ------------------------------------------------------------------ consent
+// The server asks for it in /api/given (consent: {version, agreed}) before the first image is made;
+// no consent field means the server does not ask, and the row stays hidden.
+const agreed = () => !(data && data.consent && !data.consent.agreed);
+function drawConsent() {
+  const box = $("consent"), ask = !agreed() && ["looking", "telling", "seeing"].includes(beat);
+  box.hidden = !ask;
+  if (ask) $("agree").checked = false;
 }
-
-$("prompt").addEventListener("input", () => {
-  growTextarea();
-  updateGenerateButton();
-  if (promptKey()) localStorage.setItem(promptKey(), $("prompt").value);
-});
-$("prompt").addEventListener("keydown", (e) => {
-  // Enter makes the image; Shift+Enter starts a new line.
-  if (e.key === "Enter" && !e.shiftKey && !e.isComposing) {
-    e.preventDefault();
-    if (!$("btn-generate").disabled && !$("btn-generate").classList.contains("hidden")) $("btn-generate").click();
-  }
+$("agree").addEventListener("change", async (e) => {
+  if (!e.target.checked || !data || !data.consent) return;
+  e.target.disabled = true;
+  try {
+    await api("/api/consent", { json: { version: data.consent.version } });
+    data.consent.agreed = true;
+    setStatus("");
+    drawBar(); drawConsent();
+    announce("Thank you. You can make the image now.");
+    if (beat === "telling") prompt.focus({ preventScroll: true });
+  } catch (err) {
+    e.target.checked = false;
+    setStatus(err.message, true);
+  } finally { e.target.disabled = false; }
 });
 
-$("btn-generate").onclick = () => {
-  const prompt = $("prompt").value.trim();
-  if (!prompt) return;
-  const aspect = aspectForGiven();
-  const [aw, ah] = aspect.split(":").map(Number);
-  const block = document.querySelector(".new-block");
-  block.style.setProperty("--pending-ratio", `${aw} / ${ah}`);
-  block.style.setProperty("--pending-r", String(aw / ah));
-  setStage("making");
-  withBusy(async () => {
-    selected = null;
-    const data = await api("/api/generate", { json: { prompt, aspect_ratio: aspect } });
+function drawBar() {
+  const left = data ? data.drafts_left : 0;
+  const ok = agreed();
+  const say = (t) => `<p class="say">${t}</p>`;
+  const html = {
+    looking: say("You see one image. You write once. You will not see what happens next."),
+    telling: say(ok ? "Only your words reach the machine." : "Nothing is sent until you agree.") +
+      `<button class="go" id="btn-make" type="button" aria-label="Make an image" title="Make an image (Enter)" aria-keyshortcuts="Enter" ${ok ? "" : "disabled"}>${ICON.make}</button>`,
+    making: say("An image is being made from your words alone. It can take up to a minute."),
+    seeing: say(drafts().length > 1 ? "Choose the image to pass on."
+      : left && !dayDone() ? "Pass it on, or make another from the same words." : "Pass it on.") +
+      `<button class="alt" id="btn-again" type="button" aria-label="Try again: another image from the same words, ${left} left" title="Try again: same words, another image" ${left && !dayDone() && ok ? "" : "disabled"}>${ICON.again}<span class="n" aria-hidden="true">${left}</span></button>` +
+      `<button class="go" id="btn-pass" type="button" aria-label="Pass it on" title="Pass it on">${ICON.pass}</button>`,
+    passing: say("Passing it on."),
+    done: say("Your image has gone on. Someone you will not meet will be given it, not your words.") +
+      `<button class="go" id="btn-another" type="button" aria-label="Describe another image" title="Describe another image">${ICON.another}</button>`,
+  }[beat] || "";
+  bar.innerHTML = html;
+  drawConsent();
+  const on = (id, f) => { const b = $(id); if (b) b.onclick = f; };
+  on("btn-make", make); on("btn-again", tryAgain); on("btn-pass", passOn); on("btn-another", another);
+}
+
+// ------------------------------------------------------------------ the prints
+function fitTo(slot, img) {               // size a print to its image (aspect ratio), so nothing is cropped
+  if (img.naturalWidth) $(slot).style.setProperty("--ar", (img.naturalWidth / img.naturalHeight).toFixed(4));
+  followLine();
+}
+
+
+// ------------------------------------------------------------------ the words being read while the image is made
+let tokens = [], ri = 0, nextAt = 0, raf = 0;
+function buildRead(text) {
+  read.textContent = ""; tokens = [];
+  for (const p of text.split(/(\s+)/)) {
+    if (!p) continue;
+    if (/^\s+$/.test(p)) { read.append(p); continue; }
+    const s = document.createElement("span"); s.textContent = p; read.append(s); tokens.push(s);
+  }
+}
+function reading(now) {
+  if (beat !== "making") return;
+  if (REDUCE) { tokens.forEach((t) => t.classList.add("r")); return; }
+  if (now >= nextAt) {
+    if (ri >= tokens.length) { tokens.forEach((t) => t.classList.remove("r")); ri = 0; nextAt = now + 1600; }
+    else { tokens[ri].classList.add("r"); nextAt = now + 240 + tokens[ri].textContent.length * 40; ri++; }
+  }
+  raf = requestAnimationFrame(reading);
+}
+function startReading(text) {
+  buildRead(text); ri = 0; nextAt = 0;
+  cancelAnimationFrame(raf); raf = requestAnimationFrame(reading);
+}
+
+// ------------------------------------------------------------------ the made print, the tries, the stamp
+function leave() {  // the shown image fades out (passed on, or making way for another try)
+  return new Promise((res) => {
+    if (!made.classList.contains("in") && !made.classList.contains("rest")) { res(); return; }
+    made.className = "rest"; void made.offsetWidth; made.className = "out";
+    setTimeout(res, REDUCE ? 0 : 420);
+  });
+}
+function landing(animate) {
+  made.className = "";
+  if (!animate || REDUCE) { made.className = "rest"; return; }
+  void made.offsetWidth; made.className = "in";
+}
+function showDraft(id, { animate = false, fresh = false } = {}) {
+  const d = draft(id);
+  if (!d) return;
+  chosen = id;
+  const go = () => { landing(animate); drawTries(fresh); stamp(d, animate); };
+  if (made.getAttribute("src") === d.url && made.complete) go();
+  else { made.onload = () => { made.onload = null; fitTo("ms", made); go(); }; made.src = d.url; }
+}
+function drawTries(fresh) {
+  const t = $("tries"), all = drafts();
+  t.textContent = "";
+  if (all.length < 2) return;
+  all.forEach((d, i) => {
+    const s = scoreOf(d);
+    const b = document.createElement("button");
+    b.type = "button";
+    b.dataset.id = d.id;
+    b.setAttribute("aria-pressed", String(d.id === chosen));
+    b.setAttribute("aria-label", `Image ${i + 1} of ${all.length}${s != null ? `, ${s.toFixed(2)} like the given image` : ""}${d.id === chosen ? ", chosen" : ""}`);
+    if (fresh && i === all.length - 1) b.classList.add("new");
+    const img = document.createElement("img"); img.src = d.url; img.alt = "";
+    b.append(img, s != null ? s.toFixed(2) : "");
+    b.onclick = () => { if (busy || d.id === chosen) return; showDraft(d.id, { animate: true }); keepShown(); };
+    t.append(b);
+  });
+}
+function stamp(d, animate) {
+  const st = $("score"), s = scoreOf(d);
+  st.hidden = s == null;
+  if (s == null) return;
+  $("score-value").textContent = s.toFixed(2);
+  const m = st.querySelector(".meter i");
+  m.style.transition = "none"; st.style.setProperty("--s", 0); void m.offsetWidth; m.style.transition = "";
+  if (animate && !REDUCE) {
+    st.style.transition = "none"; st.style.setProperty("--st", 1.6); st.style.setProperty("--so", 0); void st.offsetWidth; st.style.transition = "";
+    setTimeout(() => { st.style.setProperty("--st", 1); st.style.setProperty("--so", 1); st.style.setProperty("--s", s); }, 850);
+  } else { st.style.setProperty("--st", 1); st.style.setProperty("--so", 1); st.style.setProperty("--s", s); }
+}
+function keepShown() { if (givenUrl && chosen) store.set(`es_shown_${givenUrl}`, chosen); }
+
+// ------------------------------------------------------------------ render a /api/given payload
+const dayDone = () => !!data && data.day_left === 0;
+let waitTimer = 0;
+function showNone(day) {         // no image to give: none waiting (look again every minute), or the day is used up
+  app.hidden = true; $("none").hidden = false;
+  $("none-wait").hidden = day; $("none-day").hidden = !day;
+  clearTimeout(waitTimer);
+  if (!day) waitTimer = setTimeout(() => load(), 60_000);
+}
+
+function render(next, { arrived = false } = {}) {
+  data = next;
+  const fresh = !data || !data.given || !(data.drafts || []).length;
+  // the day's images are used up and nothing is made or written yet: say so before anyone writes
+  const dayScreen = dayDone() && fresh && !store.get(MAKING_KEY) && !prompt.value.trim() &&
+    !(data && data.given && (store.get(`es_words_${data.given.url}`) || "").trim());
+  if (!data || !data.given || dayScreen) { showNone(dayScreen || dayDone() || (data && data.paused === "day")); return; }
+  clearTimeout(waitTimer);
+  $("none").hidden = true; app.hidden = false;
+  // used up while writing: say so where the words are (quiet, not an error); with images made, try again is off
+  if (dayDone() && fresh) setStatus(DAY_DONE);
+  else if ($("status").textContent === DAY_DONE) setStatus("");
+  if (data.given.url !== givenUrl) {             // a new image is given (first load, skip, lease ran out)
+    givenUrl = data.given.url;
+    given.classList.remove("ready");
+    given.onload = () => { fitTo("gs", given); given.classList.add("ready"); };
+    given.src = givenUrl;
+    made.className = ""; made.removeAttribute("src"); chosen = null;
+    $("tries").textContent = ""; $("score").hidden = true;   // the old image's tries are not this one's
+    prompt.value = "";
+  }
+  const all = drafts();
+  const making = store.get(MAKING_KEY);
+  const stillMaking = making && making.url === givenUrl && Date.now() - making.at < MAKING_KEEP_MS && all.length <= making.n;
+  if (making && !stillMaking) store.del(MAKING_KEY);
+  if (all.length) {
+    const words = lockedWords();
+    buildRead(words); tokens.forEach((t) => t.classList.add("r"));
+    if (prompt.value !== words) prompt.value = words;
+    if (stillMaking) { setBeat("making"); startReading(words); poll(); return; }
+    const kept = store.get(`es_shown_${givenUrl}`);
+    const id = arrived ? data.drafts[0].id : (draft(chosen) ? chosen : draft(kept) ? kept : data.drafts[0].id);
+    setBeat("seeing");
+    if (arrived || id !== chosen || !made.classList.contains("rest") && !made.classList.contains("in")) showDraft(id, { animate: arrived, fresh: arrived });
+    else drawTries(false);
+    keepShown();
+    return;
+  }
+  if (stillMaking) {
+    const w = (store.get(WORDS_KEY()) || "").trim();
+    if (w) { prompt.value = w; setBeat("making"); startReading(w); poll(); return; }
+  }
+  if (!prompt.value) prompt.value = store.get(WORDS_KEY()) || "";
+  if (beat !== "looking" && beat !== "telling") made.className = "";
+  setBeat(prompt.value.trim() ? "telling" : "looking");
+}
+
+async function load(path = "/api/given", opts) {
+  try { render(await api(path, opts)); }
+  catch (e) { setStatus(e.message, true); }
+}
+
+// after a reload while an image was being made: ask until it is there
+let pollTimer = 0;
+function poll() {
+  clearTimeout(pollTimer);
+  pollTimer = setTimeout(async () => {
+    if (beat !== "making" || busy) return;
+    try {
+      const next = await api("/api/given");
+      const m = store.get(MAKING_KEY);
+      if (next.drafts && m && next.drafts.length > m.n) { store.del(MAKING_KEY); render(next, { arrived: true }); announce("The image made from your words is here."); return; }
+      if (!m) { render(next); return; }
+    } catch { /* keep asking */ }
+    poll();
+  }, 3000);
+}
+
+// ------------------------------------------------------------------ the acts
+// After a failed make or pass: ask the server what this person holds now. If the image moved on
+// (lease ran out, chain closed, step hidden), show what they hold instead of repeating the error.
+async function recover(e, stay) {
+  let next = null;
+  try { next = await api("/api/given"); } catch { /* offline: keep the page as it is */ }
+  if (next && (!next.given || next.given.url !== givenUrl)) {
+    store.del(WORDS_KEY());
+    render(next);
+    setStatus("This image is no longer yours to pass on: it has gone to someone else or its chain was closed." +
+      (next.given ? " Here is another one." : ""), true);
+    return;
+  }
+  if (next) data = next;   // fresh count of images left (a failed one is given back)
+  if (e.data && e.data.limit === "consent") {   // not agreed, or the wording has changed since
+    if (data) data.consent = { ...(data.consent || {}), agreed: false };
+    stay();
+    setStatus("Please read this and agree before the image is made.");
+    $("agree").focus();
+    return;
+  }
+  stay();
+  setStatus(e.message, !(e.data && e.data.limit === "day"));   // the day's end is not an error
+}
+
+async function make() {
+  const words = (lockedWords() ?? prompt.value).trim();
+  if (!words || busy) return;
+  if (!agreed()) { drawConsent(); $("agree").focus(); return; }
+  busy = true; setStatus("");
+  const n = drafts().length;
+  store.set(WORDS_KEY(), words);
+  store.set(MAKING_KEY, { url: givenUrl, n, at: Date.now() });
+  if (n) await leave(); else made.className = "";
+  prompt.blur();
+  setBeat("making");
+  startReading(words);
+  announce("Your words are being read. An image is being made from them alone. It can take up to a minute.");
+  try {
+    const aspect = aspectForGiven(), [aw, ah] = aspect.split(":").map(Number);
+    if (aw && ah) $("ms").style.setProperty("--ar", (aw / ah).toFixed(4));
+    const next = await api("/api/generate", { json: { prompt: words, aspect_ratio: aspect } });
+    store.del(MAKING_KEY);
     busy = false;
-    render(data);
-  }).catch(() => {});
+    render(next, { arrived: true });
+    announce("The image made from your words is here. Try again, or pass it on.");
+    setTimeout(() => { const p = $("btn-pass"); if (p) p.focus({ preventScroll: true }); }, 60);
+  } catch (e) {
+    store.del(MAKING_KEY);
+    busy = false;
+    cancelAnimationFrame(raf);
+    await recover(e, () => { if (n) { setBeat("seeing"); showDraft(chosen, { animate: false }); } else setBeat("telling"); });
+  }
+}
+function tryAgain() { make(); }
+
+async function passOn() {
+  if (busy || !chosen) return;
+  busy = true; setStatus("");
+  const d = draft(chosen);
+  setBeat("passing");
+  try {
+    await Promise.all([api("/api/submit", { json: { draft_id: chosen } }), leave()]);
+    store.set(DONE_KEY, { given: givenUrl, words: lockedWords(), at: Date.now() });
+    store.del(WORDS_KEY()); store.del(`es_shown_${givenUrl}`);
+    busy = false;
+    setBeat("done");
+    announce("Passed on. Someone you will not meet will be given your image, not your words.");
+    setTimeout(() => { const b = $("btn-another"); if (b) b.focus({ preventScroll: true }); }, 60);
+  } catch (e) {
+    busy = false;
+    await recover(e, () => { setBeat("seeing"); showDraft(d ? d.id : chosen, { animate: true }); });
+  }
+}
+
+async function another() {
+  store.del(DONE_KEY);
+  givenUrl = null; data = null; chosen = null;
+  made.className = ""; made.removeAttribute("src");
+  $("tries").textContent = ""; $("score").hidden = true;
+  await load();
+  given.focus?.();
+}
+
+$("btn-skip").onclick = async () => {
+  if (busy) return;
+  busy = true;
+  store.del(WORDS_KEY());
+  try { render(await api("/api/skip", { method: "POST" })); announce("A different image is given to you."); }
+  catch (e) { setStatus(e.message, true); }
+  finally { busy = false; }
 };
-
-$("btn-submit").onclick = () => withBusy(async () => {
-  const url = $("draft").getAttribute("src");
-  const key = promptKey();
-  await api("/api/submit", { json: { draft_id: selected } });
-  if (key) localStorage.removeItem(key);
-  // The chosen image travels into the confirmation: you see it go into the chain.
-  const from = $("draft").getBoundingClientRect();
-  $("done-img").src = url;
-  $("done-given").src = $("given").getAttribute("src");
-  await Promise.all([$("done-img").decode(), $("done-given").decode()]).catch(() => {});
-  state = null; selected = null;
-  show("done");
-  $("given").removeAttribute("src"); $("draft").removeAttribute("src");
-  flipFrom($("done-img"), from, { duration: 0.7, ease: [0.22, 1, 0.36, 1] });
-  // The chain piece is there first, so the image has a slot to land in; the words follow.
-  for (const t of document.querySelectorAll("#done .was, #done .line, #done .next")) {
-    animateIn(t, { opacity: [0, 1] }, { duration: 0.15 });
-  }
-  for (const t of document.querySelectorAll("#done h1, #done p, #done .row")) {
-    animateIn(t, { opacity: [0, 1] }, { duration: 0.4, delay: 0.6 });
-  }
-});
-
-$("btn-skip").onclick = () => withBusy(async () => {
-  render(await api("/api/skip", { method: "POST" }));
-});
-$("btn-again").onclick = () => load();
 $("btn-retry").onclick = () => load();
 
-load();
-// Keep the image held for this person while the page is open.
-setInterval(() => { if (state && state.given && !busy && !document.hidden) load(); }, 60_000);
+prompt.addEventListener("input", () => {
+  if (WORDS_KEY()) store.set(WORDS_KEY(), prompt.value);
+  const has = prompt.value.trim().length > 0;
+  if (has && beat === "looking") setBeat("telling");
+  else if (!has && beat === "telling") setBeat("looking");
+  read.scrollTop = prompt.scrollTop;
+});
+prompt.addEventListener("keydown", (e) => {
+  // Enter makes the image; Shift+Enter is a new line
+  if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); if (beat === "telling") make(); }
+});
+
+// ------------------------------------------------------------------ start
+(function start() {
+  const done = store.get(DONE_KEY);
+  if (done && Date.now() - done.at < DONE_KEEP_MS) {
+    // just passed on (and reloaded): the hand-over stays until another image is asked for
+    givenUrl = done.given;
+    app.hidden = false;
+    given.onload = () => { fitTo("gs", given); given.classList.add("ready"); };
+    given.src = done.given;
+    buildRead(done.words || ""); tokens.forEach((t) => t.classList.add("r"));
+    setBeat("done");
+    return;
+  }
+  store.del(DONE_KEY);
+  load().then(() => { if (beat === "looking" && !matchMedia("(pointer: coarse)").matches) prompt.focus(); });
+})();
+// keep the image held for this person while the page is open
+setInterval(() => { if (data && data.given && !busy && beat !== "making" && beat !== "done" && !document.hidden) api("/api/given").then((n) => { if (!n.given || n.given.url !== givenUrl || (n.drafts || []).length !== drafts().length) render(n); else data = n; }).catch(() => {}); }, 60_000);
