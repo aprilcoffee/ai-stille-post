@@ -25,7 +25,7 @@ html:has(body.screen), body.screen { background: var(--ground); color: var(--pap
 #track .pic.gone { border: 1px solid var(--grey); padding: 14px; align-items: flex-end; font: 500 clamp(13px, 1vw, 30px)/1.3 var(--ui); color: var(--grey); }
 #track .words.gone p { font: 500 clamp(13px, 1vw, 30px)/1.3 var(--ui); color: var(--grey); }
 #track .end { position: absolute; background: var(--red); }
-#track .end.cut { background: #8f8b83; transform: rotate(-30deg); }   /* cut by age: a slanted grey stroke, never a square (an open end) */
+#track .end.cut { background: #8f8b83; }   /* stopped before its length: a level grey bar, never a square (an open end) */
 
 .screen-where { position: absolute; left: 3vw; bottom: 3vh; display: flex; gap: .8em; font: 500 clamp(13px, 1vw, 30px)/1.3 var(--ui); color: var(--grey); }
 .screen-where b { font-weight: 700; color: var(--paper); }
