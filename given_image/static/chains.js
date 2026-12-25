@@ -5,8 +5,8 @@
 // (dashed square: waiting; red dot: someone is describing it now). Nothing on an open chain looks
 // finished: no ticks, and an end that has reached its length (node.full) gets no marker at all.
 // A closed chain is public whole: its images sit on the line, and a click reads it beside the field.
-// How a closed chain stopped is drawn at each end: a short bar (it reached its length) or a
-// slanted grey stroke (cut by age, by hand, or when the work ended).
+// How a closed chain stopped is drawn at each end: a short red bar (it reached its length) or a
+// short grey bar (stopped on the way: by age, by hand, or when the work ended).
 //
 // The map (second, ?view=map): only closed chains, placed by how the machine sees each image.
 //
@@ -390,7 +390,7 @@
     return h < 1 ? "under an hour" : h < 48 ? `${Math.round(h)} h` : `${Math.round(h / 24)} days`;
   }
   // how a closed chain stopped (chain.closed_by, when the archive gives it). Only "depth" walked to its end:
-  // "days", "hand" and "all" stopped it on the way, drawn as a slanted grey stroke
+  // "days", "hand" and "all" stopped it on the way, drawn as a level grey bar
   const CUT_TITLE = { days: "Cut by age: closed before it reached its length", hand: "Closed by hand before it reached its length", all: "Closed when the work ended" };
   const stopped = (c) => c.shape ? "open" : c.closed_by === "days" ? `cut on ${day(c.closed_at || c.updated_at)}` : `closed ${day(c.closed_at || c.updated_at || c.created_at)}`;
 
