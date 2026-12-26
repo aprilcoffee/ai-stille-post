@@ -1,5 +1,7 @@
 """generator.py with GENERATOR=comfy: submit, poll, view, against a fake Comfy Cloud (no network,
 no key, nothing paid).  Run: pytest given_image/test_generator.py"""
+from types import SimpleNamespace
+
 import pytest
 
 import generator
@@ -32,11 +34,16 @@ def cloud(monkeypatch):
         calls["get"].append((url, params))
         if url.endswith("/api/view"):
             return answers["view"]
-        return answers["jobs"].pop(0) if len(answers["jobs"]) > 1 else answers["jobs"][0]
+        job = answers["jobs"].pop(0) if len(answers["jobs"]) > 1 else answers["jobs"][0]
+        if isinstance(job, Exception):
+            raise job
+        return job
 
     monkeypatch.setattr(generator.requests, "post", post)
     monkeypatch.setattr(generator.requests, "get", get)
-    monkeypatch.setattr(generator.time, "sleep", lambda s: None)
+    clock = [0.0]   # sleeping moves the clock, so waiting until the deadline takes no time
+    monkeypatch.setattr(generator, "time", SimpleNamespace(
+        time=lambda: clock[0], sleep=lambda s: clock.__setitem__(0, clock[0] + s)))
     monkeypatch.setenv("COMFY_API_KEY", "k")
     monkeypatch.setenv("GENERATOR", "comfy")
     return answers
@@ -59,7 +66,7 @@ def test_submit_poll_view(cloud):
     ({"submit": Res(500, data={}, text="quota")}, "Image generation failed \\(500\\)"),
     ({"submit": Res(200, data={})}, "Image generation failed"),                      # no prompt_id
     ({"jobs": [Res(data={"status": "failed"})]}, "failed on Comfy Cloud"),
-    ({"jobs": [Res(503, text="busy")]}, "Could not ask Comfy Cloud"),
+    ({"jobs": [Res(503, text="busy")]}, "timed out on Comfy Cloud \\(last answer 503"),   # to the deadline
     ({"jobs": [Res(data={"status": "completed", "outputs": {}})]}, "no image"),
     ({"view": Res(404)}, "Could not download"),
 ])
@@ -67,6 +74,12 @@ def test_failures_raise(cloud, change, message):
     cloud.update(change)
     with pytest.raises(RuntimeError, match=message):
         generator.generate("w", "1:1")
+
+
+def test_a_failed_poll_is_asked_again(cloud):
+    cloud["jobs"] = [Res(503, text="busy"), generator.requests.ConnectionError("down"), Res(data=DONE)]
+    assert generator.generate("w", "1:1") == b"\x89PNG made"
+    assert len(cloud["calls"]["post"]) == 1   # not submitted twice, not cancelled
 
 
 def test_timeout_cancels_the_job(cloud, monkeypatch):

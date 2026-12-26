@@ -91,6 +91,7 @@ restarted. `/admin` shows the same, and how many steps have no place on the map 
 | `PHASE` | `running` | `archive` once the run is over (after `python server.py close-all`): `/` goes to `/chains`, taking part answers 410, the model is not loaded; admin can still hide a step and export. |
 | `CONSENT_VERSION` | `draft-1` | The version of the terms on `/privacy`. A participant agrees to it (`POST /api/consent`) before any image is made, since the words leave this server then; a new version asks everyone again. research.csv records which version applied to each image. |
 | `GENERATIONS_PER_IP_HOUR` | `20` | Images one address may make in an hour (counted under a keyed hash, never the IP itself). Over it, `/api/generate` answers 429 with `limit: "ip"`. `0`: no limit. |
+| `GENERATIONS_AT_ONCE` | `5` | Images made at the same time. Over it, `/api/generate` answers 429 with `limit: "busy"` and `retry_after` (seconds); the words are kept and no try is used. Each image holds a server thread, so keep it below `threads` in `gunicorn.conf.py` (8), or the other pages wait too. `0`: no limit. |
 | `RATE_EXEMPT_IPS` | — | Comma-separated addresses the hourly limit does not apply to, e.g. the venue's network, where every visitor shares one address. The daily cap still applies. |
 | `TRUSTED_PROXIES` | `0` | How many proxies (Caddy, nginx) stand in front of the app; `1` behind one. Needed for the limit above, else every request comes from the proxy's address. Never set it higher than true: the address could then be faked. |
 | `MAX_DEPTH` | `12` | A chain grows this many steps: an end this deep is not given out, and the chain closes when every end has reached it. `0`: no limit. (Not decided yet.) |
@@ -101,7 +102,7 @@ restarted. `/admin` shows the same, and how many steps have no place on the map 
 | `COMFY_API_KEY` | — | Required with `GENERATOR=comfy` (from platform.comfy.org; needs a Comfy Cloud subscription). |
 | `COMFY_CKPT` | `sd3.5_medium_incl_clips_t5xxlfp8scaled.safetensors` | Checkpoint on Comfy Cloud. |
 | `COMFY_STEPS` | `28` | Sampling steps (more is slower and finer). |
-| `COMFY_TIMEOUT` | `120` | Seconds to wait for one image (one takes about 40). Then the job is cancelled on Comfy Cloud (best effort) and the try is given back to the participant. |
+| `COMFY_TIMEOUT` | `120` | Seconds to wait for one image (one takes about 40). A failed status request is asked again until then. Then the job is cancelled on Comfy Cloud (best effort) and the try is given back to the participant. |
 | `STABILITY_MODEL` | `sd3.5-flash` | |
 | `SCORER` | `siglip2` | `off` to skip scoring, `fake` for made-up scores while testing. |
 | `EMBED_MODEL` | `google/siglip2-base-patch16-224` | Any SigLIP / SigLIP 2 checkpoint name or local folder, e.g. `google/siglip2-so400m-patch14-384` for a larger model. |

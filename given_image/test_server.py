@@ -239,6 +239,47 @@ def test_exempt_address():
         server.store.clear_assignments()
 
 
+def test_busy_uses_up_nothing(monkeypatch):
+    import threading
+    monkeypatch.setattr(server, "_making", threading.BoundedSemaphore(1))
+    monkeypatch.setattr(server, "GENERATIONS_PER_IP_HOUR", 5)
+    server.store.create_chain("busy a", SEED)
+    server.store.create_chain("busy b", SEED)
+    started, go = threading.Event(), threading.Event()
+
+    def slow(prompt, aspect):
+        started.set()
+        assert go.wait(10)
+        return SEED
+    monkeypatch.setitem(server.generator.GENERATORS, "fake", slow)
+    a, b = client(), client()
+    a.get("/api/given")
+    left = b.get("/api/given").get_json()["drafts_left"]
+    hits = lambda: server.store.db.execute("SELECT COUNT(*) FROM hits").fetchone()[0]
+    first = []
+    t = threading.Thread(target=lambda: first.append(a.post("/api/generate", json={"prompt": "one"}).status_code))
+    t.start()
+    assert started.wait(10)
+    before = hits()
+    r = b.post("/api/generate", json={"prompt": "two"})
+    assert r.status_code == 429 and r.get_json()["limit"] == "busy" and r.get_json()["retry_after"] > 0
+    assert hits() == before and b.get("/api/given").get_json()["drafts_left"] == left
+    go.set()
+    t.join(10)
+    assert first == [200] and b.post("/api/generate", json={"prompt": "two"}).status_code == 200   # free again
+
+    def boom(prompt, aspect):
+        raise RuntimeError("down")
+    monkeypatch.setitem(server.generator.GENERATORS, "fake", boom)
+    assert [b.post("/api/generate", json={"prompt": "x"}).status_code for _ in range(2)] == [502, 502]   # given back
+    server.store.clear_assignments()
+
+
+def test_the_limit_leaves_threads_free():
+    import runpy
+    assert 0 < server.GENERATIONS_AT_ONCE < runpy.run_path(str(server.ROOT / "gunicorn.conf.py"))["threads"]
+
+
 def test_healthz():
     r = client().get("/healthz")
     d = r.get_json()

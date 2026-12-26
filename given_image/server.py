@@ -72,6 +72,11 @@ TAKING_PART = ("/api/given", "/api/skip", "/api/generate", "/api/submit", "/api/
 # a new version asks everyone again
 CONSENT_VERSION = os.environ.get("CONSENT_VERSION", "draft-1")
 MAX_PROMPT_CHARS = 1000
+# Images made at the same time. Each holds a server thread until it is done, so keep this below the
+# threads in gunicorn.conf.py, or the other pages wait too. 0: no limit.
+GENERATIONS_AT_ONCE = int(os.environ.get("GENERATIONS_AT_ONCE", 5))
+BUSY_RETRY_SECONDS = 10
+_making = threading.BoundedSemaphore(GENERATIONS_AT_ONCE or 1000)
 
 store = Store(
     DATA_DIR,
@@ -475,6 +480,16 @@ def api_generate():
     earlier = store.drafts_for(pid, x)
     if earlier and earlier[-1].get("prompt"):
         prompt = earlier[-1]["prompt"]
+    if not _making.acquire(blocking=False):   # before anything is counted: the words and the try are kept
+        return jsonify({"error": "Many images are being made right now. Please try again in a moment.",
+                        "limit": "busy", "retry_after": BUSY_RETRY_SECONDS}), 429
+    try:
+        return _make_image(pid, x, prompt, aspect)
+    finally:
+        _making.release()
+
+
+def _make_image(pid: str, x: dict, prompt: str, aspect: str):
     if (GENERATIONS_PER_IP_HOUR and request.remote_addr not in RATE_EXEMPT_IPS
             and not store.hit(ip_key(), GENERATIONS_PER_IP_HOUR, 3600)):
         return jsonify({"error": "Many images were made from here in the last hour. Please come back later.",

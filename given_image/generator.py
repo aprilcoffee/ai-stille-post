@@ -99,6 +99,15 @@ def _comfy_cancel(pid: str, headers: dict) -> None:
         print(f"[comfy] cancel {pid} failed: {type(e).__name__}")
 
 
+def _comfy_get(path: str, headers: dict, timeout: float, params: dict | None = None):
+    """(answer, "") or (None, what went wrong). A failed request does not mean a failed image: ask again."""
+    try:
+        r = requests.get(f"{COMFY_URL}{path}", headers=headers, timeout=timeout, params=params)
+        return (r, "") if r.status_code == 200 else (None, f"{r.status_code}: {r.text[:300]}")
+    except requests.RequestException as e:
+        return None, type(e).__name__
+
+
 def _comfy(prompt: str, aspect_ratio: str, timeout: float | None = None) -> bytes:
     key = os.environ.get("COMFY_API_KEY")
     if not key:
@@ -111,10 +120,8 @@ def _comfy(prompt: str, aspect_ratio: str, timeout: float | None = None) -> byte
     pid = r.json()["prompt_id"]
     deadline = time.time() + (COMFY_TIMEOUT if timeout is None else timeout)
     while True:
-        j = requests.get(f"{COMFY_URL}/api/jobs/{pid}", headers=headers, timeout=30)
-        if j.status_code != 200:
-            raise RuntimeError(f"Could not ask Comfy Cloud about the image ({j.status_code}): {j.text[:300]}")
-        job = j.json()
+        r, problem = _comfy_get(f"/api/jobs/{pid}", headers, 30)
+        job = r.json() if r else {}
         status = job.get("status")
         if status == "completed":
             break
@@ -122,18 +129,21 @@ def _comfy(prompt: str, aspect_ratio: str, timeout: float | None = None) -> byte
             raise RuntimeError(f"Image generation failed on Comfy Cloud ({status})")
         if time.time() > deadline:
             _comfy_cancel(pid, headers)
-            raise RuntimeError("Image generation timed out on Comfy Cloud")
+            raise RuntimeError("Image generation timed out on Comfy Cloud"
+                               + (f" (last answer {problem})" if problem else ""))
         time.sleep(2)
     images = [img for out in (job.get("outputs") or {}).values() for img in out.get("images", [])]
     if not images:
         raise RuntimeError("Comfy Cloud returned no image")
     img = images[0]
     # /api/view redirects to a signed storage URL; requests follows it
-    v = requests.get(f"{COMFY_URL}/api/view", headers=headers, timeout=60, params={
-        "filename": img["filename"], "subfolder": img.get("subfolder", ""), "type": img.get("type", "output")})
-    if v.status_code != 200 or not v.content:
-        raise RuntimeError(f"Could not download the image from Comfy Cloud ({v.status_code})")
-    return v.content
+    for _ in range(3):   # the image is made: one failed download must not lose it
+        v, problem = _comfy_get("/api/view", headers, 60, {
+            "filename": img["filename"], "subfolder": img.get("subfolder", ""), "type": img.get("type", "output")})
+        if v and v.content:
+            return v.content
+        time.sleep(2)
+    raise RuntimeError(f"Could not download the image from Comfy Cloud ({problem or 'empty'})")
 
 
 def _fake(prompt: str, aspect_ratio: str) -> bytes:
