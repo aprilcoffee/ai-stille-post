@@ -5,13 +5,12 @@
    On / it comes in from the top edge to the given image (where it came from is not shown), on to
    the image made from your words, and after passing on it runs out past the bottom edge. Your
    words are never on it: they stay. In /chains it runs down through every image. Everything else is black on off-white paper,
-   square, straight and still. The human words are typed. The machine's number is set in red and
-   is shown only when real. Motion is a fade, only in answer to an action; none under reduced motion. */
+   square, straight and still. The human words are typed. The machine's number is small and
+   grey, and only in closed chains: nobody chooses an image by it. Motion is a fade, only in answer to an action; none under reduced motion. */
 
 :root {
   --paper: #ECEAE5; --ink: #111; --red: #D7140C; --grey: #77746D; --rule: rgba(17,17,17,.16);
   --type: "Courier Prime", "Courier New", monospace;
-  --shout: "Anton", Impact, sans-serif;
   --ui: "Archivo Narrow", "Arial Narrow", sans-serif;
   --ease: cubic-bezier(.2, 0, 0, 1);
   --grain: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='240' height='240'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.9' numOctaves='2' stitchTiles='stitch'/%3E%3CfeColorMatrix values='0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 .5 0'/%3E%3C/filter%3E%3Crect width='240' height='240' filter='url(%23n)' opacity='.12'/%3E%3C/svg%3E");
@@ -32,7 +31,6 @@ svg.i { width: 24px; height: 24px; fill: none; stroke: currentColor; stroke-widt
 
 /* a print: the image, square-cornered, flat on the page */
 .print { position: absolute; inset: 0; overflow: hidden; background: #1a1a1a; }
-.stamp { color: var(--red); font: 400 22px/1 var(--shout); font-variant-numeric: tabular-nums; background: var(--paper); padding: 4px 6px 3px; }
 
 /* ================================================================== taking part (/) */
 body.take { height: 100%; overflow: hidden; }
@@ -66,22 +64,14 @@ html:has(body.take) { height: 100%; }
 #made.in { visibility: visible; animation: fade .6s var(--ease) both; }
 #made.out { visibility: visible; opacity: 0; transition: opacity .4s var(--ease); }
 
-/* the machine's reading on the made print: the tries, and the number */
+/* the tries, on the made print */
 #reading { position: absolute; inset: 0; z-index: 2; pointer-events: none; }
 #made:not(.rest):not(.in) ~ #reading { display: none; }
-#score { position: absolute; right: 0; bottom: 0; text-align: right; padding: 10px 12px 12px; background: var(--paper); min-width: 130px;
-  opacity: var(--so, 1); transition: opacity .2s; }
-#score b { display: block; font: 400 56px/.9 var(--shout); font-variant-numeric: tabular-nums; }
-#score small { display: block; font: 700 10px/1.1 var(--ui); text-transform: uppercase; letter-spacing: .14em; margin-top: 6px; color: var(--ink); }
-#score .meter { height: 2px; background: var(--rule); margin-top: 8px; }
-#score .meter i { display: block; height: 100%; width: calc(var(--s, 0) * 100%); background: currentColor; transition: width .9s var(--ease); }
 #tries:empty { display: none; }
 #tries { position: absolute; left: 0; bottom: 0; display: flex; gap: 6px; pointer-events: auto; max-width: 60%; overflow-x: auto; padding: 8px; background: var(--paper); scrollbar-width: none; }
-#tries button { position: relative; flex: none; width: 58px; border: 0; padding: 0 0 4px; background: transparent; color: var(--grey); cursor: pointer;
-  font: 700 11px/1 var(--ui); font-variant-numeric: tabular-nums; }
-#tries button img { display: block; width: 58px; height: 40px; object-fit: cover; margin-bottom: 4px; filter: grayscale(1); opacity: .7; transition: opacity .15s, filter .15s; }
+#tries button { position: relative; flex: none; width: 58px; border: 0; padding: 0; background: transparent; cursor: pointer; }
+#tries button img { display: block; width: 58px; height: 40px; object-fit: cover; filter: grayscale(1); opacity: .7; transition: opacity .15s, filter .15s; }
 #tries button:hover img { opacity: 1; }
-#tries button[aria-pressed="true"] { color: var(--red); }
 #tries button[aria-pressed="true"] img { filter: none; opacity: 1; outline: 2px solid var(--red); outline-offset: 2px; }
 #tries button.new { animation: fade .5s both; }
 @keyframes fade { from { opacity: 0; } to { opacity: 1; } }
@@ -160,8 +150,6 @@ html:has(body.take) { height: 100%; }
   #none .chute { left: 32px; }
   #none-wait, #none-day { margin-left: 32px; }
   #bar button, #bar a.go { flex: 1; height: 48px; }
-  #score { padding: 6px 8px 8px; min-width: 0; }
-  #score b { font-size: 34px; } #score small { font-size: 11px; letter-spacing: .08em; }
   #tries { padding: 5px; gap: 4px; } #tries button { width: 40px; } #tries button img { width: 40px; height: 28px; }
 }
 
@@ -254,7 +242,7 @@ body.drifting #map { cursor: none; }
 .r-seed { color: var(--grey); }
 .r-img { position: relative; border: 0; padding: 0; background: transparent; cursor: pointer; align-self: start; }
 .r-img img { display: block; width: 100%; height: auto; object-fit: contain; background: #1a1a1a; }
-.r-score { position: absolute; right: 0; bottom: 0; background: var(--paper); color: var(--red); font: 400 15px/1 var(--shout); padding: 3px 4px 2px; }
+.r-score { position: absolute; right: 0; bottom: 0; background: var(--paper); color: var(--grey); font: 500 11px/1 var(--ui); font-variant-numeric: tabular-nums; padding: 3px 4px 2px; }
 
 @media (max-width: 700px) {
   .map-head { padding: 12px 14px; }

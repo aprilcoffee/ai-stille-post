@@ -16,7 +16,7 @@ no groups: anyone can join at any time.
 
 | Page | Who | What |
 |---|---|---|
-| `/` | participants | The given image at the top of a red line, a place to write beside it. The words are written once: after the first image is made they are locked, and "try again" makes a new image from the same words. Each try appears under the given image with its SigLIP 2 resemblance; earlier tries stay as small prints to choose from. "Pass on" sends the chosen image into the chain. New images take the given image's format. |
+| `/` | participants | The given image at the top of a red line, a place to write beside it. The words are written once: after the first image is made they are locked, and "try again" makes a new image from the same words. Each try appears under the given image without its score: the choice is made by looking. Earlier tries stay as small prints to choose from. "Pass on" sends the chosen image into the chain. New images take the given image's format. |
 | `/chains` | public (not linked from `/`: a participant knows only the given image) | Every chain is a red line going down, one step per unit. An open chain shows only its shape: the line, its forks and its ends (dashed square: waiting; red dot: being described now). A closed chain shows its images; click it to read it beside the field, straight down: step number, the words, the image those words made, the machine's score. A chain that reached its length ends in a red bar, one stopped earlier in a grey bar. The button at the top (or `?view=map`) turns to the map: every image of the closed chains as a point in 3D, placed by how the machine (SigLIP 2) sees it, so how far a chain drifted is a distance you can see. Drag to turn, scroll or pinch to zoom; open circles show where the machine places the words themselves; `?drift=1` turns the map slowly by itself. The address follows what you read (`/chains/<chain>/<step>`); the shuffle button opens a chain at random; `?reading=<id>` shows only the branches kept in that reading. |
 | `/screen` | installation | Full screen on a dark ground, closed chains only, one at a time: the view travels down the red line, from image to words to the image they made, back up at a fork and down the next branch. `?seconds=8` sets the time per image, `?chain=<id>` shows one chain, `?reading=<id>` one reading. |
 | `/admin` | you | Start chains from seed images, close/reopen chains, take down the words or the image of one step (the chain goes on; the public gets `prompt`/`url` null and `redacted`), hide a step with everything after it (the extreme case), release held images, download the archive. |
@@ -41,8 +41,8 @@ no groups: anyone can join at any time.
 - **Generations.** Each participant can generate up to 8 drafts per given image
   (`MAX_DRAFTS`), which caps API cost, then passes one on.
 - **Machine reading (SigLIP 2).** Every generation is scored by a multimodal
-  embedding model, shown under the image and stored with every step:
-  - *Resemblance to the given image* (shown): cosine similarity between the new image and the one the participant was given, i.e. how far this step drifted in the machine's eyes.
+  embedding model. The scores are stored with every step and never shown while someone chooses:
+  - *Resemblance to the given image* (shown on closed chains, small): cosine similarity between the new image and the one the participant was given, i.e. how far this step drifted in the machine's eyes.
   - *Match with the words* (stored only, for analysis): SigLIP's probability that the image and the description belong together.
 
   SigLIP reads at most 64 text tokens, so long descriptions are scored on their first ~45 words (the image is still generated from the full text).

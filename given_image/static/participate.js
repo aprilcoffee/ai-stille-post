@@ -7,8 +7,8 @@
 //
 // You write once. After the first image the words are locked, here and on the server
 // (server.py /api/generate uses the words of the first image), and "try again" makes another
-// image from the same words. Every image made stays a thumbnail with its number; the one
-// chosen is the one passed on.
+// image from the same words. Every image made stays a thumbnail; the one chosen is
+// the one passed on. The machine's score is not shown here: the choice is made by looking.
 
 const $ = (id) => document.getElementById(id);
 const app = $("app"), given = $("given"), made = $("made"), prompt = $("prompt"), read = $("read");
@@ -48,11 +48,6 @@ function setStatus(msg, error = false) { const s = $("status"); s.textContent = 
 const drafts = () => (data && data.drafts ? data.drafts.slice().reverse() : []);   // oldest first
 const draft = (id) => drafts().find((d) => d.id === id);
 const lockedWords = () => { const d = drafts(); return d.length ? d[0].prompt || "" : null; };
-function scoreOf(d) {
-  if (!d || !d.scores || d.scores.fake || !data || data.scorer === "fake") return null;
-  const s = d.scores.similarity;
-  return typeof s === "number" ? s : null;
-}
 function aspectForGiven() {
   const ratios = (data && data.aspect_ratios) || ["1:1"];
   if (!given.naturalWidth) return ratios.includes("4:3") ? "4:3" : ratios[0];
@@ -183,7 +178,7 @@ function startReading(text) {
   cancelAnimationFrame(raf); raf = requestAnimationFrame(reading);
 }
 
-// ------------------------------------------------------------------ the made print, the tries, the stamp
+// ------------------------------------------------------------------ the made print, the tries
 function leave() {  // the shown image fades out (passed on, or making way for another try)
   return new Promise((res) => {
     if (!made.classList.contains("in") && !made.classList.contains("rest")) { res(); return; }
@@ -200,7 +195,7 @@ function showDraft(id, { animate = false, fresh = false } = {}) {
   const d = draft(id);
   if (!d) return;
   chosen = id;
-  const go = () => { landing(animate); drawTries(fresh); stamp(d, animate); };
+  const go = () => { landing(animate); drawTries(fresh); };
   if (made.getAttribute("src") === d.url && made.complete) go();
   else { made.onload = () => { made.onload = null; fitTo("ms", made); go(); }; made.src = d.url; }
 }
@@ -209,30 +204,17 @@ function drawTries(fresh) {
   t.textContent = "";
   if (all.length < 2) return;
   all.forEach((d, i) => {
-    const s = scoreOf(d);
     const b = document.createElement("button");
     b.type = "button";
     b.dataset.id = d.id;
     b.setAttribute("aria-pressed", String(d.id === chosen));
-    b.setAttribute("aria-label", `Image ${i + 1} of ${all.length}${s != null ? `, ${s.toFixed(2)} like the given image` : ""}${d.id === chosen ? ", chosen" : ""}`);
+    b.setAttribute("aria-label", `Image ${i + 1} of ${all.length}${d.id === chosen ? ", chosen" : ""}`);
     if (fresh && i === all.length - 1) b.classList.add("new");
     const img = document.createElement("img"); img.src = d.url; img.alt = "";
-    b.append(img, s != null ? s.toFixed(2) : "");
+    b.append(img);
     b.onclick = () => { if (busy || d.id === chosen) return; showDraft(d.id, { animate: true }); keepShown(); };
     t.append(b);
   });
-}
-function stamp(d, animate) {
-  const st = $("score"), s = scoreOf(d);
-  st.hidden = s == null;
-  if (s == null) return;
-  $("score-value").textContent = s.toFixed(2);
-  const m = st.querySelector(".meter i");
-  m.style.transition = "none"; st.style.setProperty("--s", 0); void m.offsetWidth; m.style.transition = "";
-  if (animate && !REDUCE) {
-    st.style.transition = "none"; st.style.setProperty("--st", 1.6); st.style.setProperty("--so", 0); void st.offsetWidth; st.style.transition = "";
-    setTimeout(() => { st.style.setProperty("--st", 1); st.style.setProperty("--so", 1); st.style.setProperty("--s", s); }, 850);
-  } else { st.style.setProperty("--st", 1); st.style.setProperty("--so", 1); st.style.setProperty("--s", s); }
 }
 function keepShown() { if (givenUrl && chosen) store.set(`es_shown_${givenUrl}`, chosen); }
 
@@ -264,7 +246,7 @@ function render(next, { arrived = false } = {}) {
     given.onload = () => { fitTo("gs", given); given.classList.add("ready"); };
     given.src = givenUrl;
     made.className = ""; made.removeAttribute("src"); chosen = null;
-    $("tries").textContent = ""; $("score").hidden = true;   // the old image's tries are not this one's
+    $("tries").textContent = "";   // the old image's tries are not this one's
     prompt.value = "";
   }
   const all = drafts();
@@ -411,7 +393,7 @@ async function another() {
   store.del(DONE_KEY);
   givenUrl = null; data = null; chosen = null;
   made.className = ""; made.removeAttribute("src");
-  $("tries").textContent = ""; $("score").hidden = true;
+  $("tries").textContent = "";
   await load();
   given.focus?.();
 }
