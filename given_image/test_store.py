@@ -52,6 +52,26 @@ def test_events_given_skip_expired_paused(tmp_path):
     assert {a["id"], b["id"]} >= {e["chain"] for e in s.all_events() if e["chain"]}
 
 
+def test_one_refusal_then_the_image_stays(tmp_path):
+    s = Store(tmp_path)
+    skips = lambda: len([e for e in s.all_events() if e["kind"] == "skip"])   # noqa: E731
+    s.create_chain("a", png())
+    x = s.given_for("p")
+    assert s.given_for("p", skip=True) == x and skips() == 0     # nothing else to give: not used up
+    for t in "bcd":
+        s.create_chain(t, png())
+    y = s.given_for("p", skip=True)
+    assert y["node"] != x["node"] and skips() == 1
+    assert s.given_for("p", skip=True) == y == s.given_for("p") and skips() == 1   # asked again, or reloaded
+    s.save_chain({**s.load_chain(y["chain"]), "status": "closed"})
+    z = s.given_for("p", skip=True)                              # y is gone: another image, still no refusal
+    assert z["node"] not in (x["node"], y["node"]) and s.given_for("p", skip=True) == z and skips() == 1
+    s.take_draft("p")
+    s.submit("p", s.save_draft("p", z, png(), {"prompt": "w"}))
+    w = s.given_for("p")                                         # passed on: one refusal again
+    assert s.given_for("p", skip=True)["node"] != w["node"] and skips() == 2
+
+
 def test_submit_makes_a_step(tmp_path):
     s, chain = setup(tmp_path)
     x, why = s.take_draft("p1")

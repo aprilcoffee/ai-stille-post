@@ -94,7 +94,7 @@ CREATE TABLE IF NOT EXISTS assignments (
   assigned_at REAL NOT NULL,
   expires REAL NOT NULL,
   drafts INTEGER NOT NULL DEFAULT 0,
-  skipped TEXT                                   -- JSON list of node ids
+  skipped TEXT                                   -- JSON list: the image refused before this one
 );
 CREATE TABLE IF NOT EXISTS consents (            -- who agreed to which version of the terms, when
   participant TEXT NOT NULL,
@@ -413,6 +413,9 @@ class Store:
         get picked up first. Nobody is given an image they made themselves
         or one they skipped. If every end is already held by someone else,
         hand one out anyway (the chain then branches), unless branching is off.
+
+        skip: refuse the image held, once; the next one stays until it is passed on (or let go).
+        With nothing else to give, the image held stays too, and the refusal is not used up.
         """
         with self.tx() as db:
             for r in db.execute("SELECT * FROM assignments WHERE expires <= ?", (now(),)).fetchall():
@@ -424,19 +427,24 @@ class Store:
             a = self.assignments()
             mine = a.get(pid)
             skipped = list(mine.get("skipped", [])) if mine else []
-            if mine and not skip and self._still_valid(mine):
+            valid = bool(mine) and self._still_valid(mine)
+            skip = skip and valid   # an image that is gone is replaced, not refused
+            if skip and skipped:
+                return mine
+            if valid and not skip:
                 if self.day_left() == 0 and not self._made_for(pid, mine):
                     # the day is used up and nothing was made for it yet: free the end for others
                     db.execute("DELETE FROM assignments WHERE participant = ?", (pid,))
                     self._event_paused(db, pid, mine)
                     return None
                 return mine
-            if mine and skip:
+            if skip:
                 skipped.append(mine["node"])
-                self._event(db, pid, mine, "skip", {"drafts": mine.get("drafts", 0)})
 
             held = {(x["chain"], x["node"]) for p, x in a.items() if p != pid}
             if self._paused(len([p for p in a if p != pid])):
+                if skip:
+                    return mine
                 db.execute("DELETE FROM assignments WHERE participant = ?", (pid,))
                 self._event_paused(db, pid, None)
                 return None
@@ -453,14 +461,18 @@ class Store:
             free = [c for c in candidates if (c[0], c[1]["id"]) not in held]
             pool = free or (candidates if self.branch_on_conflict else [])
             if not pool:
+                if skip:
+                    return mine
                 db.execute("DELETE FROM assignments WHERE participant = ?", (pid,))
                 return None
 
+            if skip:
+                self._event(db, pid, mine, "skip", {"drafts": mine.get("drafts", 0)})
             random.shuffle(pool)  # tie-break between equally old ends
             cid, leaf = min(pool, key=lambda c: c[1]["created_at"])
             x = {"chain": cid, "node": leaf["id"], "assigned_at": now(),
                  "expires": now() + self.lease_seconds, "drafts": 0,
-                 "skipped": skipped[-50:]}
+                 "skipped": skipped}
             self._put_assignment(db, pid, x)
             # branch: the end was already held by someone else, so passing it on splits the chain
             self._event(db, pid, x, "given", {"branch": (cid, leaf["id"]) in held, "depth": leaf["depth"]})

@@ -300,12 +300,11 @@ def given_payload(pid: str, x: dict | None) -> dict:
                   "expires_in": round(x["expires"] - now())},
         "drafts": [{"id": d["id"], "prompt": d["prompt"],
                     "aspect_ratio": d.get("aspect_ratio"),
-                    "scores": d.get("scores"),
                     "url": f"/draft/{d['id']}.png"} for d in drafts],
         "making": making,   # this participant's own image only
         "drafts_left": max(0, store.max_drafts - x["drafts"]),
+        "can_skip": not x["skipped"],   # one refusal, then an image stays until it is passed on
         "day_left": store.day_left(),
-        "scorer": embed_score.name(),
         "aspect_ratios": generator.ASPECT_RATIOS,
         "consent": consent_of(pid),
     }
@@ -452,7 +451,12 @@ def api_given():
 @app.post("/api/skip")
 def api_skip():
     pid = participant()
-    return jsonify(given_payload(pid, store.given_for(pid, skip=True)))
+    before = store.assignments().get(pid)
+    x = store.given_for(pid, skip=True)
+    if before and x and (x["chain"], x["node"]) == (before["chain"], before["node"]):
+        return jsonify({"error": "You have already asked for a different image. This one stays with you." if x["skipped"]
+                        else "There is no other image to give right now.", "limit": "skip"}), 429
+    return jsonify(given_payload(pid, x))
 
 
 @app.post("/api/consent")
