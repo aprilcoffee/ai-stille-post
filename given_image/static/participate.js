@@ -121,12 +121,14 @@ function drawBar() {
       `<button class="go" id="btn-make" type="button" aria-label="Send your words on" title="Send your words on (Enter)" aria-keyshortcuts="Enter" ${ok ? "" : "disabled"}>${ICON.make}</button>`,
     making: say(queued ? "Many images are being made right now. Yours is waiting its turn."
       : "An image is being made from your words alone. It can take up to a minute."),
-    seeing: say("This is what your words made. The next person will be given it."),
+    seeing: say("This is what your words made. The next person will be given it.") +
+      `<button class="go" id="btn-let" type="button">Let it go</button>`,
     done: say("Your image has gone on. Someone you will not meet will be given it, not your words."),
   }[beat] || "";
   bar.innerHTML = html;
   drawConsent();
   if ($("btn-make")) $("btn-make").onclick = () => make();
+  if ($("btn-let")) $("btn-let").onclick = letGo;
 }
 
 // ------------------------------------------------------------------ the prints
@@ -191,22 +193,19 @@ function slideOut() {
     announce("Your image has gone on. Someone you will not meet will be given it, not your words.");
   }, REDUCE ? 0 : 1200);
 }
-// It is looked at for SEEN_MS, counted only while it is there and the page is on screen. Then it goes.
-const SEEN_MS = 10_000;
-let seenTimer = 0;
+// It stays as long as its maker looks at it: writing took them a while. It goes when they let it go.
+let goneAt = null;
+function letGo() {
+  if (beat !== "seeing") return;
+  store.set(SEEN_KEY, goneAt);
+  slideOut();
+}
 function show(gone) {
-  clearInterval(seenTimer);
+  goneAt = gone.at;
   made.onload = () => {
     made.onload = null;
     fitTo("ms", made);
     made.className = REDUCE ? "rest" : "in";
-    let seen = 0;
-    seenTimer = setInterval(() => {
-      if (document.hidden || (seen += 250) < SEEN_MS) return;
-      clearInterval(seenTimer);
-      store.set(SEEN_KEY, gone.at);
-      slideOut();
-    }, 250);
   };
   made.onerror = () => { if (beat === "seeing") setBeat("done"); };   // no longer shown to its maker
   made.src = gone.url;
