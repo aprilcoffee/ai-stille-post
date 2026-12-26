@@ -36,7 +36,7 @@ MODE = os.environ.get("SCORER", "siglip2").lower()
 
 _lock = threading.Lock()
 _model = _processor = _device = None
-_failed = False
+_failed = ""   # why the model could not be loaded
 _seed_embs: dict = {}   # seed_key -> normalised image embedding of that chain's seed
 
 
@@ -48,6 +48,15 @@ def name() -> str:
     if not enabled():
         return "off"
     return "fake" if MODE == "fake" else MODEL_NAME
+
+
+def status() -> str:
+    """For the admin: is the scorer working, and if not, why."""
+    if _failed:
+        return f"not working: {_failed}"
+    if not enabled() or MODE == "fake":
+        return name()
+    return MODEL_NAME if _model is not None else f"{MODEL_NAME}, not loaded yet"
 
 
 def _load() -> None:
@@ -66,7 +75,7 @@ def _load() -> None:
             _model = AutoModel.from_pretrained(MODEL_NAME).to(_device).eval()
             print(f"[score] loaded {MODEL_NAME} on {_device}")
         except Exception as e:  # missing packages, model not downloaded, ...
-            _failed = True
+            _failed = f"{type(e).__name__}: {e}"
             print(f"[score] disabled, could not load {MODEL_NAME}: {e}")
 
 

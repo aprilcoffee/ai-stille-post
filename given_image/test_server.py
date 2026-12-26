@@ -3,6 +3,8 @@ Run: pytest given_image/test_server.py   (needs flask: the given-image environme
 import os
 import tempfile
 
+import pytest
+
 # before server is imported: it reads these at import time
 os.environ.update(DATA_DIR=tempfile.mkdtemp(), GENERATOR="fake", SCORER="off", ADMIN_TOKEN="secret",
                   DEMO="0", ARCHIVE_PUBLIC="1", MAX_DEPTH="2", MAX_CHAIN_DAYS="0", DAILY_GENERATIONS="0",
@@ -587,6 +589,45 @@ def test_embedding_keeps_to_its_store(tmp_path, monkeypatch):
     monkeypatch.setattr(server.embed_score, "embed", lambda pngs, texts: ([[1.0]] * len(pngs), [[1.0]] * len(texts)))
     assert rows and server.embed_pending() == len(rows)
     assert not Store.nodes_without_embedding(st, server.embed_score.MODEL_NAME)
+
+
+def test_a_lost_image_does_not_stop_the_map(tmp_path, monkeypatch, capsys):
+    from store import Store
+    st = Store(tmp_path)
+    lost, broken, good = (st.create_chain(t, SEED) for t in "abc")
+    st.node_image(lost["id"], lost["seed"]).unlink()
+    st.node_image(broken["id"], broken["seed"]).write_bytes(SEED[:len(SEED) // 2])
+    monkeypatch.setattr(server, "store", st)
+    monkeypatch.setattr(server.embed_score, "embed", lambda pngs, texts: ([[1.0]] * len(pngs), [[1.0]] * len(texts)))
+    assert server.embed_pending() == 1
+    assert {r["id"] for r in st.nodes_without_embedding(server.embed_score.MODEL_NAME)} == {lost["seed"], broken["seed"]}
+    assert lost["seed"] in capsys.readouterr().out
+    adm = {"X-Admin-Token": "secret"}
+    assert client().get("/api/admin/status", headers=adm).get_json()["settings"]["without_place"] == 2
+    # the static copy names them, and goes on once their images are hidden
+    st.close_all()
+    with pytest.raises(RuntimeError, match=lost["seed"]):
+        server.export_static(tmp_path / "site")
+    for c in (lost, broken):
+        assert client().post(f"/api/admin/nodes/{c['id']}/{c['seed']}", json={"redact_image": True}, headers=adm).status_code == 200
+    server.export_static(tmp_path / "site")
+
+
+def test_scorer_status_says_why(monkeypatch):
+    monkeypatch.setattr(server.embed_score, "MODE", "siglip2")
+    assert "not loaded yet" in server.embed_score.status()
+    monkeypatch.setattr(server.embed_score, "_failed", "OSError: no such model")
+    assert server.embed_score.status() == "not working: OSError: no such model"
+    assert server.embed_score.name() == "off"
+
+
+def test_gunicorn_starts_the_background_work(monkeypatch):
+    import runpy
+    conf = runpy.run_path(str(server.ROOT / "gunicorn.conf.py"))
+    started = []
+    monkeypatch.setattr(server, "start_background", lambda: started.append(1))
+    conf["post_worker_init"](None)
+    assert started and conf["workers"] == 1
 
 
 def test_close_all_then_static_copy(tmp_path):   # last: it closes every chain

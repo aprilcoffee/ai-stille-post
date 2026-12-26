@@ -89,6 +89,17 @@ atlas = Atlas(store, archive_ix, lambda: embed_score.MODEL_NAME)  # the map in /
 _embedding = threading.Lock()
 
 
+def readable_png(path: Path) -> bytes | None:
+    """The image's bytes, or None (logged) if the file is missing or broken."""
+    try:
+        data = path.read_bytes()
+        Image.open(io.BytesIO(data)).verify()
+        return data
+    except (OSError, SyntaxError) as e:   # PIL raises SyntaxError for a broken PNG
+        print(f"[image] cannot read {path}: {type(e).__name__}")
+        return None
+
+
 def embed_pending(verbose: bool = False) -> int:
     """Embed every step that has no embedding yet (its image, and the words that made it).
     Runs in the background after each submission; `python server.py embed` runs it for all."""
@@ -99,8 +110,11 @@ def embed_pending(verbose: bool = False) -> int:
     try:
         rows = st.nodes_without_embedding(embed_score.MODEL_NAME)
         for i in range(0, len(rows), 32):
-            part = rows[i:i + 32]
-            pngs = [st.node_image(r["chain"], r["id"]).read_bytes() for r in part]
+            read = [(r, readable_png(st.node_image(r["chain"], r["id"]))) for r in rows[i:i + 32]]
+            part = [r for r, png in read if png]   # one lost image must not keep the others off the map
+            pngs = [png for _, png in read if png]
+            if not part:
+                continue
             texts = [r["prompt"] or "" for r in part]
             got = embed_score.embed(pngs, texts)
             if got is None:
@@ -115,6 +129,16 @@ def embed_pending(verbose: bool = False) -> int:
     finally:
         _embedding.release()
     return done
+
+
+def start_background() -> None:
+    """Load the model, place what is not on the map yet, warm the map's index.
+    Called once per server process: below for `python server.py`, in gunicorn.conf.py for gunicorn."""
+    if not ARCHIVE_PHASE:   # the archive needs no model: every step was placed before it closed
+        embed_score.preload_in_background()
+        threading.Thread(target=embed_pending, daemon=True).start()     # steps not on the map yet
+    threading.Thread(target=archive_ix.fresh, daemon=True).start()
+
 
 app = Flask(__name__, static_folder="static", template_folder="templates")
 app.config["MAX_CONTENT_LENGTH"] = 25 * 1024 * 1024
@@ -598,7 +622,8 @@ def api_admin_status():
                      "generations_today": store.generations_on(store_today()),
                      "branch_on_conflict": store.branch_on_conflict,
                      "archive_public": ARCHIVE_PUBLIC,
-                     "scorer": embed_score.name(),
+                     "scorer": embed_score.status(),
+                     "without_place": len(store.nodes_without_embedding(embed_score.MODEL_NAME)),
                      "generator": generator.name(),
                      "demo": DEMO, "data_dir": str(DATA_DIR)},
     })
@@ -822,7 +847,13 @@ def export_static(out: Path, widths=STATIC_WIDTHS) -> Path:
     still_open = [c["id"] for c in store.all_chains() if c["status"] == "open"]
     if still_open:
         raise RuntimeError(f"{len(still_open)} chains are still open: run close-all first")
-    missing = store.nodes_without_embedding(embed_score.MODEL_NAME)
+    lost = [f"{c['id']}/{n['id']}" for c in store.all_chains() for n in store.visible_nodes(c).values()
+            if not n.get("redact_image") and not readable_png(store.node_image(c["id"], n["id"]))]
+    if lost:
+        raise RuntimeError(f"the image file of {', '.join(lost)} is missing or broken: "
+                           "restore it from a backup, or hide that image in /admin")
+    missing = [r for r in store.nodes_without_embedding(embed_score.MODEL_NAME)
+               if readable_png(store.node_image(r["chain"], r["id"]))]   # what is left is hidden
     if missing:
         raise RuntimeError(f"{len(missing)} steps have no place on the map yet: run embed first")
     out = Path(out)
@@ -930,9 +961,6 @@ if __name__ == "__main__":
         store.backup(Path(sys.argv[2]))
         print(f"database copied to {sys.argv[2]} (images are in {DATA_DIR}/chains and {DATA_DIR}/drafts)")
         sys.exit(0)
-    if not ARCHIVE_PHASE:   # the archive needs no model: every step was placed before it closed
-        embed_score.preload_in_background()
-        threading.Thread(target=embed_pending, daemon=True).start()     # steps not on the map yet
-    threading.Thread(target=archive_ix.fresh, daemon=True).start()  # warm the map's index
+    start_background()
     app.run(host="0.0.0.0", port=int(os.environ.get("PORT", 5070)),
             debug=False, threaded=True)

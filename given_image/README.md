@@ -70,7 +70,8 @@ GENERATOR=fake python server.py
 
 SigLIP 2 loads in the background when the server starts (from your Hugging Face
 cache, or downloaded on first use). The terminal prints `[score] loaded ...`, or
-`[score] disabled ...` with the reason; without it the app runs without scores.
+`[score] disabled ...` with the reason; without it the app runs without scores until it is
+restarted. `/admin` shows the same, and how many steps have no place on the map yet.
 
 ## Settings (environment variables or `.env`)
 
@@ -191,7 +192,7 @@ Run one server process, for example:
 
 ```bash
 pip install gunicorn
-gunicorn -w 1 --threads 8 -b 0.0.0.0:5070 server:app
+gunicorn -b 0.0.0.0:5070 server:app    # in this folder: gunicorn.conf.py sets one process, 8 threads
 ```
 
 Put it behind HTTPS (e.g. Caddy or nginx), set `ADMIN_TOKEN` and `SECRET_KEY`
@@ -281,7 +282,8 @@ Commands run on `APP-HOST` in the app folder, with the same `.env` the app uses.
 5. Keep everything: `python server.py export-bundle ekphrasis-final.zip`,
    `python server.py export-csv research-final.csv`, `python server.py backup archive-final.db`,
    and copy them off `APP-HOST`.
-6. `python server.py export-static site/`. Read its warnings (a kept branch hidden since it was
+6. `python server.py export-static site/`. If an image file is missing or broken it stops and names
+   the step: restore the file from a backup, or hide that image in `/admin`. Read its warnings (a kept branch hidden since it was
    fixed). Look at it with `python -m http.server -d site`, then copy `site/` to `ARCHIVE-HOST`
    (any static host; no server, no database). Which reading it opens with
    (`default_reading` in `static.json`) is still to be decided.

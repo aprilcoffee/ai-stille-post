@@ -77,7 +77,7 @@ async function loadStatus() {
     st.demo ? el("p", { class: "error", style: "margin-top:0" }, `Demo data (DEMO=1): ${st.data_dir}. Not the real archive.`) : "",
     el("p", { style: "margin-top:0" }, `${held} ${held === 1 ? "image is" : "images are"} being described right now.`),
     el("p", { class: "note" },
-      `Images from ${st.generator}. Scores from ${st.scorer}. An image is held for ${st.lease_minutes} minutes, `
+      `Images from ${st.generator}. Scores from ${st.scorer}. ${st.without_place} ${st.without_place === 1 ? "step has" : "steps have"} no place on the map yet. An image is held for ${st.lease_minutes} minutes, `
       + `with ${st.max_drafts} tries per person. `
       + (st.branch_on_conflict ? "Chains split when every end is taken. " : "Chains never split. ")
       + (st.archive_public ? "The chains view is public." : "The chains view is private.")));
