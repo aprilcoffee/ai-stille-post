@@ -220,6 +220,7 @@ function showNone(day, back) {   // no image to give: none waiting (look again e
   $("none").classList.toggle("return", !!back);
   $("none-return").hidden = !back;
   $("none-wait").hidden = day || !!back; $("none-day").hidden = !day || !!back;
+  $("none-wait").querySelector("h1").textContent = "No image is waiting.";
   clearTimeout(waitTimer);
   if (back) {   // first what became of their words: a chain they wrote in has closed
     $("btn-chain").href = withToken(`/chains/${back.chain}/${back.step}`);
@@ -335,6 +336,8 @@ async function recover(e, stay) {
     render(next);
     setStatus("This image is no longer yours to describe: it has gone to someone else or its chain was closed." +
       (next.given ? " Here is another one." : ""), true);
+    // nothing else to give: the empty page says what became of their words
+    if (app.hidden && e.status === 409) $("none-wait").querySelector("h1").textContent = e.message;
     return;
   }
   if (next) data = next;
