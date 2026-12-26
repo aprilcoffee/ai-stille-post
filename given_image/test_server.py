@@ -67,7 +67,7 @@ def test_open_chain_is_shape_only_then_whole_when_closed():
     # the next participant sees what they are given, nothing before it
     given = p2.get("/api/given").get_json()["given"]
     assert given["url"] == f"/img/{cid}/{step1}.png"
-    assert set(given) == {"url", "expires_in"}   # not its depth: how much came before stays unknown
+    assert set(given) == {"url", "waited_days", "expires_in"}   # not its depth: how much came before stays unknown
     assert p2.get(f"/img/{cid}/{step1}.png").status_code == 200
     assert p2.get(f"/img/{cid}/{seed}.png").status_code == 404
     # admin sees everything
@@ -85,6 +85,81 @@ def test_open_chain_is_shape_only_then_whole_when_closed():
     m = stranger.get("/api/map").get_json()["chains"][0]
     assert "shape" not in m and all(n[3] is not None for n in m["nodes"])
     assert stranger.get(f"/img/{cid}/{step1}.png").status_code == 200
+
+
+def test_the_return_is_told_once_and_only_to_who_wrote(monkeypatch):
+    server.store.clear_assignments()
+    server.store.close_all()
+    cid = server.store.create_chain("returning", SEED)["id"]
+    c = server.store.load_chain(cid)
+    c["nodes"][c["seed"]]["created_at"] -= 3.5 * 86400
+    server.store.save_chain(c)
+    p1, p2, stranger = client(), client(), client()
+    assert p1.get("/api/given").get_json()["given"]["waited_days"] == 3
+    pass_on(p1, "first words")
+    step = next(n["id"] for n in server.store.load_chain(cid)["nodes"].values() if n["depth"] == 1)
+
+    # open: nobody is told anything, also not that it is still open
+    assert [x.get("/api/given").get_json()["returned"] for x in (p1, stranger)] == [[], []]
+    server.store.clear_assignments()
+    pass_on(p2, "second words")   # MAX_DEPTH 2: closed
+    server.store.create_chain("another", SEED)
+
+    # closed: p1 is told, and holds no new image meanwhile; no words, no depth, no title
+    g = p1.get("/api/given").get_json()
+    assert g["given"] is None and g["returned"] == [{"chain": cid, "step": step}]
+    assert not server.store.assignments()
+    assert p1.get(f"/chains/{cid}/{step}").status_code == 200
+    g = stranger.get("/api/given").get_json()   # someone who did not write in it
+    assert g["given"] and g["returned"] == []
+    assert stranger.post("/api/returned", json={"chain": cid}).status_code == 200   # changes nothing for p1
+    assert p1.get("/api/given").get_json()["returned"]
+    monkeypatch.setattr(server, "ARCHIVE_PUBLIC", False)   # nothing to read: not told
+    assert server.store.closed_steps_of("nobody") == []
+    with p1.session_transaction() as s:
+        pid = s["pid"]
+    with server.app.test_request_context():
+        assert server.returned_to(pid) == []
+    monkeypatch.setattr(server, "ARCHIVE_PUBLIC", True)
+
+    # told once: then a new image
+    assert p1.post("/api/returned", json={"chain": cid}).get_json() == {"ok": True}
+    g = p1.get("/api/given").get_json()
+    assert g["given"] and g["returned"] == []
+    assert p2.get("/api/given").get_json()["returned"][0]["chain"] == cid   # p2 is still to be told
+    server.store.clear_assignments()
+
+
+def test_a_shared_device_is_someone_new_each_time():
+    server.store.clear_assignments()
+    server.store.close_all()
+    cid = server.store.create_chain("shared", SEED)["id"]
+    d = server.app.test_client()
+
+    def who():
+        with d.session_transaction() as s:
+            return s["pid"]
+
+    def agree():
+        g = d.get("/api/given").get_json()
+        assert g["given"] and not g["consent"]["agreed"] and g["returned"] == []   # each is asked, none is told
+        d.post("/api/consent", json={"version": server.CONSENT_VERSION})
+    d.get("/?shared=1")
+    agree()
+    one = who()
+    assert d.get("/api/given").get_json()["consent"]["agreed"] and who() == one   # while they hold the image
+    pass_on(d, "first visitor")
+    agree()   # the next: is even given the image made here a moment ago
+    two = who()
+    assert two != one and server.store.assignments()[two]["chain"] == cid
+    d.get("/?shared=1")   # walked away: opened again, the image is free at once
+    assert two not in server.store.assignments() and who() != two
+    agree()
+    pass_on(d, "third visitor")   # MAX_DEPTH 2: closed
+    assert server.store.load_chain(cid)["status"] == "closed"
+    server.store.create_chain("next", SEED)
+    agree()
+    server.store.clear_assignments()
 
 
 def test_paused_payload():

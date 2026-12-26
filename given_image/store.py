@@ -297,6 +297,19 @@ class Store:
             by_chain.setdefault(r["chain"], []).append(r)
         return [self._chain_from(r, by_chain.get(r["id"], [])) for r in rows]
 
+    def closed_steps_of(self, pid: str) -> list[dict]:
+        """[{chain, step}]: the closed chains this participant wrote in, the last closed first, with
+        their latest step there that is still visible."""
+        out = []
+        for r in self.db.execute("SELECT DISTINCT n.chain FROM nodes n JOIN chains c ON c.id = n.chain "
+                                 "WHERE n.author = ? AND c.status = 'closed'", (pid,)).fetchall():
+            chain = self.load_chain(r["chain"])
+            mine = [n for n in self.visible_nodes(chain).values() if n.get("author") == pid]
+            if mine:
+                step = max(mine, key=lambda n: n["created_at"])
+                out.append((chain.get("closed_at") or 0, {"chain": chain["id"], "step": step["id"]}))
+        return [x for _, x in sorted(out, key=lambda o: o[0], reverse=True)]
+
     def chain_versions(self) -> dict[str, float]:
         """{chain id: updated_at}: cheap, for caches that rebuild only what changed."""
         return {r["id"]: r["updated_at"] for r in self.db.execute("SELECT id, updated_at FROM chains")}

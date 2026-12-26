@@ -68,7 +68,8 @@ GENERATIONS_PER_IP_HOUR = int(os.environ.get("GENERATIONS_PER_IP_HOUR", 20))   #
 # addresses the hourly limit does not apply to (the venue's network: every visitor shares it)
 RATE_EXEMPT_IPS = {a.strip() for a in os.environ.get("RATE_EXEMPT_IPS", "").split(",") if a.strip()}
 TRUSTED_PROXIES = int(os.environ.get("TRUSTED_PROXIES", 0))   # proxies in front (Caddy, nginx): 1
-TAKING_PART = ("/api/given", "/api/skip", "/api/generate", "/api/submit", "/api/consent")
+TAKING_PART = ("/api/given", "/api/skip", "/api/generate", "/api/submit", "/api/consent",
+               "/api/returned")
 # the terms a participant agrees to before anything they write leaves this server (privacy page);
 # a new version asks everyone again
 CONSENT_VERSION = os.environ.get("CONSENT_VERSION", "draft-1")
@@ -298,17 +299,28 @@ def consent_of(pid: str) -> dict:
     return {"version": CONSENT_VERSION, "agreed": store.agreed(pid, CONSENT_VERSION)}
 
 
+def returned_to(pid: str) -> list[dict]:
+    """The closed chains this participant wrote in and has not been told about. What they were told
+    is kept in their own cookie: the server does not store who came back."""
+    if not ARCHIVE_PUBLIC:
+        return []
+    return [r for r in store.closed_steps_of(pid) if r["chain"] not in session.get("returned", [])]
+
+
 def given_payload(pid: str, x: dict | None) -> dict:
     if not x:
         # paused: no new image today, the rest is kept for the images already held
-        out = {"given": None, "day_left": store.day_left(), "consent": consent_of(pid)}
+        out = {"given": None, "returned": returned_to(pid), "day_left": store.day_left(), "consent": consent_of(pid)}
         return {**out, "paused": "day"} if store.paused() else out
     making = (pid, x["node"]) in _making_for   # read before the drafts: an image just finished is then never missed
     drafts = store.drafts_for(pid, x)
+    made_at = store.load_chain(x["chain"])["nodes"][x["node"]]["created_at"]
     return {
         # not its depth: that would tell how much came before
         "given": {"url": node_url(x["chain"], x["node"]),
+                  "waited_days": int((now() - made_at) // 86400),
                   "expires_in": round(x["expires"] - now())},
+        "returned": [],   # waits until this image is passed on or let go
         "drafts": [{"id": d["id"], "prompt": d["prompt"],
                     "aspect_ratio": d.get("aspect_ratio"),
                     "url": f"/draft/{d['id']}.png"} for d in drafts],
@@ -324,6 +336,9 @@ def given_payload(pid: str, x: dict | None) -> dict:
 # ------------------------------------------------------------------------ pages
 @app.route("/")
 def page_participate():
+    if request.args.get("shared") == "1":   # a device many people use, opened (again) for the next one
+        store.release(session.pop("pid", ""))
+        session["shared"] = True
     participant()
     return render_template("participate.html")
 
@@ -459,9 +474,23 @@ def img_draft(did):
 # ------------------------------------------------------------ participant API
 @app.get("/api/given")
 def api_given():
+    held = store.assignments().get(session.get("pid", ""))
+    if session.get("shared") and not held:   # passed on or let go: whoever is here now is someone else
+        session.pop("pid", None)
     pid = participant()
+    if not held and returned_to(pid):   # first what became of their words, then a new image
+        return jsonify(given_payload(pid, None))
     store.given_for(pid)
     return jsonify(given_payload(pid, store.touch(pid)))
+
+
+@app.post("/api/returned")
+def api_returned():
+    """This participant has been told that the chain has closed: once is enough."""
+    cid = (request.get_json(force=True) or {}).get("chain")
+    if cid in [r["chain"] for r in returned_to(participant())]:
+        session["returned"] = session.get("returned", []) + [cid]
+    return jsonify({"ok": True})
 
 
 @app.post("/api/skip")
