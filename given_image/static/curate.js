@@ -25,10 +25,11 @@
   // ------------------------------------------------------------------ data
   const mark = (cid, end) => (draft.marks[cid] || {})[end] || "none";
   function prepare(c) {
-    if (c.shape) return c;
     const all = new Map(c.nodes.map((n) => [n.id, n]));
     const hiddenUp = (n) => { for (let m = n; m; m = all.get(m.parent)) if (m.hidden) return true; return false; };
     c.nodes = c.nodes.filter((n) => !hiddenUp(n));   // as the public sees it: a hidden step and what came after it are gone
+    c.shape = c.status !== "closed";   // the admin is sent open chains whole: here too only their shape is shown
+    if (c.shape) return c;
     c.byId = new Map(c.nodes.map((n) => [n.id, n]));
     c.L = lanes(c.nodes);
     c.ends = c.nodes.filter((n) => !(c.L.kids[n.id] || []).length).sort((a, b) => c.L.at.get(a.id) - c.L.at.get(b.id));
