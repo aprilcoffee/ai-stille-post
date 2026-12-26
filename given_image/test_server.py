@@ -434,7 +434,10 @@ def test_a_second_make_while_the_first_is_running_waits(monkeypatch):
     # asked again: the image has gone on, made from the first words, and nothing else is made
     chain = next(c for c in server.store.all_chains("open") if c["title"] == "twice")
     held = server.node_url(chain["id"], chain["seed"])
-    ask = lambda: tab.post("/api/generate", json={"prompt": "other words", "given": held}).status_code   # noqa: E731
+    def ask():
+        r = tab.post("/api/generate", json={"prompt": "other words", "given": held})
+        assert "Nothing was made" in r.get_json()["error"]
+        return r.status_code
     assert ask() == 409 and [n["prompt"] for n in server.store.load_chain(chain["id"])["nodes"].values()] == [None, "first words"]
     # also when this person holds another image by now: the words are not about that one
     server.store.create_chain("another", SEED)

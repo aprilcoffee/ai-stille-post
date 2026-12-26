@@ -536,7 +536,7 @@ def api_generate():
     x = store.assignments().get(pid)
     # given: the image the words are about, so that words never answer another image given since
     if not x or data.get("given") not in (None, node_url(x["chain"], x["node"])):
-        abort(409, "This image is no longer yours to describe.")
+        abort(409, "The image you described is no longer with you. Nothing was made from these words.")
     mine = (pid, x["node"])
     # their own image still running (another tab, a reload) counts as busy: one image for one given image
     with _turn:
@@ -565,7 +565,7 @@ def _make_image(pid: str, x: dict, prompt: str, aspect: str):
         return jsonify({"error": "Today's images have all been made. Come back tomorrow.",
                         "limit": "day"}), 429
     if why == "lease":   # passed on from another tab, the lease ran out, or the image was taken down
-        abort(409, "This image is no longer yours to describe.")
+        abort(409, "The image you described is no longer with you. Nothing was made from these words.")
     try:
         png = to_png(generator.generate(prompt, aspect))   # pixels only, no metadata
     except Exception as e:
