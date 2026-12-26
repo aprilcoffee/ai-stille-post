@@ -256,22 +256,32 @@ def test_busy_uses_up_nothing(monkeypatch):
     a.get("/api/given")
     left = b.get("/api/given").get_json()["drafts_left"]
     hits = lambda: server.store.db.execute("SELECT COUNT(*) FROM hits").fetchone()[0]
+    a_again = server.app.test_client()   # the same participant after a reload
+    with a.session_transaction() as s, a_again.session_transaction() as s2:
+        s2.update(s)
+    making = lambda c: c.get("/api/given").get_json()["making"]
+    assert not making(a_again)
     first = []
-    t = threading.Thread(target=lambda: first.append(a.post("/api/generate", json={"prompt": "one"}).status_code))
+    t = threading.Thread(target=lambda: first.append(a.post("/api/generate", json={"prompt": "one"})))
     t.start()
     assert started.wait(10)
+    assert making(a_again) is True and making(b) is False   # each knows only of their own image
+    for path in ("/api/archive", "/api/map", "/healthz"):
+        assert '"making"' not in b.get(path).get_data(as_text=True)
     before = hits()
     r = b.post("/api/generate", json={"prompt": "two"})
     assert r.status_code == 429 and r.get_json()["limit"] == "busy" and r.get_json()["retry_after"] > 0
     assert hits() == before and b.get("/api/given").get_json()["drafts_left"] == left
     go.set()
     t.join(10)
-    assert first == [200] and b.post("/api/generate", json={"prompt": "two"}).status_code == 200   # free again
+    assert first[0].status_code == 200 and first[0].get_json()["making"] is False and not making(a_again)
+    assert b.post("/api/generate", json={"prompt": "two"}).status_code == 200   # free again
 
     def boom(prompt, aspect):
         raise RuntimeError("down")
     monkeypatch.setitem(server.generator.GENERATORS, "fake", boom)
     assert [b.post("/api/generate", json={"prompt": "x"}).status_code for _ in range(2)] == [502, 502]   # given back
+    assert not making(b)
     server.store.clear_assignments()
 
 

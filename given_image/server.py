@@ -77,6 +77,7 @@ MAX_PROMPT_CHARS = 1000
 GENERATIONS_AT_ONCE = int(os.environ.get("GENERATIONS_AT_ONCE", 5))
 BUSY_RETRY_SECONDS = 10
 _making = threading.BoundedSemaphore(GENERATIONS_AT_ONCE or 1000)
+_making_for: list[str] = []   # participants whose image is being made now (twice, if from two tabs)
 
 store = Store(
     DATA_DIR,
@@ -289,6 +290,7 @@ def given_payload(pid: str, x: dict | None) -> dict:
         # paused: no new image today, the rest is kept for the images already held
         out = {"given": None, "day_left": store.day_left(), "consent": consent_of(pid)}
         return {**out, "paused": "day"} if store.paused() else out
+    making = pid in _making_for   # read before the drafts: an image just finished is then never missed
     drafts = store.drafts_for(pid, x)
     chain = store.load_chain(x["chain"]) or {}
     depth = (chain.get("nodes", {}).get(x["node"]) or {}).get("depth", 0)
@@ -300,6 +302,7 @@ def given_payload(pid: str, x: dict | None) -> dict:
                     "aspect_ratio": d.get("aspect_ratio"),
                     "scores": d.get("scores"),
                     "url": f"/draft/{d['id']}.png"} for d in drafts],
+        "making": making,   # this participant's own image only
         "drafts_left": max(0, store.max_drafts - x["drafts"]),
         "day_left": store.day_left(),
         "scorer": embed_score.name(),
@@ -483,13 +486,17 @@ def api_generate():
     if not _making.acquire(blocking=False):   # before anything is counted: the words and the try are kept
         return jsonify({"error": "Many images are being made right now. Please try again in a moment.",
                         "limit": "busy", "retry_after": BUSY_RETRY_SECONDS}), 429
+    _making_for.append(pid)
     try:
-        return _make_image(pid, x, prompt, aspect)
+        refused = _make_image(pid, x, prompt, aspect)
     finally:
+        _making_for.remove(pid)
         _making.release()
+    return refused or jsonify(given_payload(pid, store.assignments().get(pid)))
 
 
 def _make_image(pid: str, x: dict, prompt: str, aspect: str):
+    """Make one image and keep it as a draft. Returns an answer only when a limit refuses it."""
     if (GENERATIONS_PER_IP_HOUR and request.remote_addr not in RATE_EXEMPT_IPS
             and not store.hit(ip_key(), GENERATIONS_PER_IP_HOUR, 3600)):
         return jsonify({"error": "Many images were made from here in the last hour. Please come back later.",
@@ -525,7 +532,6 @@ def _make_image(pid: str, x: dict, prompt: str, aspect: str):
         scores = None
     store.save_draft(pid, x, png, {"prompt": prompt, "aspect_ratio": aspect, "scores": scores,
                                    "generator": generator.name(), "scorer": embed_score.name()})
-    return jsonify(given_payload(pid, store.assignments().get(pid)))
 
 
 @app.post("/api/submit")
