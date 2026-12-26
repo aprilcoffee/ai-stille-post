@@ -1,14 +1,18 @@
 {% extends "base.html" %}
+{% block head %}
+  <link rel="stylesheet" href="/static/fonts.css">
+  <link rel="stylesheet" href="/static/screen.css">
+{% endblock %}
 {% block body_class %}screen{% endblock %}
 {% block header %}{% endblock %}
 {% block body %}
-<div class="screen-stage">
-  <img id="s-img" alt="">
-  <div class="screen-text">
-    <div class="step-no" id="s-label"></div>
-    <div class="prompt" id="s-prompt"></div>
-    <div class="where" id="s-where"></div>
-  </div>
+<!-- The installation (static/screen.js, static/screen.css). Closed chains only, one at a time, as a
+     chute on a dark ground: image, the words that described it, the image those words made, going
+     down. The view travels down the red line; at a fork it travels back up and down the next branch.
+     One small line in a corner says which chain this is. -->
+<div class="screen-stage" aria-hidden="true">
+  <div id="track"></div>
+  <p class="screen-where"><b id="s-title"></b><span id="s-when"></span></p>
 </div>
 {% endblock %}
 {% block scripts %}<script src="/static/screen.js"></script>{% endblock %}

@@ -1,0 +1,309 @@
+/* Ekphrasis Slide: taking part (/, body.take) and all chains (/chains, body.line).
+   Admin and /screen keep style.css.
+
+   One thin red line runs through both pages. Red means one thing: what goes down the chute.
+   On / it comes in from the top edge to the given image (where it came from is not shown), on to
+   the image made from your words, and after passing on it runs out past the bottom edge. Your
+   words are never on it: they stay. In /chains it runs down through every image. Everything else is black on off-white paper,
+   square, straight and still. The human words are typed. The machine's number is small and
+   grey, and only in closed chains: nobody chooses an image by it. The only
+   thing that travels is an image on the line: in from the top when it is given, out at the bottom when it is
+   passed on. None of it under reduced motion. */
+
+:root {
+  --paper: #ECEAE5; --ink: #111; --red: #D7140C; --grey: #77746D; --rule: rgba(17,17,17,.16);
+  --type: "Courier Prime", "Courier New", monospace;
+  --ui: "Archivo Narrow", "Arial Narrow", sans-serif;
+  --ease: cubic-bezier(.2, 0, 0, 1);
+  --grain: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='240' height='240'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.9' numOctaves='2' stitchTiles='stitch'/%3E%3CfeColorMatrix values='0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 .5 0'/%3E%3C/filter%3E%3Crect width='240' height='240' filter='url(%23n)' opacity='.12'/%3E%3C/svg%3E");
+}
+* { box-sizing: border-box; margin: 0; padding: 0; }
+body.slide { background: var(--paper) var(--grain); color: var(--ink); font-family: var(--ui); -webkit-font-smoothing: antialiased; }
+.visually-hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+[hidden] { display: none !important; }
+svg.i { width: 24px; height: 24px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: square; stroke-linejoin: miter; flex: none; }
+.tag { font: 700 13px/1 var(--ui); text-transform: uppercase; letter-spacing: .14em; color: var(--ink); text-decoration: none; display: inline-block; }
+.icon-link { color: var(--ink); display: inline-flex; padding: 8px; }
+.icon-link:hover { color: var(--red); }
+:focus-visible { outline: 2px solid var(--red); outline-offset: 3px; }
+
+/* the red line on /: one straight segment from the top edge; participate.js sets where it ends.
+   The prints lie above it, so it shows only between and around them. */
+.chute { position: absolute; z-index: 0; top: 0; left: var(--cx, 96px); width: 2px; height: var(--cy, 40px); background: var(--red); pointer-events: none; }
+
+/* a print: the image, square-cornered, flat on the page */
+.print { position: absolute; inset: 0; overflow: hidden; background: #1a1a1a; }
+
+/* ================================================================== taking part (/) */
+body.take { height: 100%; overflow: hidden; }
+html:has(body.take) { height: 100%; }
+#app { position: fixed; inset: 0 auto auto 0; width: 100vw; height: 100dvh; overflow: hidden; display: grid; grid-template-columns: 54fr 46fr; }
+
+#pic { position: relative; overflow: hidden; display: flex; flex-direction: column; gap: 28px; padding: 40px 16px 56px 32px; min-height: 0; }
+.slot { position: relative; z-index: 1; min-height: 0; width: 72%; flex: 1 1 0; transition: flex-grow .8s var(--ease); }
+/* each print keeps its image's proportions: the whole given image is always seen, never cropped */
+.slot { container-type: size; display: flex; align-items: center; }
+.fit { position: relative; flex: none; width: min(100cqw, 100cqh * var(--ar, 1.3333)); height: min(100cqh, 100cqw / var(--ar, 1.3333)); }
+#gs .fit, #ms .fit { margin-right: auto; }   /* both prints on one left edge: straight, nothing staggered */
+#ms { flex-grow: 0; }
+.making #ms, .seeing #ms, .passing #ms, .done #ms { flex-grow: 1; }   /* done: the place it left stays empty, the given image stays where it is */
+.looking .slot { transition: none; }   /* a new image arrives in a page already at rest */
+/* on the line: the given image comes down from above (--from), the chosen one goes down and out (--out); participate.js */
+#gs .fit:has(#given:not(.ready)), .done #ms .fit { visibility: hidden; }
+#gs .fit.arrive { animation: down 1.2s cubic-bezier(.2, .6, .2, 1) both; }
+@keyframes down { from { transform: translateY(var(--from)); } to { transform: none; } }
+#ms .fit.go { transform: translateY(var(--out)); transition: transform 1.2s cubic-bezier(.5, 0, .8, .5); }
+.passing #tries { display: none; }
+.making #ms .print::after { content: ""; position: absolute; left: 0; bottom: 0; height: 2px; width: 30%; background: var(--red); animation: scan 1.6s var(--ease) infinite; }
+@keyframes scan { from { transform: translateX(-100%); } to { transform: translateX(340%); } }
+#given, #made { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; display: block; }
+.label { position: absolute; z-index: 3; left: 0; top: -20px; color: var(--grey); font: 700 11px/1 var(--ui); text-transform: uppercase; letter-spacing: .14em; }
+#ms .label { color: var(--red); display: none; }
+.seeing #ms .label { display: block; }
+/* the one refusal: plain words, gone once it has been used */
+.skip { position: absolute; z-index: 3; right: 0; top: -24px; border: 0; padding: 4px 0; background: transparent; cursor: pointer;
+  font: 500 13px/1 var(--ui); color: var(--grey); text-decoration: underline; text-underline-offset: 3px; transition: color .15s, opacity .6s 2.5s, visibility 0s 2.5s; }
+.skip:hover { color: var(--ink); }
+.making .skip, .seeing .skip, .passing .skip, .done .skip { display: none; }
+
+/* the made image fades in when it is ready, and out when another try replaces it */
+#made { visibility: hidden; }
+#made.rest { visibility: visible; }
+#made.in { visibility: visible; animation: fade .6s var(--ease) both; }
+#made.out { visibility: visible; opacity: 0; transition: opacity .4s var(--ease); }
+
+/* the tries, on the made print */
+#reading { position: absolute; inset: 0; z-index: 2; pointer-events: none; }
+#made:not(.rest):not(.in) ~ #reading { display: none; }
+#tries:empty { display: none; }
+#tries { position: absolute; left: 0; bottom: 0; display: flex; gap: 6px; pointer-events: auto; max-width: 60%; overflow-x: auto; padding: 8px; background: var(--paper); scrollbar-width: none; }
+#tries button { position: relative; flex: none; width: 58px; border: 0; padding: 0; background: transparent; cursor: pointer; }
+#tries button img { display: block; width: 58px; height: 40px; object-fit: cover; filter: grayscale(1); opacity: .7; transition: opacity .15s, filter .15s; }
+#tries button:hover img { opacity: 1; }
+#tries button[aria-pressed="true"] img { filter: none; opacity: 1; outline: 2px solid var(--red); outline-offset: 2px; }
+#tries button.new { animation: fade .5s both; }
+@keyframes fade { from { opacity: 0; } to { opacity: 1; } }
+
+/* the words, typed. The type size never changes with their length. */
+#words { --head: 64px; position: relative; display: flex; flex-direction: column; min-height: 0; padding: 0 36px 0 40px; border-left: 1px solid var(--rule); }
+#words header { flex: none; height: var(--head); display: flex; justify-content: space-between; align-items: center; }
+/* why to write. It stays above the words until the image has gone on */
+#why { flex: none; margin: 10px 0 16px; max-width: 46ch; font: 400 clamp(17px, 1.4vw, 22px)/1.35 var(--type); letter-spacing: -.02em; }
+.done #why { display: none; }
+/* a new image is alone at first; then the words' side fades in, and the refusal comes last */
+#words { transition: opacity .6s var(--ease); }
+.alone #words, .alone .label, .alone .skip { opacity: 0; visibility: hidden; transition: none; }
+#box { position: relative; flex: 1; min-height: 0; margin-top: 10px; }
+.type { font-family: var(--type); font-weight: 400; color: var(--ink); white-space: pre-wrap; overflow-wrap: break-word;
+  font-size: clamp(22px, 2.6vw, 44px); line-height: 1.25; letter-spacing: -.02em; }
+#prompt, #read, #ph { position: absolute; inset: 0; width: 100%; height: 100%; border: 0; outline: 0; resize: none; background: transparent; overflow-y: auto; scrollbar-width: thin; }
+#prompt { caret-color: var(--red); z-index: 2; }
+#prompt:focus-visible { outline: 0; }
+#ph { color: var(--grey); pointer-events: none; z-index: 1; opacity: .6; }
+#read { display: none; }
+.locked #read { bottom: auto; height: auto; max-height: 100%; border-left: 2px solid var(--rule); padding-left: 14px; }   /* grey, not red: the words stay */
+#lock { flex: none; margin: 12px 0 0; font: 500 14px/1.35 var(--ui); color: var(--ink); max-width: 62ch; }
+.making #read span { color: rgba(17,17,17,.3); transition: color .2s; }
+.making #read span.r { color: var(--ink); }
+#status { font: 500 14px/1.3 var(--ui); min-height: 0; }
+#status:not(:empty) { padding: 8px 0; }
+/* consent: a thin square like a waiting chain end; ticked it fills with ink, never red */
+#consent { flex: none; display: grid; grid-template-columns: 18px 1fr; column-gap: 12px; row-gap: 4px; align-items: start;
+  margin: 14px 0 0; max-width: 62ch; font: 500 13px/1.4 var(--ui); color: var(--grey); }
+#consent[hidden] { display: none; }
+#consent input { appearance: none; margin: 1px 0 0; width: 18px; height: 18px; border: 1.5px solid var(--ink); background: transparent; cursor: pointer; }
+#consent input:checked { background: var(--ink); }
+#consent input:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
+#consent label { cursor: pointer; } #consent b { color: var(--ink); font-weight: 700; }
+#consent a { grid-column: 2; color: var(--grey); font-size: 12px; }
+.legal { flex: none; margin: 0 0 14px; font: 500 11px/1 var(--ui); color: var(--grey); }
+.legal a { color: inherit; }
+/* Impressum and privacy: plain reading pages */
+.page-legal { max-width: 68ch; margin: 0 auto; padding: 40px 24px 80px; font: 500 16px/1.55 var(--ui); }
+.page-legal h1 { font: 700 13px/1 var(--ui); text-transform: uppercase; letter-spacing: .14em; margin: 48px 0 28px; }
+.page-legal h2 { font: 700 16px/1.3 var(--ui); margin: 32px 0 8px; }
+.page-legal .todo { color: var(--grey); }
+.page-legal a { color: var(--ink); }
+#status.error { color: var(--red); font-weight: 700; padding: 6px 0; }
+
+#bar { flex: none; min-height: 84px; display: flex; align-items: center; gap: 10px; padding: 12px 0 20px; border-top: 1px solid var(--rule); }
+#bar .say { flex: 1; font: 500 13px/1.35 var(--ui); color: var(--grey); max-width: 38ch; }
+#bar .say a { color: inherit; }
+/* it has gone: the one sentence of the page that is read like the words */
+.done #bar .say { font: 400 clamp(18px, 1.6vw, 26px)/1.3 var(--type); letter-spacing: -.02em; color: var(--ink); max-width: 36ch; }
+#bar button, #bar a.go { border: 0; cursor: pointer; height: 52px; min-width: 68px; padding: 0 18px; display: flex; align-items: center; justify-content: center; gap: 8px; text-decoration: none; font: 700 14px/1 var(--ui); transition: background .15s, color .15s, border-color .15s; }
+#bar .go { background: var(--ink); color: var(--paper); }
+#bar .go:hover { background: var(--red); }
+#bar .alt { background: transparent; color: var(--ink); border: 1.5px solid var(--ink); }
+#bar .alt:hover { border-color: var(--red); color: var(--red); }
+#bar button[disabled] { opacity: .3; cursor: default; }
+#bar .n { font: 700 15px/1 var(--ui); font-variant-numeric: tabular-nums; }
+
+#none { position: fixed; inset: 0; padding: 0 24px; }
+#none .chute { left: 64px; height: 18vh; }
+#none-wait, #none-day, #none-return { display: grid; gap: 18px; max-width: 640px; margin: calc(18vh + 32px) 0 0 64px; }
+#none h1 { font: 400 clamp(24px, 3vw, 40px)/1.25 var(--type); letter-spacing: -.02em; max-width: 24ch; }
+#none p { font: 500 15px/1.45 var(--ui); color: var(--grey); max-width: 52ch; }
+#none button { justify-self: start; border: 0; background: var(--ink); color: var(--paper); font: 700 15px/1 var(--ui); padding: 16px 22px; cursor: pointer; }
+#none button:hover { background: var(--red); }
+#none.return .chute::after { content: ""; position: absolute; left: -9px; bottom: 0; width: 20px; height: 2px; background: var(--red); }   /* the end of a chain, as on /chains */
+#none-return a { justify-self: start; font: 400 clamp(24px, 3vw, 40px)/1.25 var(--type); letter-spacing: -.02em; color: var(--red); text-underline-offset: 6px; text-decoration-thickness: 2px; }
+#none button.quiet { background: none; color: var(--grey); font: 500 15px/1.45 var(--ui); padding: 12px 0; text-decoration: underline; text-underline-offset: 3px; }
+#none button.quiet:hover { color: var(--ink); }
+
+/* a phone (or any tall screen): the images above, the words below */
+@media (max-aspect-ratio: 9/10) {
+  #app { grid-template-columns: 1fr; grid-template-rows: var(--imgh, 44%) 1fr; transition: grid-template-rows .8s var(--ease); }
+  #app.making, #app.seeing, #app.passing, #app.done { --imgh: 58%; }
+  #app.looking { transition: none; }
+  #app:has(#prompt:focus) { --imgh: 40%; }   /* still enough of the image to describe it */
+  #pic { padding: 30px 16px 22px; gap: 26px; }
+  .slot { width: 78%; transition: flex-grow .8s var(--ease), width .8s var(--ease); }
+  /* while you look and write, the given image has the whole width */
+  #app.looking { --imgh: 50%; }
+  .looking #pic, .telling #pic { padding-left: 0; padding-right: 0; gap: 0; }
+  .looking .slot, .telling .slot { width: 100%; }
+  .looking .label, .telling .label { left: 16px; } .looking .skip, .telling .skip { right: 16px; }
+  #why { font-size: 20px; margin: 0 0 4px; }
+  #app:not(.looking) #why, #app:has(#prompt:focus) #why { display: none; }
+  #words { --head: 46px; padding: 0 16px; border-left: 0; border-top: 1px solid var(--rule); }
+  .type { font-size: clamp(19px, 5.6vw, 26px); }
+  #bar { min-height: 68px; padding: 8px 0 12px; }
+  #bar .say { font-size: 12px; } .done #bar .say { font-size: 18px; }
+  .done #bar { flex-wrap: wrap; } .done #bar .say { flex: 1 0 100%; max-width: none; }
+  .seeing #bar .say { display: none; }   /* #lock says it above the buttons */
+  #lock { font-size: 13px; margin-top: 8px; }
+  #consent { font-size: 12px; margin-top: 10px; column-gap: 10px; }
+  .legal { margin-bottom: 8px; }
+  #none .chute { left: 32px; }
+  #none-wait, #none-day, #none-return { margin-left: 32px; }
+  #bar button, #bar a.go { flex: 1; height: 48px; }
+  #tries { padding: 5px; gap: 4px; } #tries button { width: 40px; } #tries button img { width: 40px; height: 28px; }
+}
+
+/* ================================================================== all chains, as a map (/chains) */
+body.atlas { height: 100%; overflow: hidden; }
+html:has(body.atlas) { height: 100%; }
+.map-head { position: fixed; z-index: 10; inset: 0 0 auto 0; display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 16px 22px; pointer-events: none; }
+.map-head > * { pointer-events: auto; }
+.map-head .right { display: flex; align-items: center; gap: 6px; }
+.random, .copy, .close, .view { border: 0; background: transparent; color: var(--ink); width: 40px; height: 40px; display: grid; place-items: center; cursor: pointer; transition: color .15s; }
+.random:hover, .copy:hover, .close:hover, .view:hover { color: var(--red); }
+.copy svg.i, .random svg.i, .close svg.i, .view svg.i { width: 22px; height: 22px; }
+.view[aria-pressed="true"] { color: var(--red); }
+
+/* the chutes (/chains, first view): one vertical axis, one step = one unit (chains-chutes.js U) */
+body.view-map #field, body.view-field #stage { display: none; }
+#field { position: fixed; inset: 0; overflow: auto; scrollbar-width: thin; container-type: size; display: grid; grid-template-rows: 1fr auto; scroll-padding-bottom: 80px; }
+body.reading #field { right: min(440px, 40vw); }
+#plane { position: relative; }
+/* the key: a strip along the bottom edge, below the chains; it stays in view while they scroll above it */
+#field .map-key { position: sticky; left: 0; bottom: 0; z-index: 2; width: 100cqw; max-width: none; padding: 10px 22px 12px; background: var(--paper); border-top: 1px solid var(--rule); }
+.col { position: absolute; top: 0; bottom: 0; isolation: isolate; }
+.col .seg { position: absolute; z-index: -1; background: var(--red); }   /* behind the images */
+/* while you watch: a new step grows down the line; a chain that has just closed lights from the top down */
+.col .seg.grow { transform-origin: 0 0; animation: grow 1.4s var(--ease) backwards; }
+.col .seg.grow.across { animation: across .7s var(--ease) backwards; }
+.col .seg.grow.late { animation-delay: .7s; }
+.col .end.lands { animation: lit .3s 2s backwards; }
+.shot img.lit { animation: lit 1.2s var(--ease) backwards; }
+@keyframes grow { from { transform: scaleY(0); } }
+@keyframes across { from { transform: scaleX(0); } }
+@keyframes lit { from { opacity: 0; } }
+.col .tick { position: absolute; width: 8px; height: 2px; background: var(--red); }
+.col .end { position: absolute; }
+.col .end.wait { width: 14px; height: 14px; margin: -6px 0 0 -6px; border: 2px dashed var(--red); background: var(--paper); }   /* open: waiting */
+.col .end.now { width: 12px; height: 12px; margin: -5px 0 0 -5px; border-radius: 50%; background: var(--red); }   /* open: being described now */
+.col .end.bar { width: 18px; height: 2px; margin-left: -8px; background: var(--red); }   /* closed: reached its length */
+.col .end.cut { width: 18px; height: 2px; margin-left: -8px; background: var(--grey); }   /* closed: stopped before its length (age, hand, end of the work). A level grey bar, never a square (a square is an open end waiting) */
+.col .hush { position: absolute; width: 12px; height: 12px; border: 1.5px solid var(--grey); background: var(--paper); }   /* a private seed */
+.col-head { position: absolute; left: -2px; top: 80px; display: flex; flex-direction: column; gap: 2px; font: 500 12px/1.3 var(--ui); color: var(--grey); white-space: nowrap; }
+.col-head b { font-weight: 700; color: var(--ink); }
+.col.full { cursor: pointer; }
+.col.full:hover .col-head b, .col.on .col-head b { color: var(--red); }
+.shot { position: absolute; width: 112px; height: 68px; border: 0; padding: 0; background: transparent; display: flex; align-items: center; cursor: pointer; }
+.shot img { display: block; max-width: 100%; max-height: 100%; background: #1a1a1a; }
+.shot.gone { border: 1px solid var(--grey); padding: 6px; align-items: flex-end; cursor: default; font: 500 11px/1.2 var(--ui); color: var(--grey); }
+.r-img.gone { display: flex; align-items: flex-end; padding: 6px; border: 1px solid var(--grey); font: 500 11px/1.2 var(--ui); color: var(--grey); cursor: default; }
+.r-gone { font: 500 13px/1.4 var(--ui); color: var(--grey); }
+.shot:hover img, .shot.on img { outline: 2px solid var(--red); outline-offset: 2px; }
+.copy.done { color: var(--red); }
+body.reading .map-head { right: min(440px, 40vw); }
+
+#stage { position: fixed; inset: 0; }
+body.reading #stage { right: min(440px, 40vw); }
+#map { display: block; width: 100%; height: 100%; cursor: grab; touch-action: none; }
+#map:active { cursor: grabbing; }
+.map-key { position: absolute; left: 22px; bottom: 18px; max-width: 46ch; font: 500 13px/1.45 var(--ui); color: var(--grey); pointer-events: none; }
+.map-key .how { color: var(--ink); }
+.map-key .warn { color: var(--red); }
+/* a reading: its title and introduction where the key is; the rest of its chains in thin grey */
+.map-key.lens { pointer-events: auto; }
+.map-key.lens b { color: var(--ink); } .map-key.lens .intro { display: block; margin: 6px 0; color: var(--ink); white-space: pre-line; }
+/* a long introduction: four lines, then it opens in place (scrolling inside if it is longer than the screen) */
+.map-key.lens:not(.open) .intro { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 4; overflow: hidden; }
+.map-key.lens.open { max-height: 70vh; overflow-y: auto; }
+.map-key.lens .more { display: block; margin: 0 0 6px; padding: 0; border: 0; background: none; font: 500 13px/1.4 var(--ui); color: var(--ink); text-decoration: underline; cursor: pointer; }
+.map-key.lens .how { display: block; color: var(--grey); }
+.col .seg.out { background: var(--grey); opacity: .5; }
+.col .seg.out[style*="width:2px"] { width: 1px !important; }
+.col .end.outr { width: 14px; height: 2px; margin-left: -6px; padding: 0; border: 0; background: var(--grey); opacity: .6; cursor: pointer; }
+.col .end.outr::before { content: ""; position: absolute; inset: -10px -6px; }   /* room to click */
+.col .end.outr:hover { background: var(--ink); opacity: 1; }
+.lens { font: 500 13px/1 var(--ui); color: var(--ink); background: transparent; border: 0; border-bottom: 1px solid var(--rule); padding: 4px 2px; margin-right: 8px; max-width: 34ch; cursor: pointer; }
+.r-more button { width: 100%; text-align: left; border: 0; border-top: 1px solid var(--rule); background: transparent; padding: 10px 0; font: 500 13px/1.3 var(--ui); color: var(--grey); cursor: pointer; }
+.r-more button:hover { color: var(--ink); }
+.r-out { opacity: .55; }
+@media (max-width: 700px) { .lens { max-width: 24vw; font-size: 12px; margin-right: 0; } .map-head .right { gap: 0; } }   /* after .lens: the reading select gives way to the buttons */
+.map-key.lens .intro, .map-key.lens .how { max-width: 72ch; }
+.map-key .sel { display: none; } body.reading .map-key .sel { display: inline; }
+body.drifting .map-key, body.drifting .map-head .right { opacity: 0; }
+body.drifting #map { cursor: none; }
+#tip { position: fixed; z-index: 20; width: 176px; background: var(--paper); padding: 6px; pointer-events: none; box-shadow: 0 1px 0 var(--rule), 0 0 0 1px var(--rule); }
+#tip img { display: block; width: 100%; height: auto; background: #1a1a1a; }
+#tip span { display: block; font: 700 11px/1.2 var(--ui); text-transform: uppercase; letter-spacing: .1em; margin-top: 6px; }
+
+/* the chain, read straight down: step number, the words, the image those words made */
+#reader { position: fixed; z-index: 15; top: 0; right: 0; bottom: 0; width: min(440px, 40vw); background: var(--paper) var(--grain);
+  border-left: 1px solid var(--rule); display: flex; flex-direction: column; }
+#reader > header { flex: none; display: flex; justify-content: space-between; align-items: flex-start; gap: 10px; padding: 18px 14px 12px 22px; border-bottom: 1px solid var(--rule); }
+#reader h1 { font: 700 13px/1.2 var(--ui); text-transform: uppercase; letter-spacing: .14em; }
+#read-meta { font: 500 13px/1.4 var(--ui); color: var(--grey); margin-top: 4px; }
+#steps { list-style: none; overflow-y: auto; flex: 1; padding: 18px 0 40px; scrollbar-width: thin; }
+/* one column on the red line: image, words, image, words. The words lie between the image they describe and the one they made */
+.r-step { position: relative; padding: 0 22px 22px 60px; cursor: pointer; }
+.r-step::before { content: ""; position: absolute; left: 44px; top: 0; bottom: 0; width: 2px; background: var(--red); }
+.r-step.end::before { bottom: 22px; }
+.r-step.end { padding-bottom: 22px; }
+.r-n { position: absolute; left: 0; width: 34px; text-align: right; font: 700 13px/1 var(--ui); font-variant-numeric: tabular-nums; color: var(--grey); }
+.r-step.on .r-n { color: var(--red); }
+.r-words { font: 400 17px/1.4 var(--type); letter-spacing: -.01em; overflow-wrap: break-word; padding: 0 0 22px; }
+.r-words:empty { display: none; }
+.r-seed { color: var(--grey); }
+.r-again { margin: 26px 0 22px; font: 500 13px/1.4 var(--ui); color: var(--grey); }
+.r-again img { display: block; width: 112px; height: auto; margin-bottom: 6px; background: #1a1a1a; }
+.r-img { display: block; width: 100%; border: 0; padding: 0; background: transparent; cursor: pointer; }
+.r-img img { display: block; width: 100%; height: auto; object-fit: contain; background: #1a1a1a; }
+.r-step.on .r-img { outline: 2px solid var(--red); outline-offset: 2px; }
+.r-score { display: block; margin-top: 6px; color: var(--grey); font: 500 11px/1 var(--ui); font-variant-numeric: tabular-nums; }
+
+@media (max-width: 700px) {
+  .map-head { padding: 12px 14px; }
+  body.reading .map-head, body.reading #stage { right: 0; }
+  body.reading #stage { bottom: 55%; }
+  .map-key { left: 14px; bottom: 12px; font-size: 12px; max-width: 32ch; }
+  body.reading .map-key { display: none; }
+  #reader { top: auto; left: 0; width: auto; height: 55%; border-left: 0; border-top: 1px solid var(--rule); }
+  #reader > header { padding: 12px 8px 10px 14px; }
+  .r-step { padding: 0 14px 20px 44px; } .r-step::before { left: 30px; } .r-n { width: 22px; }
+  .r-words { font-size: 16px; }
+  /* a phone reading the chutes: the chain read takes the whole screen; closing it goes back to the field */
+  body.view-field #reader { top: 0; height: auto; border-top: 0; }
+  body.reading.view-field #field { visibility: hidden; }
+  #field .map-key { padding: 8px 14px 10px; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation: none !important; transition-duration: .01s !important; }
+  #made.out { visibility: hidden; }
+}
