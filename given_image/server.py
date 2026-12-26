@@ -94,12 +94,13 @@ def embed_pending(verbose: bool = False) -> int:
     Runs in the background after each submission; `python server.py embed` runs it for all."""
     if not _embedding.acquire(blocking=False):
         return 0
+    st = store   # one store from start to finish, even if a test swaps the global meanwhile
     done = 0
     try:
-        rows = store.nodes_without_embedding(embed_score.MODEL_NAME)
+        rows = st.nodes_without_embedding(embed_score.MODEL_NAME)
         for i in range(0, len(rows), 32):
             part = rows[i:i + 32]
-            pngs = [store.node_image(r["chain"], r["id"]).read_bytes() for r in part]
+            pngs = [st.node_image(r["chain"], r["id"]).read_bytes() for r in part]
             texts = [r["prompt"] or "" for r in part]
             got = embed_score.embed(pngs, texts)
             if got is None:
@@ -107,7 +108,7 @@ def embed_pending(verbose: bool = False) -> int:
             imgs, txts = got
             out = [(r["id"], "image", v) for r, v in zip(part, imgs)]
             out += [(r["id"], "text", v) for r, v in zip(part, txts) if r["prompt"]]
-            store.put_embeddings(embed_score.MODEL_NAME, out)
+            st.put_embeddings(embed_score.MODEL_NAME, out)
             done += len(part)
             if verbose:
                 print(f"[embed] {done}/{len(rows)}", flush=True)

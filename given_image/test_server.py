@@ -572,6 +572,23 @@ def test_six_months(tmp_path, monkeypatch, capsys):
     assert not {"static/participate.js", "static/admin.js", "static/curate.js"} & files
 
 
+def test_embedding_keeps_to_its_store(tmp_path, monkeypatch):
+    """A test can swap server.store while the map thread runs: it must finish on the store it began with."""
+    from store import Store
+    st = Store(tmp_path)
+    st.create_chain("c", SEED)
+    rows = st.nodes_without_embedding(server.embed_score.MODEL_NAME)
+    monkeypatch.setattr(server, "store", st)
+
+    def swap(model):
+        server.store = Store(tmp_path / "other")
+        return rows
+    monkeypatch.setattr(st, "nodes_without_embedding", swap)
+    monkeypatch.setattr(server.embed_score, "embed", lambda pngs, texts: ([[1.0]] * len(pngs), [[1.0]] * len(texts)))
+    assert rows and server.embed_pending() == len(rows)
+    assert not Store.nodes_without_embedding(st, server.embed_score.MODEL_NAME)
+
+
 def test_close_all_then_static_copy(tmp_path):   # last: it closes every chain
     import json
     import random
