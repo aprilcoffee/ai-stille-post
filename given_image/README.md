@@ -165,7 +165,12 @@ has no place. With it come the pages: `index.html` (the chains; a chain's addres
 `index.html#/<chain>/<step>`), `screen.html` (the installation), `impressum.html`, `privacy.html`,
 and `static/` with the fonts (Anton, Courier Prime, Archivo Narrow, SIL Open Font License, licences
 in `static/fonts/`), so the copy asks nothing of Google or of this server. Any static host will do;
-to look at it: `python -m http.server -d site`.
+to look at it here, run this beside `site/` and open http://localhost:8000/index.html
+(`python -m http.server` turns away some of a browser's requests, and the page can stay empty):
+
+```bash
+python -c "from flask import Flask; Flask('__main__', static_folder='site', static_url_path='').run(port=8000)"
+```
 
 Curation (`/admin/curate`): a branch is named by its chain and its end (the last step's id) and
 marked keep or out (or left undecided) in one draft, with a title and an introduction. Only a closed
@@ -288,7 +293,7 @@ Commands run on `APP-HOST` in the app folder, with the same `.env` the app uses.
    and copy them off `APP-HOST`.
 6. `python server.py export-static site/`. If an image file is missing or broken it stops and names
    the step: restore the file from a backup, or hide that image in `/admin`. Read its warnings (a kept branch hidden since it was
-   fixed). Look at it with `python -m http.server -d site`, then copy `site/` to `ARCHIVE-HOST`
+   fixed). Look at it (the command is under "Data on disk"), then copy `site/` to `ARCHIVE-HOST`
    (any static host; no server, no database). Which reading it opens with
    (`default_reading` in `static.json`) is still to be decided.
 7. Once the copy is online and checked, `APP-HOST` can be shut down. The bundle and the backup
