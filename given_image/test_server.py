@@ -743,6 +743,24 @@ def test_scorer_status_says_why(monkeypatch):
     assert server.embed_score.name() == "off"
 
 
+def test_closing_on_time_survives_a_failure(monkeypatch):
+    tries, naps = [], []
+
+    def broken():
+        tries.append(1)
+        raise OSError("database is locked")
+
+    def nap(seconds):
+        naps.append(seconds)
+        if len(naps) == 2:
+            raise KeyboardInterrupt   # the only way out of the loop
+    monkeypatch.setattr(server.store, "close_due", broken)
+    monkeypatch.setattr(server.time, "sleep", nap)
+    with pytest.raises(KeyboardInterrupt):
+        server.close_on_time()
+    assert len(tries) == 2 and naps == [60, 60]
+
+
 def test_gunicorn_starts_the_background_work(monkeypatch):
     import runpy
     conf = runpy.run_path(str(server.ROOT / "gunicorn.conf.py"))

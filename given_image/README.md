@@ -98,7 +98,7 @@ restarted. `/admin` shows the same, and how many steps have no place on the map 
 | `RATE_EXEMPT_IPS` | — | Comma-separated addresses the hourly limit does not apply to, e.g. the venue's network, where every visitor shares one address. The daily cap still applies. |
 | `TRUSTED_PROXIES` | `0` | How many proxies (Caddy, nginx) stand in front of the app; `1` behind one. Needed for the limit above, else every request comes from the proxy's address. Never set it higher than true: the address could then be faked. |
 | `MAX_DEPTH` | `12` | A chain grows this many steps: an end this deep is not given out, and the chain closes when every end has reached it. `0`: no limit. (Not decided yet.) |
-| `MAX_CHAIN_DAYS` | `30` | A chain closes this many days after it started, wherever its ends are, so a stalled end does not hold it open. `0`: no limit. (Not decided yet.) |
+| `MAX_CHAIN_DAYS` | `30` | A chain closes this many days after it started (checked every minute), wherever its ends are, so a stalled end does not hold it open. `0`: no limit. (Not decided yet.) |
 | `BRANCH_ON_CONFLICT` | `1` | `0` = never split chains. |
 | `GENERATOR` | `stability` | `comfy` to generate on Comfy Cloud with SD3.5 open weights (chosen for the six months), `fake` for placeholder images. |
 | `FAKE_POOL` | — | With `GENERATOR=fake`: a folder of PNGs to return instead of placeholders (for demos). |

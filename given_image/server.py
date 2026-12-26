@@ -31,6 +31,7 @@ import secrets
 import shutil
 import sys
 import threading
+import time
 from functools import lru_cache, wraps
 from pathlib import Path
 from urllib.parse import urlencode
@@ -138,12 +139,23 @@ def embed_pending(verbose: bool = False) -> int:
     return done
 
 
+def close_on_time() -> None:
+    """Every minute: close the chains that are due."""
+    while True:
+        try:
+            store.close_due()
+        except Exception as e:   # tried again in a minute: one failure must not end this for good
+            print(f"[close] {type(e).__name__}: {e}", flush=True)
+        time.sleep(60)
+
+
 def start_background() -> None:
-    """Load the model, place what is not on the map yet, warm the map's index.
+    """Load the model, place what is not on the map yet, close chains on time, warm the map's index.
     Called once per server process: below for `python server.py`, in gunicorn.conf.py for gunicorn."""
     if not ARCHIVE_PHASE:   # the archive needs no model: every step was placed before it closed
         embed_score.preload_in_background()
         threading.Thread(target=embed_pending, daemon=True).start()     # steps not on the map yet
+        threading.Thread(target=close_on_time, daemon=True).start()
     threading.Thread(target=archive_ix.fresh, daemon=True).start()
 
 

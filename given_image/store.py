@@ -358,6 +358,11 @@ class Store:
             self._write_chain(db, chain)
         return bool(why)
 
+    def close_due(self) -> int:
+        """Close every open chain that is due, also when nobody comes to be given an image."""
+        with self.tx() as db:
+            return sum([self._close_if_due(db, chain) for chain in self.all_chains("open")])
+
     def close_all(self) -> int:
         """The end of the run: close every open chain and release every image held. Returns how many
         chains were closed."""

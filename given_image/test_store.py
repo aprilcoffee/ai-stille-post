@@ -201,6 +201,18 @@ def test_chain_closes_after_its_days(tmp_path):
     assert c["status"] == "closed" and c["closed_by"] == "days"
 
 
+def test_a_chain_closes_on_time_without_visitors(tmp_path):
+    s = Store(tmp_path, max_chain_days=1)
+    old, new = s.create_chain("old", png()), s.create_chain("new", png())
+    c = s.load_chain(old["id"])
+    c["created_at"] -= 2 * 86400
+    s.save_chain(c)
+    assert s.close_due() == 1 and s.close_due() == 0
+    c = s.load_chain(old["id"])
+    assert c["status"] == "closed" and c["closed_by"] == "days"
+    assert s.load_chain(new["id"])["status"] == "open"
+
+
 def test_a_taken_down_image_is_not_given(tmp_path):
     s = Store(tmp_path)
     chain = s.create_chain("t", png())
