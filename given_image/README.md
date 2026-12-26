@@ -17,8 +17,8 @@ no groups: anyone can join at any time.
 | Page | Who | What |
 |---|---|---|
 | `/` | participants | The given image at the top of a red line, a place to write beside it. The words are written once: after the first image is made they are locked, and "try again" makes a new image from the same words. Each try appears under the given image with its SigLIP 2 resemblance; earlier tries stay as small prints to choose from. "Pass on" sends the chosen image into the chain. New images take the given image's format. |
-| `/chains` | public, linked from `/` | A map of the whole archive. Every image passed on is a point in 3D, placed by how the machine (SigLIP 2) sees it: images it finds alike are near each other, and each chain is a thin line from step to step, so how far a chain drifted is a distance you can see. Drag to turn, scroll or pinch to zoom. Click a point to read its chain beside the map, straight down: step number, the words, the image those words made, the machine's score. Open circles show where the machine places the words themselves. The address follows what you read (`/chains/<chain>/<step>`); the shuffle button opens a chain at random; `?drift=1` turns the map slowly by itself. |
-| `/screen` | installation | Full-screen slideshow: each chain from seed to newest end, image and description. `?seconds=8` sets the time per image, `?chain=<id>` shows one chain. |
+| `/chains` | public (not linked from `/`: a participant knows only the given image) | Every chain is a red line going down, one step per unit. An open chain shows only its shape: the line, its forks and its ends (dashed square: waiting; red dot: being described now). A closed chain shows its images; click it to read it beside the field, straight down: step number, the words, the image those words made, the machine's score. A chain that reached its length ends in a red bar, one stopped earlier in a grey bar. The button at the top (or `?view=map`) turns to the map: every image of the closed chains as a point in 3D, placed by how the machine (SigLIP 2) sees it, so how far a chain drifted is a distance you can see. Drag to turn, scroll or pinch to zoom; open circles show where the machine places the words themselves; `?drift=1` turns the map slowly by itself. The address follows what you read (`/chains/<chain>/<step>`); the shuffle button opens a chain at random; `?reading=<id>` shows only the branches kept in that reading. |
+| `/screen` | installation | Full screen on a dark ground, closed chains only, one at a time: the view travels down the red line, from image to words to the image they made, back up at a fork and down the next branch. `?seconds=8` sets the time per image, `?chain=<id>` shows one chain, `?reading=<id>` one reading. |
 | `/admin` | you | Start chains from seed images, close/reopen chains, take down the words or the image of one step (the chain goes on; the public gets `prompt`/`url` null and `redacted`), hide a step with everything after it (the extreme case), release held images, download the archive. |
 
 ## How a chain moves
@@ -77,7 +77,7 @@ restarted. `/admin` shows the same, and how many steps have no place on the map 
 
 | Variable | Default | |
 |---|---|---|
-| `STABILITY_API_KEY` | — | Required unless `GENERATOR=fake`. |
+| `STABILITY_API_KEY` | — | Required with `GENERATOR=stability`. |
 | `ADMIN_TOKEN` | — | Needed for `/admin`; without it nobody is admin, also on your own machine (for local work put e.g. `ADMIN_TOKEN=dev` in `.env`). Open `/admin?token=...` once: the token is kept in the session cookie and taken out of the address. |
 | `DAILY_GENERATIONS` | `110` | Images made per day on the whole site (about 1000 € / 20,000 images over six months). When they are used up, participants are told to come back tomorrow. `0`: no cap. The day turns at the server's midnight (set `TZ`). |
 | `SECRET_KEY` | generated | Signs the anonymous participant cookie. Generated once into `data/.secret_key` if unset. |
@@ -97,7 +97,7 @@ restarted. `/admin` shows the same, and how many steps have no place on the map 
 | `MAX_DEPTH` | `12` | A chain grows this many steps: an end this deep is not given out, and the chain closes when every end has reached it. `0`: no limit. (Not decided yet.) |
 | `MAX_CHAIN_DAYS` | `30` | A chain closes this many days after it started, wherever its ends are, so a stalled end does not hold it open. `0`: no limit. (Not decided yet.) |
 | `BRANCH_ON_CONFLICT` | `1` | `0` = never split chains. |
-| `GENERATOR` | `stability` | `comfy` to generate on Comfy Cloud with SD3.5 open weights, `fake` for placeholder images. |
+| `GENERATOR` | `stability` | `comfy` to generate on Comfy Cloud with SD3.5 open weights (chosen for the six months), `fake` for placeholder images. |
 | `FAKE_POOL` | — | With `GENERATOR=fake`: a folder of PNGs to return instead of placeholders (for demos). |
 | `COMFY_API_KEY` | — | Required with `GENERATOR=comfy` (from platform.comfy.org; needs a Comfy Cloud subscription). |
 | `COMFY_CKPT` | `sd3.5_medium_incl_clips_t5xxlfp8scaled.safetensors` | Checkpoint on Comfy Cloud. |
@@ -246,7 +246,7 @@ Commands run on `APP-HOST` in the app folder, with the same `.env` the app uses.
 
 **Before the opening**
 
-1. In `.env`: `STABILITY_API_KEY`, `ADMIN_TOKEN`, `SECRET_KEY`, `CONSENT_VERSION` (the version
+1. In `.env`: `GENERATOR=comfy` and `COMFY_API_KEY`, `ADMIN_TOKEN`, `SECRET_KEY`, `CONSENT_VERSION` (the version
    of the text on `/privacy`), `TRUSTED_PROXIES=1` behind Caddy or nginx, `RATE_EXEMPT_IPS` for
    the venue's network. Keep `DAILY_GENERATIONS`, `MAX_DEPTH` and `MAX_CHAIN_DAYS` unless the
    budget or the plan changes.
@@ -299,9 +299,10 @@ in `/chains` down through every image. What people write is set in Courier
 Prime; the interface, kept small, in Archivo Narrow. Buttons are icons where
 they can be. The type size never changes with the length of the words. Images
 are never cropped. The SigLIP score is set in red and only shown when it is real.
-`/screen` and `/admin` keep the earlier plain look (`static/style.css`).
+`/screen` is the same line on a dark ground (`static/screen.css`); `/admin` keeps the earlier
+plain look (`static/style.css`).
 
 Motion is plain CSS, a fade, and only in answer to an action (a new image
-appearing, the chosen image passed on). If the font service can't be reached,
-or the visitor prefers reduced motion, the pages work the same with fallback
-fonts and without animation.
+appearing, the chosen image passed on). The fonts are served from `static/fonts`,
+never from Google. If the visitor prefers reduced motion, the pages work the
+same without animation.
