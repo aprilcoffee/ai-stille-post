@@ -126,7 +126,7 @@ function drawBar() {
   }[beat] || "";
   bar.innerHTML = html;
   drawConsent();
-  if ($("btn-make")) $("btn-make").onclick = make;
+  if ($("btn-make")) $("btn-make").onclick = () => make();
 }
 
 // ------------------------------------------------------------------ the prints
@@ -327,7 +327,7 @@ function poll(until = Date.now() + WAIT_MS) {
 // ------------------------------------------------------------------ the acts
 // After a failed make: ask the server what this person holds now. If the image moved on
 // (lease ran out, chain closed, step hidden), show what they hold instead of repeating the error.
-async function recover(e, stay) {
+async function recover(e, stay, again) {
   let next = null;
   try { next = await askAgain(); } catch { /* offline: keep the page as it is */ }
   if (next && next.gone) { render(next); return; }   // it was made after all: only the answer was lost
@@ -341,6 +341,8 @@ async function recover(e, stay) {
     return;
   }
   if (next) data = next;
+  // the time to write had run out, and nobody else took the image: it is theirs again, so send once more
+  if (next && e.status === 409 && !again) return make(true);
   if (e.data && e.data.limit === "consent") {   // not agreed, or the wording has changed since
     if (data) data.consent = { ...(data.consent || {}), agreed: false };
     stay();
@@ -371,7 +373,7 @@ async function generate(body) {
   }
 }
 
-async function make() {
+async function make(again = false) {
   const words = prompt.value.trim();
   if (!words || busy) return;
   if (!agreed()) { drawConsent(); $("agree").focus(); return; }
@@ -392,7 +394,7 @@ async function make() {
   } catch (e) {
     busy = queued = false;
     cancelAnimationFrame(raf);
-    await recover(e, () => setBeat("telling"));
+    await recover(e, () => setBeat("telling"), again);
   }
 }
 $("btn-another").onclick = () => { store.set(NEXT_KEY, true); load(); };
