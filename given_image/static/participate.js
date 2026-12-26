@@ -1,9 +1,9 @@
 // Taking part (templates/participate.html, static/slide.css).
 //
 // The server holds everything that matters: the image given to this person (a lease), and the
-// images made for it (drafts, newest first in /api/given). The page keeps only what must survive
-// a reload and is not on the server yet: the words being written, that an image is being made,
-// and the "done" hand-over for a while after passing on.
+// images made for it (drafts, newest first in /api/given), and whether one is being made now
+// (making). The page keeps only what must survive a reload and is not on the server yet: the words
+// being written, and the "done" hand-over for a while after passing on.
 //
 // You write once. After the first image the words are locked, here and on the server
 // (server.py /api/generate uses the words of the first image), and "try again" makes another
@@ -19,6 +19,7 @@ let data = null;        // the last /api/given payload
 let chosen = null;      // id of the draft shown and to be passed on
 let beat = "looking";
 let busy = false;       // a request is out
+let queued = false;     // too many images are being made: this one waits its turn (429, limit "busy")
 let givenUrl = null;
 
 const ICON = {
@@ -31,8 +32,6 @@ const DAY_DONE = "Today's images have all been made. Come back tomorrow.";   // 
 
 // ------------------------------------------------------------------ what survives a reload
 const WORDS_KEY = () => (givenUrl ? `es_words_${givenUrl}` : null);
-const MAKING_KEY = "es_making";        // {url, n, at}: an image was asked for; n drafts existed then
-const MAKING_KEEP_MS = 3 * 60 * 1000;  // longer than any generation
 const DONE_KEY = "es_done";            // {given, words, made, at}
 const DONE_KEEP_MS = 15 * 60 * 1000;
 const store = {
@@ -40,6 +39,8 @@ const store = {
   set(k, v) { try { sessionStorage.setItem(k, JSON.stringify(v)); } catch { /* private mode */ } },
   del(k) { try { sessionStorage.removeItem(k); } catch { /* private mode */ } },
 };
+
+const WAIT_MS = 3 * 60 * 1000;   // the longest wait for a turn, or for an image after a reload
 
 // ------------------------------------------------------------------ small things
 function announce(msg) { const a = $("announce"); a.textContent = ""; setTimeout(() => { a.textContent = msg; }, 50); }
@@ -135,7 +136,8 @@ function drawBar() {
     looking: say("You see one image. You write once. You will not see what happens next."),
     telling: say(ok ? "Only your words reach the machine." : "Nothing is sent until you agree.") +
       `<button class="go" id="btn-make" type="button" aria-label="Make an image" title="Make an image (Enter)" aria-keyshortcuts="Enter" ${ok ? "" : "disabled"}>${ICON.make}</button>`,
-    making: say("An image is being made from your words alone. It can take up to a minute."),
+    making: say(queued ? "Many images are being made right now. Yours is waiting its turn."
+      : "An image is being made from your words alone. It can take up to a minute."),
     seeing: say(drafts().length > 1 ? "Choose the image to pass on."
       : left && !dayDone() ? "Pass it on, or make another from the same words." : "Pass it on.") +
       `<button class="alt" id="btn-again" type="button" aria-label="Try again: another image from the same words, ${left} left" title="Try again: same words, another image" ${left && !dayDone() && ok ? "" : "disabled"}>${ICON.again}<span class="n" aria-hidden="true">${left}</span></button>` +
@@ -248,7 +250,7 @@ function render(next, { arrived = false } = {}) {
   data = next;
   const fresh = !data || !data.given || !(data.drafts || []).length;
   // the day's images are used up and nothing is made or written yet: say so before anyone writes
-  const dayScreen = dayDone() && fresh && !store.get(MAKING_KEY) && !prompt.value.trim() &&
+  const dayScreen = dayDone() && fresh && !(data && data.making) && !prompt.value.trim() &&
     !(data && data.given && (store.get(`es_words_${data.given.url}`) || "").trim());
   if (!data || !data.given || dayScreen) { showNone(dayScreen || dayDone() || (data && data.paused === "day")); return; }
   clearTimeout(waitTimer);
@@ -266,14 +268,11 @@ function render(next, { arrived = false } = {}) {
     prompt.value = "";
   }
   const all = drafts();
-  const making = store.get(MAKING_KEY);
-  const stillMaking = making && making.url === givenUrl && Date.now() - making.at < MAKING_KEEP_MS && all.length <= making.n;
-  if (making && !stillMaking) store.del(MAKING_KEY);
   if (all.length) {
     const words = lockedWords();
     buildRead(words); tokens.forEach((t) => t.classList.add("r"));
     if (prompt.value !== words) prompt.value = words;
-    if (stillMaking) { setBeat("making"); startReading(words); poll(); return; }
+    if (data.making) { setBeat("making"); startReading(words); poll(); return; }
     const kept = store.get(`es_shown_${givenUrl}`);
     const id = arrived ? data.drafts[0].id : (draft(chosen) ? chosen : draft(kept) ? kept : data.drafts[0].id);
     setBeat("seeing");
@@ -282,7 +281,7 @@ function render(next, { arrived = false } = {}) {
     keepShown();
     return;
   }
-  if (stillMaking) {
+  if (data.making) {
     const w = (store.get(WORDS_KEY()) || "").trim();
     if (w) { prompt.value = w; setBeat("making"); startReading(w); poll(); return; }
   }
@@ -298,17 +297,22 @@ async function load(path = "/api/given", opts) {
 
 // after a reload while an image was being made: ask until it is there
 let pollTimer = 0;
-function poll() {
+function poll(until = Date.now() + WAIT_MS) {
   clearTimeout(pollTimer);
   pollTimer = setTimeout(async () => {
     if (beat !== "making" || busy) return;
     try {
       const next = await api("/api/given");
-      const m = store.get(MAKING_KEY);
-      if (next.drafts && m && next.drafts.length > m.n) { store.del(MAKING_KEY); render(next, { arrived: true }); announce("The image made from your words is here."); return; }
-      if (!m) { render(next); return; }
+      const arrived = (next.drafts || []).length > drafts().length;
+      if (arrived || !next.making || Date.now() > until) {
+        const late = !arrived && next.making;
+        render({ ...next, making: false }, { arrived });
+        if (arrived) announce("The image made from your words is here.");
+        else if (late) setStatus("This image is taking too long. Your words are kept here.");
+        return;
+      }
     } catch { /* keep asking */ }
-    poll();
+    poll(until);
   }, 3000);
 }
 
@@ -334,7 +338,26 @@ async function recover(e, stay) {
     return;
   }
   stay();
+  if (e.data && e.data.limit === "busy") { setStatus("It is still busy. Your words are kept here."); return; }
   setStatus(e.message, !(e.data && e.data.limit === "day"));   // the day's end is not an error
+}
+
+// Ask for one image. If too many are being made, ask again until it is this one's turn: the page stays
+// as it is while an image is made, only the sentence says it waits. A turn is refused at once, so an
+// answer that takes longer than a moment means the image is being made.
+const setQueued = (q) => { if (q !== queued) { queued = q; if (beat === "making") drawBar(); } };
+async function generate(body) {
+  const until = Date.now() + WAIT_MS;
+  for (;;) {
+    const taken = setTimeout(() => setQueued(false), 1500);
+    try { return await api("/api/generate", { json: body }); }
+    catch (e) {
+      if (!(e.data && e.data.limit === "busy") || Date.now() > until) throw e;
+      clearTimeout(taken);
+      setQueued(true);
+      await new Promise((r) => setTimeout(r, (e.data.retry_after || 10) * 1000));
+    } finally { clearTimeout(taken); }
+  }
 }
 
 async function make() {
@@ -344,7 +367,6 @@ async function make() {
   busy = true; setStatus("");
   const n = drafts().length;
   store.set(WORDS_KEY(), words);
-  store.set(MAKING_KEY, { url: givenUrl, n, at: Date.now() });
   if (n) await leave(); else made.className = "";
   prompt.blur();
   setBeat("making");
@@ -353,15 +375,13 @@ async function make() {
   try {
     const aspect = aspectForGiven(), [aw, ah] = aspect.split(":").map(Number);
     if (aw && ah) $("ms").style.setProperty("--ar", (aw / ah).toFixed(4));
-    const next = await api("/api/generate", { json: { prompt: words, aspect_ratio: aspect } });
-    store.del(MAKING_KEY);
-    busy = false;
+    const next = await generate({ prompt: words, aspect_ratio: aspect });
+    busy = queued = false;
     render(next, { arrived: true });
     announce("The image made from your words is here. Try again, or pass it on.");
     setTimeout(() => { const p = $("btn-pass"); if (p) p.focus({ preventScroll: true }); }, 60);
   } catch (e) {
-    store.del(MAKING_KEY);
-    busy = false;
+    busy = queued = false;
     cancelAnimationFrame(raf);
     await recover(e, () => { if (n) { setBeat("seeing"); showDraft(chosen, { animate: false }); } else setBeat("telling"); });
   }
