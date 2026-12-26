@@ -247,15 +247,30 @@ function keepShown() { if (givenUrl && chosen) store.set(`es_shown_${givenUrl}`,
 // ------------------------------------------------------------------ render a /api/given payload
 const dayDone = () => !!data && data.day_left === 0;
 let waitTimer = 0;
-function showNone(day) {         // no image to give: none waiting (look again every minute), or the day is used up
+function showNone(day, back) {   // no image to give: none waiting (look again every minute), or the day is used up
   app.hidden = true; $("none").hidden = false;
-  $("none-wait").hidden = day; $("none-day").hidden = !day;
+  $("none").classList.toggle("return", !!back);
+  $("none-return").hidden = !back;
+  $("none-wait").hidden = day || !!back; $("none-day").hidden = !day || !!back;
   clearTimeout(waitTimer);
+  if (back) {   // first what became of their words: a chain they wrote in has closed
+    $("btn-chain").href = withToken(`/chains/${back.chain}/${back.step}`);
+    const seen = () => api("/api/returned", { json: { chain: back.chain } });   // not said again; kept in a cookie, so wait for it
+    $("btn-chain").onclick = async (e) => {
+      if (e.ctrlKey || e.metaKey || e.shiftKey) { seen().catch(() => {}); return; }
+      e.preventDefault();
+      try { await seen(); } catch { /* it will be said again */ }
+      location.href = $("btn-chain").href;
+    };
+    $("btn-onward").onclick = async () => { try { await seen(); await load(); } catch { /* the page stays as it is */ } };
+    return;
+  }
   if (!day) waitTimer = setTimeout(() => load(), 60_000);
 }
 
 function render(next, { arrived = false } = {}) {
   data = next;
+  if (data && !data.given && (data.returned || []).length) { showNone(false, data.returned[0]); return; }
   const fresh = !data || !data.given || !(data.drafts || []).length;
   // the day's images are used up and nothing is made or written yet: say so before anyone writes
   const dayScreen = dayDone() && fresh && !(data && data.making) && !prompt.value.trim() &&
@@ -454,6 +469,22 @@ prompt.addEventListener("keydown", (e) => {
   // Enter makes the image; Shift+Enter is a new line
   if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); if (beat === "telling") make(); }
 });
+
+// ------------------------------------------------------------------ a device many people use (/?shared=1)
+// Opening this address starts a new participant on the server. So it is opened again when someone has
+// written or tapped here and then left, and nothing of theirs stays on the page.
+const SHARED = new URLSearchParams(location.search).get("shared") === "1";
+const LEFT_MS = 3 * 60 * 1000;
+if (SHARED) {
+  for (const k of Object.keys(sessionStorage)) if (k.startsWith("es_")) store.del(k);
+  document.querySelector(".tag").href = location.href;
+  let left = 0;
+  const here = () => {
+    clearTimeout(left);
+    left = setTimeout(() => (busy ? here() : location.reload()), LEFT_MS);
+  };
+  for (const e of ["pointerdown", "keydown", "input"]) addEventListener(e, here);
+}
 
 // ------------------------------------------------------------------ start
 (function start() {

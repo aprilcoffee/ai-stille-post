@@ -141,11 +141,15 @@ html:has(body.take) { height: 100%; }
 
 #none { position: fixed; inset: 0; padding: 0 24px; }
 #none .chute { left: 64px; height: 18vh; }
-#none-wait, #none-day { display: grid; gap: 18px; max-width: 640px; margin: calc(18vh + 32px) 0 0 64px; }
+#none-wait, #none-day, #none-return { display: grid; gap: 18px; max-width: 640px; margin: calc(18vh + 32px) 0 0 64px; }
 #none h1 { font: 400 clamp(24px, 3vw, 40px)/1.25 var(--type); letter-spacing: -.02em; max-width: 24ch; }
 #none p { font: 500 15px/1.45 var(--ui); color: var(--grey); max-width: 52ch; }
 #none button { justify-self: start; border: 0; background: var(--ink); color: var(--paper); font: 700 15px/1 var(--ui); padding: 16px 22px; cursor: pointer; }
 #none button:hover { background: var(--red); }
+#none.return .chute::after { content: ""; position: absolute; left: -9px; bottom: 0; width: 20px; height: 2px; background: var(--red); }   /* the end of a chain, as on /chains */
+#none-return a { justify-self: start; font: 400 clamp(24px, 3vw, 40px)/1.25 var(--type); letter-spacing: -.02em; color: var(--red); text-underline-offset: 6px; text-decoration-thickness: 2px; }
+#none button.quiet { background: none; color: var(--grey); font: 500 15px/1.45 var(--ui); padding: 12px 0; text-decoration: underline; text-underline-offset: 3px; }
+#none button.quiet:hover { color: var(--ink); }
 
 /* a phone (or any tall screen): the images above, the words below */
 @media (max-aspect-ratio: 9/10) {
@@ -172,7 +176,7 @@ html:has(body.take) { height: 100%; }
   #consent { font-size: 12px; margin-top: 10px; column-gap: 10px; }
   .legal { margin-bottom: 8px; }
   #none .chute { left: 32px; }
-  #none-wait, #none-day { margin-left: 32px; }
+  #none-wait, #none-day, #none-return { margin-left: 32px; }
   #bar button, #bar a.go { flex: 1; height: 48px; }
   #tries { padding: 5px; gap: 4px; } #tries button { width: 40px; } #tries button img { width: 40px; height: 28px; }
 }

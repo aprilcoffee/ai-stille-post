@@ -62,9 +62,16 @@
   </section>
 </main>
 {#- No image to give: either none is waiting (#none-wait, the page asks again every minute)
-    or the day's images are used up (#none-day). The red line comes in from the top and meets nothing. -#}
+    or the day's images are used up (#none-day). The red line comes in from the top and meets nothing.
+    #none-return comes before any new image, once for each chain this person wrote in that has closed:
+    here the line has its end. The only way from this page into a chain, and only when it is over. -#}
 <section id="none" hidden>
   <div class="chute" aria-hidden="true"></div>
+  <div id="none-return" hidden>
+    <h1>The chain you wrote in has closed.</h1>
+    <a id="btn-chain" href="/chains">You can read it now.</a>
+    <button id="btn-onward" class="quiet" type="button">Or describe another image.</button>
+  </div>
   <div id="none-wait">
     <h1>No image is waiting.</h1>
     <p>Every chain end is being described by someone else, or all chains are closed. This page looks again by itself every minute.</p>
