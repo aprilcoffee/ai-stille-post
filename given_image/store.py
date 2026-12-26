@@ -297,6 +297,10 @@ class Store:
             by_chain.setdefault(r["chain"], []).append(r)
         return [self._chain_from(r, by_chain.get(r["id"], [])) for r in rows]
 
+    def last_change(self) -> float:
+        """When a chain last started, grew, closed, reopened or was edited."""
+        return self.db.execute("SELECT MAX(updated_at) FROM chains").fetchone()[0] or 0
+
     def closed_steps_of(self, pid: str) -> list[dict]:
         """[{chain, step}]: the closed chains this participant wrote in, the last closed first, with
         their latest step there that is still visible."""

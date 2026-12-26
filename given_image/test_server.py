@@ -130,6 +130,30 @@ def test_the_return_is_told_once_and_only_to_who_wrote(monkeypatch):
     server.store.clear_assignments()
 
 
+def test_latest_changes_with_the_chains(monkeypatch):
+    server.store.clear_assignments()
+    server.store.close_all()
+    anyone, seen = server.app.test_client(), []
+
+    def changed():
+        d = anyone.get("/api/latest").get_json()
+        assert set(d) == {"changed"}
+        seen.append(d["changed"])
+        return len(seen) < 2 or seen[-1] != seen[-2]
+    changed()
+    server.store.create_chain("latest", SEED)
+    assert changed() and not changed()
+    c = client()
+    c.get("/api/given")
+    assert not changed()   # only given to someone
+    pass_on(c, "a step")
+    assert changed()
+    server.store.close_all()
+    assert changed()
+    monkeypatch.setattr(server, "ARCHIVE_PUBLIC", False)
+    assert anyone.get("/api/latest").status_code == 404
+
+
 def test_a_shared_device_is_someone_new_each_time():
     server.store.clear_assignments()
     server.store.close_all()

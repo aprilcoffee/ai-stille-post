@@ -645,6 +645,13 @@ def _archive_open():
         abort(404)
 
 
+@app.get("/api/latest")
+def api_latest():
+    """Cheap to ask often: /chains loads the whole archive again only when this number changes."""
+    _archive_open()
+    return jsonify({"changed": store.last_change()})
+
+
 def _live_ends() -> set:
     """(chain, node) pairs given to someone right now (a live lease). No identity leaves here."""
     return {(x["chain"], x["node"]) for x in store.assignments().values()}
