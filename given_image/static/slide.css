@@ -243,18 +243,23 @@ body.drifting #map { cursor: none; }
 #reader > header { flex: none; display: flex; justify-content: space-between; align-items: flex-start; gap: 10px; padding: 18px 14px 12px 22px; border-bottom: 1px solid var(--rule); }
 #reader h1 { font: 700 13px/1.2 var(--ui); text-transform: uppercase; letter-spacing: .14em; }
 #read-meta { font: 500 13px/1.4 var(--ui); color: var(--grey); margin-top: 4px; }
-#steps { list-style: none; overflow-y: auto; flex: 1; padding: 4px 0 40px; scrollbar-width: thin; }
-.r-step { display: grid; grid-template-columns: 2.6em minmax(0, 1fr) 120px; gap: 12px; padding: 12px 18px 12px 22px; border-bottom: 1px solid var(--rule); cursor: pointer; }
-.r-step:hover { background: rgba(17,17,17,.035); }
-.r-step.on { background: rgba(215,20,12,.06); }
+#steps { list-style: none; overflow-y: auto; flex: 1; padding: 18px 0 40px; scrollbar-width: thin; }
+/* one column on the red line: image, words, image, words. The words lie between the image they describe and the one they made */
+.r-step { position: relative; padding: 0 22px 22px 60px; cursor: pointer; }
+.r-step::before { content: ""; position: absolute; left: 44px; top: 0; bottom: 0; width: 2px; background: var(--red); }
+.r-step.end::before { bottom: 22px; }
+.r-step.end { padding-bottom: 22px; }
+.r-n { position: absolute; left: 0; width: 34px; text-align: right; font: 700 13px/1 var(--ui); font-variant-numeric: tabular-nums; color: var(--grey); }
 .r-step.on .r-n { color: var(--red); }
-.r-n { font: 700 13px/1.35 var(--ui); font-variant-numeric: tabular-nums; color: var(--grey); }
-.r-n small { display: block; font-size: 10px; text-transform: uppercase; letter-spacing: .1em; color: var(--red); }
-.r-words { font: 400 14px/1.4 var(--type); letter-spacing: -.01em; overflow-wrap: break-word; }
+.r-words { font: 400 17px/1.4 var(--type); letter-spacing: -.01em; overflow-wrap: break-word; padding: 0 0 22px; }
+.r-words:empty { display: none; }
 .r-seed { color: var(--grey); }
-.r-img { position: relative; border: 0; padding: 0; background: transparent; cursor: pointer; align-self: start; }
+.r-again { margin: 26px 0 22px; font: 500 13px/1.4 var(--ui); color: var(--grey); }
+.r-again img { display: block; width: 112px; height: auto; margin-bottom: 6px; background: #1a1a1a; }
+.r-img { display: block; width: 100%; border: 0; padding: 0; background: transparent; cursor: pointer; }
 .r-img img { display: block; width: 100%; height: auto; object-fit: contain; background: #1a1a1a; }
-.r-score { position: absolute; right: 0; bottom: 0; background: var(--paper); color: var(--grey); font: 500 11px/1 var(--ui); font-variant-numeric: tabular-nums; padding: 3px 4px 2px; }
+.r-step.on .r-img { outline: 2px solid var(--red); outline-offset: 2px; }
+.r-score { display: block; margin-top: 6px; color: var(--grey); font: 500 11px/1 var(--ui); font-variant-numeric: tabular-nums; }
 
 @media (max-width: 700px) {
   .map-head { padding: 12px 14px; }
@@ -264,8 +269,8 @@ body.drifting #map { cursor: none; }
   body.reading .map-key { display: none; }
   #reader { top: auto; left: 0; width: auto; height: 55%; border-left: 0; border-top: 1px solid var(--rule); }
   #reader > header { padding: 12px 8px 10px 14px; }
-  .r-step { grid-template-columns: 2em minmax(0, 1fr) 92px; gap: 10px; padding: 10px 12px 10px 14px; }
-  .r-words { font-size: 13px; }
+  .r-step { padding: 0 14px 20px 44px; } .r-step::before { left: 30px; } .r-n { width: 22px; }
+  .r-words { font-size: 16px; }
   /* a phone reading the chutes: the chain read takes the whole screen; closing it goes back to the field */
   body.view-field #reader { top: 0; height: auto; border-top: 0; }
   body.reading.view-field #field { visibility: hidden; }
