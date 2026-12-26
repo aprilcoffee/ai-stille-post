@@ -103,7 +103,7 @@ $("pic").addEventListener("transitionend", followLine);
 // no consent field means the server does not ask, and the row stays hidden.
 const agreed = () => !(data && data.consent && !data.consent.agreed);
 function drawConsent() {
-  const box = $("consent"), ask = !agreed() && ["looking", "telling", "seeing"].includes(beat);
+  const box = $("consent"), ask = !agreed() && ["telling", "seeing"].includes(beat);   // not before there are words
   box.hidden = !ask;
   if (ask) $("agree").checked = false;
 }
@@ -128,7 +128,7 @@ function drawBar() {
   const ok = agreed();
   const say = (t) => `<p class="say">${t}</p>`;
   const html = {
-    looking: say("You see one image. You write once. You will not see what happens next."),
+    looking: say("You see one image. You write once. You will not see what happens next until the chain has closed."),
     telling: say(ok ? "Only your words reach the machine." : "Nothing is sent until you agree.") +
       `<button class="go" id="btn-make" type="button" aria-label="Make an image" title="Make an image (Enter)" aria-keyshortcuts="Enter" ${ok ? "" : "disabled"}>${ICON.make}</button>`,
     making: say(queued ? "Many images are being made right now. Yours is waiting its turn."
