@@ -46,14 +46,13 @@ html:has(body.take) { height: 100%; }
 .fit { position: relative; flex: none; width: min(100cqw, 100cqh * var(--ar, 1.3333)); height: min(100cqh, 100cqw / var(--ar, 1.3333)); }
 #gs .fit, #ms .fit { margin-right: auto; }   /* both prints on one left edge: straight, nothing staggered */
 #ms { flex-grow: 0; }
-.making #ms, .seeing #ms, .passing #ms, .done #ms { flex-grow: 1; }   /* done: the place it left stays empty, the given image stays where it is */
+.making #ms, .seeing #ms, .done #ms { flex-grow: 1; }   /* done: the place it left stays empty, the given image stays where it is */
 .looking .slot { transition: none; }   /* a new image arrives in a page already at rest */
-/* on the line: the given image comes down from above (--from), the chosen one goes down and out (--out); participate.js */
+/* on the line: the given image comes down from above (--from), the made one goes down and out (--out); participate.js */
 #gs .fit:has(#given:not(.ready)), .done #ms .fit { visibility: hidden; }
 #gs .fit.arrive { animation: down 1.2s cubic-bezier(.2, .6, .2, 1) both; }
 @keyframes down { from { transform: translateY(var(--from)); } to { transform: none; } }
 #ms .fit.go { transform: translateY(var(--out)); transition: transform 1.2s cubic-bezier(.5, 0, .8, .5); }
-.passing #tries { display: none; }
 .making #ms .print::after { content: ""; position: absolute; left: 0; bottom: 0; height: 2px; width: 30%; background: var(--red); animation: scan 1.6s var(--ease) infinite; }
 @keyframes scan { from { transform: translateX(-100%); } to { transform: translateX(340%); } }
 #given, #made { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; display: block; }
@@ -64,24 +63,12 @@ html:has(body.take) { height: 100%; }
 .skip { position: absolute; z-index: 3; right: 0; top: -24px; border: 0; padding: 4px 0; background: transparent; cursor: pointer;
   font: 500 13px/1 var(--ui); color: var(--grey); text-decoration: underline; text-underline-offset: 3px; transition: color .15s, opacity .6s 2.5s, visibility 0s 2.5s; }
 .skip:hover { color: var(--ink); }
-.making .skip, .seeing .skip, .passing .skip, .done .skip { display: none; }
+.making .skip, .seeing .skip, .done .skip { display: none; }
 
-/* the made image fades in when it is ready, and out when another try replaces it */
+/* the made image fades in when it is ready */
 #made { visibility: hidden; }
 #made.rest { visibility: visible; }
 #made.in { visibility: visible; animation: fade .6s var(--ease) both; }
-#made.out { visibility: visible; opacity: 0; transition: opacity .4s var(--ease); }
-
-/* the tries, on the made print */
-#reading { position: absolute; inset: 0; z-index: 2; pointer-events: none; }
-#made:not(.rest):not(.in) ~ #reading { display: none; }
-#tries:empty { display: none; }
-#tries { position: absolute; left: 0; bottom: 0; display: flex; gap: 6px; pointer-events: auto; max-width: 60%; overflow-x: auto; padding: 8px; background: var(--paper); scrollbar-width: none; }
-#tries button { position: relative; flex: none; width: 58px; border: 0; padding: 0; background: transparent; cursor: pointer; }
-#tries button img { display: block; width: 58px; height: 40px; object-fit: cover; filter: grayscale(1); opacity: .7; transition: opacity .15s, filter .15s; }
-#tries button:hover img { opacity: 1; }
-#tries button[aria-pressed="true"] img { filter: none; opacity: 1; outline: 2px solid var(--red); outline-offset: 2px; }
-#tries button.new { animation: fade .5s both; }
 @keyframes fade { from { opacity: 0; } to { opacity: 1; } }
 
 /* the words, typed. The type size never changes with their length. */
@@ -102,7 +89,6 @@ html:has(body.take) { height: 100%; }
 #ph { color: var(--grey); pointer-events: none; z-index: 1; opacity: .6; }
 #read { display: none; }
 .locked #read { bottom: auto; height: auto; max-height: 100%; border-left: 2px solid var(--rule); padding-left: 14px; }   /* grey, not red: the words stay */
-#lock { flex: none; margin: 12px 0 0; font: 500 14px/1.35 var(--ui); color: var(--ink); max-width: 62ch; }
 .making #read span { color: rgba(17,17,17,.3); transition: color .2s; }
 .making #read span.r { color: var(--ink); }
 #status { font: 500 14px/1.3 var(--ui); min-height: 0; }
@@ -118,6 +104,8 @@ html:has(body.take) { height: 100%; }
 #consent a { grid-column: 2; color: var(--grey); font-size: 12px; }
 .legal { flex: none; margin: 0 0 14px; font: 500 11px/1 var(--ui); color: var(--grey); }
 .legal a { color: inherit; }
+/* after the image has gone: a way on for who looks for it, not the next task */
+.legal button { float: right; border: 0; padding: 0; background: none; color: inherit; font: inherit; text-decoration: underline; cursor: pointer; }
 /* Impressum and privacy: plain reading pages */
 .page-legal { max-width: 68ch; margin: 0 auto; padding: 40px 24px 80px; font: 500 16px/1.55 var(--ui); }
 .page-legal h1 { font: 700 13px/1 var(--ui); text-transform: uppercase; letter-spacing: .14em; margin: 48px 0 28px; }
@@ -129,15 +117,12 @@ html:has(body.take) { height: 100%; }
 #bar { flex: none; min-height: 84px; display: flex; align-items: center; gap: 10px; padding: 12px 0 20px; border-top: 1px solid var(--rule); }
 #bar .say { flex: 1; font: 500 13px/1.35 var(--ui); color: var(--grey); max-width: 38ch; }
 #bar .say a { color: inherit; }
-/* it has gone: the one sentence of the page that is read like the words */
-.done #bar .say { font: 400 clamp(18px, 1.6vw, 26px)/1.3 var(--type); letter-spacing: -.02em; color: var(--ink); max-width: 36ch; }
+/* the image is there, and has gone: sentences read like the words */
+.seeing #bar .say, .done #bar .say { font: 400 clamp(18px, 1.6vw, 26px)/1.3 var(--type); letter-spacing: -.02em; color: var(--ink); max-width: 36ch; }
 #bar button, #bar a.go { border: 0; cursor: pointer; height: 52px; min-width: 68px; padding: 0 18px; display: flex; align-items: center; justify-content: center; gap: 8px; text-decoration: none; font: 700 14px/1 var(--ui); transition: background .15s, color .15s, border-color .15s; }
 #bar .go { background: var(--ink); color: var(--paper); }
 #bar .go:hover { background: var(--red); }
-#bar .alt { background: transparent; color: var(--ink); border: 1.5px solid var(--ink); }
-#bar .alt:hover { border-color: var(--red); color: var(--red); }
 #bar button[disabled] { opacity: .3; cursor: default; }
-#bar .n { font: 700 15px/1 var(--ui); font-variant-numeric: tabular-nums; }
 
 #none { position: fixed; inset: 0; padding: 0 24px; }
 #none .chute { left: 64px; height: 18vh; }
@@ -154,7 +139,7 @@ html:has(body.take) { height: 100%; }
 /* a phone (or any tall screen): the images above, the words below */
 @media (max-aspect-ratio: 9/10) {
   #app { grid-template-columns: 1fr; grid-template-rows: var(--imgh, 44%) 1fr; transition: grid-template-rows .8s var(--ease); }
-  #app.making, #app.seeing, #app.passing, #app.done { --imgh: 58%; }
+  #app.making, #app.seeing, #app.done { --imgh: 58%; }
   #app.looking { transition: none; }
   #app:has(#prompt:focus) { --imgh: 40%; }   /* still enough of the image to describe it */
   #pic { padding: 30px 16px 22px; gap: 26px; }
@@ -169,16 +154,12 @@ html:has(body.take) { height: 100%; }
   #words { --head: 46px; padding: 0 16px; border-left: 0; border-top: 1px solid var(--rule); }
   .type { font-size: clamp(19px, 5.6vw, 26px); }
   #bar { min-height: 68px; padding: 8px 0 12px; }
-  #bar .say { font-size: 12px; } .done #bar .say { font-size: 18px; }
-  .done #bar { flex-wrap: wrap; } .done #bar .say { flex: 1 0 100%; max-width: none; }
-  .seeing #bar .say { display: none; }   /* #lock says it above the buttons */
-  #lock { font-size: 13px; margin-top: 8px; }
+  #bar .say { font-size: 12px; } .seeing #bar .say, .done #bar .say { font-size: 18px; }
   #consent { font-size: 12px; margin-top: 10px; column-gap: 10px; }
   .legal { margin-bottom: 8px; }
   #none .chute { left: 32px; }
   #none-wait, #none-day, #none-return { margin-left: 32px; }
   #bar button, #bar a.go { flex: 1; height: 48px; }
-  #tries { padding: 5px; gap: 4px; } #tries button { width: 40px; } #tries button img { width: 40px; height: 28px; }
 }
 
 /* ================================================================== all chains, as a map (/chains) */
@@ -285,7 +266,6 @@ body.drifting #map { cursor: none; }
 .r-img { display: block; width: 100%; border: 0; padding: 0; background: transparent; cursor: pointer; }
 .r-img img { display: block; width: 100%; height: auto; object-fit: contain; background: #1a1a1a; }
 .r-step.on .r-img { outline: 2px solid var(--red); outline-offset: 2px; }
-.r-score { display: block; margin-top: 6px; color: var(--grey); font: 500 11px/1 var(--ui); font-variant-numeric: tabular-nums; }
 
 @media (max-width: 700px) {
   .map-head { padding: 12px 14px; }
@@ -305,5 +285,4 @@ body.drifting #map { cursor: none; }
 
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation: none !important; transition-duration: .01s !important; }
-  #made.out { visibility: hidden; }
 }

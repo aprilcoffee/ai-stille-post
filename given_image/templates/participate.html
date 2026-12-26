@@ -13,11 +13,10 @@
                for a moment there is nothing else. Then why to write, and last the one refusal
       telling  there are words
       making   the words are locked and read, an image is being made (20-60 s)
-      seeing   the made image is shown; tries as thumbnails; try again or pass it on
-      passing  the chosen image goes down the line and out at the bottom
+      seeing   the made image is there for ten seconds; then it goes down the line and out at the bottom,
+               by itself. The server passed it on the moment it was made
       done     it has gone; the given image, the place it left and the words stay
-    You write once: after the first image the words are locked (the server holds them too), and
-    "try again" makes another image from the same words. -#}
+    You write once, and one image is made. -#}
 <main id="app" class="looking" hidden>
   <p class="visually-hidden" id="announce" aria-live="polite"></p>
   <figure id="pic" aria-label="The images">
@@ -30,9 +29,6 @@
     <div class="slot" id="ms"><div class="fit">
       <div class="print">
         <img id="made" alt="The image made from your words">
-        <div id="reading">
-          <div id="tries" role="group" aria-label="Your images: choose the one to pass on"></div>
-        </div>
       </div>
       <span class="label">Yours</span>
     </div></div>
@@ -44,7 +40,7 @@
     <p id="why">This image was passed to you. <span id="waited"></span>The next person will not see it. They will see what your words make of it.</p>
     <div id="box">
       <div id="ph" class="type" aria-hidden="true">Write what you see.</div>
-      <label class="visually-hidden" for="prompt">Describe the image you were given. You write once. You will not see what happens next until the chain has closed.</label>
+      <label class="visually-hidden" for="prompt">Describe the image you were given. You write once. One image is made from your words, and it goes on, whatever it shows.</label>
       <textarea id="prompt" class="type" maxlength="1000" spellcheck="false" autocomplete="off" enterkeyhint="send"></textarea>
       <div id="read" class="type" aria-hidden="true"></div>
     </div>
@@ -52,16 +48,15 @@
         (they go to the image service). Draft wording; the final text comes from Ting. -#}
     <div id="consent" hidden>
       <input type="checkbox" id="agree">
-      <label for="agree">Your words go to an outside image service, which makes the image from them. When the chain closes, they are published with it and kept in the archive. You can ask for them to be taken down. <b>I agree.</b></label>
+      <label for="agree">Your words go to an outside image service, which makes one image from them. Sending them passes that image on, whatever it shows. When the chain closes, they are published with it and kept in the archive. You can ask for them to be taken down. <b>I agree.</b></label>
       <a href="/privacy" target="_blank" rel="noopener">Privacy</a>
     </div>
-    <p id="lock" hidden>Your words are set. They stay here; only the image goes on.</p>
     <p id="status" role="status"></p>
     <div id="bar"></div>
-    <p class="legal"><a href="/privacy" target="_blank" rel="noopener">How your words are used</a> · <a href="/impressum" target="_blank" rel="noopener">Impressum</a></p>
+    <p class="legal"><a href="/privacy" target="_blank" rel="noopener">How your words are used</a> · <a href="/impressum" target="_blank" rel="noopener">Impressum</a><button id="btn-another" type="button" hidden>Be given another image</button></p>
   </section>
 </main>
-{#- No image to give: either none is waiting (#none-wait, the page asks again every minute)
+{#- No image to give: either none is waiting (#none-wait, the page asks again every minute and the image arrives by itself)
     or the day's images are used up (#none-day). The red line comes in from the top and meets nothing.
     #none-return comes before any new image, once for each chain this person wrote in that has closed:
     here the line has its end. The only way from this page into a chain, and only when it is over. -#}
@@ -74,8 +69,7 @@
   </div>
   <div id="none-wait">
     <h1>No image is waiting.</h1>
-    <p>Every chain end is being described by someone else, or all chains are closed. This page looks again by itself every minute.</p>
-    <button id="btn-retry" type="button">Look again</button>
+    <p>Every open chain is with someone else, or all chains have closed. If an image becomes free while this page is open, it comes here by itself.</p>
   </div>
   <div id="none-day" hidden>
     <h1>Today's images have all been made. Come back tomorrow.</h1>

@@ -97,11 +97,10 @@
     const from = s.branch && steps.get(s.parent), ratio = (x) => `style="aspect-ratio:${x.w || 4} / ${x.h || 3}"`;
     const again = from ? `<div class="r-again">${from.url ? `<img src="${esc(asset(`${from.url}?w=320`))}" alt="" loading="lazy" ${ratio(from)}>` : ""}<span>Step ${from.depth} again: someone else wrote this about it.</span></div>` : "";
     const words = s.prompt ? esc(s.prompt) : gone(s, "text") ? `<span class="r-gone">Words taken down.</span>` : s.depth ? "" : `<span class="r-seed">The first image.</span>`;
-    const score = s.score != null ? `<span class="r-score" title="How alike the machine finds this image and the one it was made from">${s.score.toFixed(2)}</span>` : "";
     return `<li class="r-step${s.branch ? " branch" : ""}${walked.has(s.id) ? "" : " end"}" data-nid="${esc(s.id)}">` + again +
       `<p class="r-words">${words}</p><span class="r-n">${s.depth}</span>` +
       (s.url ? `<button class="r-img" type="button" aria-label="Show step ${s.depth} on the map"><img src="${esc(asset(`${s.url}?w=960`))}" alt="" loading="lazy" ${ratio(s)}></button>`
-        : `<span class="r-img gone" ${ratio(s)}>${gone(s, "image") ? "Image taken down." : ""}</span>`) + score +
+        : `<span class="r-img gone" ${ratio(s)}>${gone(s, "image") ? "Image taken down." : ""}</span>`) +
       `</li>`;
   }
   function markFocus(nid, scroll) {
