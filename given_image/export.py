@@ -1,11 +1,12 @@
 """Exports of the archive, read straight from the store (no models, no web app needed).
 
 research.csv  not public: the words are kept also where a step was taken down (node_redacted).
-              One row per image made (draft), chosen or not, with the words, the machine's scores,
-              the models, and how long and how many tries it took. Participants are a keyed hash.
+              One row per image made (draft) with the words, the machine's scores, the models and
+              how long it took; chosen is 0 where the image could not go on (its chain had closed).
+              Participants are a keyed hash.
 events.csv    not public: what left no image behind (given, skip, generate_failed, lease_expired,
               paused), with chain and step, no words.
-bundle (zip)  everything, to keep: archive.db, chains/<id>/chain.json, every PNG (steps and drafts),
+bundle (zip)  everything, to keep: archive.db, chains/<id>/chain.json, every PNG (steps, and drafts that could not go on),
               research.csv, events.csv. Written to disk entry by entry, never held in memory.
 """
 from __future__ import annotations
@@ -25,7 +26,7 @@ SIGLIP_TOKENS = 64   # SigLIP reads at most this many text tokens (embed_score.p
 
 COLUMNS = ["chain", "chain_status", "draft", "given", "given_depth", "chosen", "node", "node_hidden", "node_redacted",
            "prompt", "words", "text_tokens", "siglip_truncated", "match", "similarity", "to_seed",
-           "scores_fake", "drafts_made", "seconds_spent", "created_at", "generator", "scorer",
+           "scores_fake", "seconds_spent", "created_at", "generator", "scorer",
            "participant", "consent_version", "consent_at"]
 
 
@@ -58,7 +59,6 @@ def rows(store, key: str):
             "siglip_truncated": None if tokens is None else int(tokens > SIGLIP_TOKENS),
             "match": sc.get("match"), "similarity": sc.get("similarity"), "to_seed": sc.get("to_seed"),
             "scores_fake": int(bool(sc.get("fake"))) if sc else None,
-            "drafts_made": node.get("drafts_made") if node else None,
             "seconds_spent": node.get("seconds_spent") if node else None,
             "created_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(d["created_at"])),
             "generator": d.get("generator"), "scorer": d.get("scorer"),

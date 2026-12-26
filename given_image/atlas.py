@@ -11,7 +11,7 @@ Without a model (SCORER=fake or off) nothing is measured; the map then lays chai
 and depth only, and says so ("measured": false).
 
 Public means: no hidden steps, no hidden chains, never a private seed. A chain still open is given
-as its shape only (steps, parents, depths, times): no images, words, scores, or places on the map,
+as its shape only (steps, parents, depths, times): no images, words, or places on the map,
 since a place is the model's reading of the image and the words. Only closed chains are measured
 and projected, so an open chain does not move the axes either.
 """

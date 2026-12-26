@@ -17,7 +17,7 @@ no groups: anyone can join at any time.
 | Page | Who | What |
 |---|---|---|
 | `/` | participants | The given image at the top of a red line, a place to write beside it. The words are written once: after the first image is made they are locked, and "try again" makes a new image from the same words. Each try appears under the given image without its score: the choice is made by looking. Earlier tries stay as small prints to choose from. "Pass on" sends the chosen image into the chain. New images take the given image's format. |
-| `/chains` | public (not linked from `/`: a participant knows only the given image) | Every chain is a red line going down, one step per unit. An open chain shows only its shape: the line, its forks and its ends (dashed square: waiting; red dot: being described now). A closed chain shows its images; click it to read it beside the field, straight down the line: image, words, image, words, so the words lie between the image they describe and the one they made. The machine's score is small below each image. Open chains come first. While the page is open it asks every 15 s whether anything changed: a new step grows down its line, and a chain that closes lights up from top to bottom where it stands. A chain that reached its length ends in a red bar, one stopped earlier in a grey bar. The button at the top (or `?view=map`) turns to the map: every image of the closed chains as a point in 3D, placed by how the machine (SigLIP 2) sees it, so how far a chain drifted is a distance you can see. Drag to turn, scroll or pinch to zoom; open circles show where the machine places the words themselves; `?drift=1` turns the map slowly by itself. The address follows what you read (`/chains/<chain>/<step>`); the shuffle button opens a chain at random; `?reading=<id>` shows only the branches kept in that reading. |
+| `/chains` | public (not linked from `/`: a participant knows only the given image) | Every chain is a red line going down, one step per unit. An open chain shows only its shape: the line, its forks and its ends (dashed square: waiting; red dot: being described now). A closed chain shows its images; click it to read it beside the field, straight down the line: image, words, image, words, so the words lie between the image they describe and the one they made. Open chains come first. While the page is open it asks every 15 s whether anything changed: a new step grows down its line, and a chain that closes lights up from top to bottom where it stands. A chain that reached its length ends in a red bar, one stopped earlier in a grey bar. The button at the top (or `?view=map`) turns to the map: every image of the closed chains as a point in 3D, placed by how the machine (SigLIP 2) sees it, so how far a chain drifted is a distance you can see. Drag to turn, scroll or pinch to zoom; open circles show where the machine places the words themselves; `?drift=1` turns the map slowly by itself. The address follows what you read (`/chains/<chain>/<step>`); the shuffle button opens a chain at random; `?reading=<id>` shows only the branches kept in that reading. |
 | `/screen` | installation | Full screen on a dark ground, closed chains only, one at a time: the view goes down the red line on the words alone, lights the last image, and travels back up with every image lit as it passes: to a fork and down the next branch in words, at last to the first image. `?seconds=8` sets how long an image is held (the way up takes half of that per step), `?chain=<id>` shows one chain, `?reading=<id>` one reading. |
 | `/admin` | you | Start chains from seed images, close/reopen chains, take down the words or the image of one step (the chain goes on; the public gets `prompt`/`url` null and `redacted`), hide a step with everything after it (the extreme case), release held images, download the archive. |
 
@@ -26,12 +26,12 @@ no groups: anyone can join at any time.
 - **Who gets what.** A participant is given the open chain end that has waited
   longest, so stalled chains get picked up first. Nobody is given an image they
   made. A participant may refuse one image ("Not this one"); the next one stays with
-  them until it is passed on or its time runs out. The server holds this, so a reload does not
+  them until they have described it or its time runs out. The server holds this, so a reload does not
   give a new refusal (a browser that clears its cookie is a new participant).
 - **Holding.** A given image is held for that participant for 30 minutes
   (renewed while their page is open), so two people normally don't work on the same end.
 - **Branching.** If every open end is already held, the next person is given
-  one anyway. Both then submit onto the same image and the chain **splits into a
+  one anyway. Both images then follow the same one and the chain **splits into a
   tree**. The archive shows splits as stacked branches. Set
   `BRANCH_ON_CONFLICT=0` to keep chains strictly linear (people then wait).
 - **Private seeds.** A chain's seed can be kept private (a personal photo, for
@@ -43,16 +43,19 @@ no groups: anyone can join at any time.
 - **The return.** When a chain someone wrote in has closed, `/` tells them once, before it gives
   them a new image, and links to their step. Only in the same browser. What they were told is kept
   in their own cookie, not on the server.
-- **A shared device.** Open `/?shared=1` on a device many visitors use: after each passing on it is a
+- **A shared device.** Open `/?shared=1` on a device many visitors use: once the next image is asked for it is a
   new participant, with their own consent and no return. Opening that address again does the same
   for someone who walked away.
-- **Generations.** Each participant can generate up to 8 drafts per given image
-  (`MAX_DRAFTS`), which caps API cost, then passes one on.
+- **One image.** The words make one image, and it is the chain's next step the moment it is made,
+  whether or not the page is still open. There is no second try and no choice. Its maker sees it
+  for a moment (the server gives it to them for two minutes); after that it is closed to them too
+  until the chain has closed. If no image could be made, nothing is counted and the words can be
+  changed and sent again. If the chain was closed by hand meanwhile, the image is kept but goes nowhere.
 - **Machine reading (SigLIP 2).** Every generation is scored by a multimodal
-  embedding model and stored with every step. The participant is not shown or sent any score; the
-  resemblance is public once the chain is closed:
-  - *Resemblance to the given image* (shown for closed chains): cosine similarity between the new image and the one the participant was given, i.e. how far this step drifted in the machine's eyes.
-  - *Match with the words* (stored only, for analysis): SigLIP's probability that the image and the description belong together.
+  embedding model and stored with every step. The scores are for the research (research.csv) and
+  the admin only: never shown to a participant, on `/chains`, or in the static copy.
+  - *Resemblance to the given image*: cosine similarity between the new image and the one the participant was given, i.e. how far this step drifted in the machine's eyes.
+  - *Match with the words*: SigLIP's probability that the image and the description belong together.
 
   SigLIP reads at most 64 text tokens, so long descriptions are scored on their first ~45 words (the image is still generated from the full text).
 
@@ -88,19 +91,18 @@ restarted. `/admin` shows the same, and how many steps have no place on the map 
 |---|---|---|
 | `STABILITY_API_KEY` | — | Required with `GENERATOR=stability`. |
 | `ADMIN_TOKEN` | — | Needed for `/admin`; without it nobody is admin, also on your own machine (for local work put e.g. `ADMIN_TOKEN=dev` in `.env`). Open `/admin?token=...` once: the token is kept in the session cookie and taken out of the address. |
-| `DAILY_GENERATIONS` | `110` | Images made per day on the whole site (about 1000 € / 20,000 images over six months). When they are used up, participants are told to come back tomorrow. `0`: no cap. The day turns at the server's midnight (set `TZ`). |
+| `DAILY_GENERATIONS` | `110` | Images made per day on the whole site, so also the steps the chains can grow in a day: one image per step (about 1000 € / 20,000 images over six months). When they are used up, participants are told to come back tomorrow. `0`: no cap. The day turns at the server's midnight (set `TZ`). |
 | `SECRET_KEY` | generated | Signs the anonymous participant cookie. Generated once into `data/.secret_key` if unset. |
 | `PORT` | `5070` | |
 | `DATA_DIR` | `./data` | Where the database and the images are stored. |
 | `DEMO` | `0` | `1` serves the sample chains in `DEMO_DATA_DIR` instead of the archive, to try out layouts. The real archive is never touched; `/admin` says when demo data is on. |
 | `DEMO_DATA_DIR` | `./data-demo` | The sample data folder. Any data folder works here, including an old one of JSON files (it is imported on first start). |
-| `ARCHIVE_PUBLIC` | `1` | `0` hides `/chains` and `/screen` from the public (admin can still see them with the token). With `1`, a closed chain is public whole (images, words, scores, its place on the map); an open chain only as its shape (steps, branches, times), so nobody reads the words before writing their own. Reopening a chain by hand closes it again if it is due. |
+| `ARCHIVE_PUBLIC` | `1` | `0` hides `/chains` and `/screen` from the public (admin can still see them with the token). With `1`, a closed chain is public whole (images, words, its place on the map); an open chain only as its shape (steps, branches, times), so nobody reads the words before writing their own. Reopening a chain by hand closes it again if it is due. |
 | `LEASE_MINUTES` | `30` | How long a given image is held for one participant. |
-| `MAX_DRAFTS` | `8` | Generations per participant per given image. |
 | `PHASE` | `running` | `archive` once the run is over (after `python server.py close-all`): `/` goes to `/chains`, taking part answers 410, the model is not loaded; admin can still hide a step and export. |
-| `CONSENT_VERSION` | `draft-1` | The version of the terms on `/privacy`. A participant agrees to it (`POST /api/consent`) before any image is made, since the words leave this server then; a new version asks everyone again. research.csv records which version applied to each image. |
+| `CONSENT_VERSION` | `draft-2` | The version of the terms on `/privacy`. A participant agrees to it (`POST /api/consent`) before any image is made, since the words leave this server then; a new version asks everyone again. research.csv records which version applied to each image. |
 | `GENERATIONS_PER_IP_HOUR` | `20` | Images one address may make in an hour (counted under a keyed hash, never the IP itself). Over it, `/api/generate` answers 429 with `limit: "ip"`. `0`: no limit. |
-| `GENERATIONS_AT_ONCE` | `5` | Images made at the same time. Over it, `/api/generate` answers 429 with `limit: "busy"` and `retry_after` (seconds); the words are kept and no try is used. Each image holds a server thread, so keep it below `threads` in `gunicorn.conf.py` (8), or the other pages wait too. `0`: no limit. |
+| `GENERATIONS_AT_ONCE` | `5` | Images made at the same time. Over it, `/api/generate` answers 429 with `limit: "busy"` and `retry_after` (seconds); the words are kept and nothing is counted. Each image holds a server thread, so keep it below `threads` in `gunicorn.conf.py` (8), or the other pages wait too. `0`: no limit. |
 | `RATE_EXEMPT_IPS` | — | Comma-separated addresses the hourly limit does not apply to, e.g. the venue's network, where every visitor shares one address. The daily cap still applies. |
 | `TRUSTED_PROXIES` | `0` | How many proxies (Caddy, nginx) stand in front of the app; `1` behind one. Needed for the limit above, else every request comes from the proxy's address. Never set it higher than true: the address could then be faked. |
 | `MAX_DEPTH` | `12` | A chain grows this many steps: an end this deep is not given out, and the chain closes when every end has reached it. `0`: no limit. (Not decided yet.) |
@@ -111,7 +113,7 @@ restarted. `/admin` shows the same, and how many steps have no place on the map 
 | `COMFY_API_KEY` | — | Required with `GENERATOR=comfy` (from platform.comfy.org; needs a Comfy Cloud subscription). |
 | `COMFY_CKPT` | `sd3.5_medium_incl_clips_t5xxlfp8scaled.safetensors` | Checkpoint on Comfy Cloud. |
 | `COMFY_STEPS` | `28` | Sampling steps (more is slower and finer). |
-| `COMFY_TIMEOUT` | `120` | Seconds to wait for one image (one takes about 40). A failed status request is asked again until then. Then the job is cancelled on Comfy Cloud (best effort) and the try is given back to the participant. |
+| `COMFY_TIMEOUT` | `120` | Seconds to wait for one image (one takes about 40). A failed status request is asked again until then. Then the job is cancelled on Comfy Cloud (best effort) and nothing is counted. |
 | `STABILITY_MODEL` | `sd3.5-flash` | |
 | `SCORER` | `siglip2` | `off` to skip scoring, `fake` for made-up scores while testing. |
 | `EMBED_MODEL` | `google/siglip2-base-patch16-224` | Any SigLIP / SigLIP 2 checkpoint name or local folder, e.g. `google/siglip2-so400m-patch14-384` for a larger model. |
@@ -132,32 +134,32 @@ Private seeds are never on the map.
 
 ```
 data/
-  archive.db            # SQLite: chains, steps, every draft, who holds which image, map embeddings
+  archive.db            # SQLite: chains, steps, every image made, who holds which image, map embeddings
   chains/<chain_id>/nodes/<node_id>.png   # the image of each step
-  drafts/<participant>/<draft_id>.png     # every image made, passed on or not
+  drafts/<participant>/<draft_id>.png     # an image that could not go on (its chain had closed)
   thumbs/               # smaller copies, made on demand (safe to delete)
 ```
 
 The database has five tables: `embeddings` (for the map), `chains`, `nodes` (each step: its parent, the
 words that made it, SigLIP scores, author, time, hidden or not), `drafts` (every
-try, linked to the image it was made from and, once passed on, to the step it
+image made, linked to the image it answers and to the step it
 became) and `assignments` (who holds which image until when). SQLite is part of
 Python: there is no database server to install or run.
 
 "Download the archive" in `/admin` (or `python server.py export-bundle out.zip`) gives a zip
-anyone can read without the app: `archive.db`, `chains/<id>/chain.json`, every image (the steps and
-every draft, chosen or not), `research.csv` and `events.csv`. It is written to `DATA_DIR/exports/` first.
+anyone can read without the app: `archive.db`, `chains/<id>/chain.json`, every image (the steps, and
+the few that could not go on), `research.csv` and `events.csv`. It is written to `DATA_DIR/exports/` first.
 
 `research.csv` alone: `/api/admin/export.csv` or `python server.py export-csv out.csv`. One row per
 image made: the words, word and token counts (`siglip_truncated`: SigLIP read only the first 64
-tokens), the scores, the generator and scorer models (recorded from this version on), tries and
-time for the chosen one. Participants are a keyed hash, the same in every export. Note that
+tokens), the scores, the generator and scorer models (recorded from this version on) and the
+time it took (`chosen` is 0 for an image that could not go on). Participants are a keyed hash, the same in every export. Note that
 `archive.db` and the draft folders still hold the raw anonymous ids.
 
 `events.csv` (`/api/admin/events.csv`; `export-csv out.csv` writes it beside, as
 `out-events.csv`) is what left no image behind: `given` (with `branch`: the end was already held,
 and `depth`), `skip`, `generate_failed` (the kind of error only, never the provider's message),
-`lease_expired` (let go without passing on; `drafts` made by then, `expired_at`: when, since the
+`lease_expired` (let go without an image; `expired_at`: when, since the
 row's time is when it was noticed) and `paused` (no image to give
 today; at most once an hour per participant). One row per event, with time, participant (the same
 keyed hash), chain and step. No words: what was written and not sent is not kept. Never public.
@@ -268,13 +270,13 @@ Commands run on `APP-HOST` in the app folder, with the same `.env` the app uses.
 3. Seeds: `python server.py add-seed seeds/*.jpg` (`--private` for a seed only the first
    participant sees).
 4. Set up the nightly backup (below) and restore it once on another machine.
-5. Walk through it once yourself: agree, describe, pass on. Then `/admin?token=...`.
+5. Walk through it once yourself: agree, describe, see it go. Then `/admin?token=...`.
 
 **Months 1 to 4: running**
 
 - Look at `/admin` now and then: take down words or an image that should not be public, hide a
   step if it must go with everything after it. Chains close by themselves (depth or days).
-- `/healthz` shows the images made today against `DAILY_GENERATIONS`.
+- `/healthz` shows the images made today against `DAILY_GENERATIONS`: each is one step of a chain.
 - New seeds whenever the open chains run low: `python server.py add-seed ...`.
 - If the terms on `/privacy` change, raise `CONSENT_VERSION` and restart: everyone is asked again.
 - For the research, any time: `python server.py export-csv research-$(date +%F).csv` (also writes
@@ -314,11 +316,11 @@ slope, running from the given image down to the one made from the words, and
 in `/chains` down through every image. What people write is set in Courier
 Prime; the interface, kept small, in Archivo Narrow. Buttons are icons where
 they can be. The type size never changes with the length of the words. Images
-are never cropped. The SigLIP score is set in red and only shown when it is real.
+are never cropped.
 `/screen` is the same line on a dark ground (`static/screen.css`); `/admin` keeps the earlier
 plain look (`static/style.css`).
 
 Motion is plain CSS, a fade, and only in answer to an action (a new image
-appearing, the chosen image passed on). The fonts are served from `static/fonts`,
+appearing, the image passed on). The fonts are served from `static/fonts`,
 never from Google. If the visitor prefers reduced motion, the pages work the
 same without animation.

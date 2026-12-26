@@ -29,9 +29,9 @@ def pass_on(c, words):
     assert c.get("/api/given").get_json()["given"]
     r = c.post("/api/generate", json={"prompt": words})
     assert r.status_code == 200, r.get_json()
-    did = r.get_json()["drafts"][0]["id"]
-    r = c.post("/api/submit", json={"draft_id": did})
-    assert r.status_code == 200 and r.get_json() == {"ok": True}   # not how deep, not which chain
+    d = r.get_json()
+    assert set(d) == {"gone"} and set(d["gone"]) == {"given", "url", "words", "at"}   # not how deep, no title
+    return d["gone"]
 
 
 def leaks(d):
@@ -43,7 +43,7 @@ def leaks(d):
     return set()
 
 
-def test_open_chain_is_shape_only_then_whole_when_closed():
+def test_open_chain_is_shape_only_then_whole_when_closed(monkeypatch):
     chain = server.store.create_chain("a seed title", SEED)
     cid, seed = chain["id"], chain["seed"]
     stranger, p1, p2 = client(), client(), client()
@@ -64,6 +64,12 @@ def test_open_chain_is_shape_only_then_whole_when_closed():
 
     # the participant still sees the image they passed on (the hand-over)
     assert p1.get(f"/img/{cid}/{seed}.png").status_code == 200
+    # their own image for the look, then it is closed to them too
+    assert p1.get(f"/img/{cid}/{step1}.png").status_code == 200
+    with monkeypatch.context() as m:
+        m.setattr(server, "LOOK_SECONDS", -1)
+        assert p1.get(f"/img/{cid}/{step1}.png").status_code == 404
+        assert p1.get("/api/given").get_json()["gone"]["url"] is None
     # the next participant sees what they are given, nothing before it
     given = p2.get("/api/given").get_json()["given"]
     assert given["url"] == f"/img/{cid}/{step1}.png"
@@ -72,7 +78,7 @@ def test_open_chain_is_shape_only_then_whole_when_closed():
     assert p2.get(f"/img/{cid}/{seed}.png").status_code == 404
     # admin sees everything
     adm = stranger.get("/api/archive", headers={"X-Admin-Token": "secret"}).get_json()["chains"][0]
-    assert not adm.get("shape") and adm["title"] == "a seed title"
+    assert not adm.get("shape") and adm["title"] == "a seed title" and "scores" in adm["nodes"][0]
 
     # MAX_DEPTH=2: the second step closes the chain, and all of it is public
     pass_on(p2, "second words")
@@ -100,6 +106,7 @@ def test_the_return_is_told_once_and_only_to_who_wrote(monkeypatch):
     step = next(n["id"] for n in server.store.load_chain(cid)["nodes"].values() if n["depth"] == 1)
 
     # open: nobody is told anything, also not that it is still open
+    assert p1.get("/api/given?next=1").get_json()["given"] is None
     assert [x.get("/api/given").get_json()["returned"] for x in (p1, stranger)] == [[], []]
     server.store.clear_assignments()
     pass_on(p2, "second words")   # MAX_DEPTH 2: closed
@@ -126,7 +133,9 @@ def test_the_return_is_told_once_and_only_to_who_wrote(monkeypatch):
     assert p1.post("/api/returned", json={"chain": cid}).get_json() == {"ok": True}
     g = p1.get("/api/given").get_json()
     assert g["given"] and g["returned"] == []
-    assert p2.get("/api/given").get_json()["returned"][0]["chain"] == cid   # p2 is still to be told
+    g = p2.get("/api/given").get_json()   # p2 closed it a moment ago: first their image, then the return
+    assert g["gone"]["words"] == "second words" and g["returned"] == [] and g["given"] is None
+    assert p2.get("/api/given?next=1").get_json()["returned"][0]["chain"] == cid
     server.store.clear_assignments()
 
 
@@ -165,7 +174,7 @@ def test_a_shared_device_is_someone_new_each_time():
             return s["pid"]
 
     def agree():
-        g = d.get("/api/given").get_json()
+        g = d.get("/api/given?next=1").get_json()
         assert g["given"] and not g["consent"]["agreed"] and g["returned"] == []   # each is asked, none is told
         d.post("/api/consent", json={"version": server.CONSENT_VERSION})
     d.get("/?shared=1")
@@ -173,6 +182,7 @@ def test_a_shared_device_is_someone_new_each_time():
     one = who()
     assert d.get("/api/given").get_json()["consent"]["agreed"] and who() == one   # while they hold the image
     pass_on(d, "first visitor")
+    assert d.get("/api/given").get_json()["gone"]["words"] == "first visitor" and who() == one   # still their look
     agree()   # the next: is even given the image made here a moment ago
     two = who()
     assert two != one and server.store.assignments()[two]["chain"] == cid
@@ -280,7 +290,7 @@ def test_taking_down_one_step_keeps_the_chain():
     arch = [c for c in stranger.get("/api/archive").get_json()["chains"] if c["id"] == cid][0]
     n1 = [n for n in arch["nodes"] if n["id"] == step1][0]
     n2 = [n for n in arch["nodes"] if n["depth"] == 2][0]
-    assert n1["redacted"] == ["text", "image"] and n1["prompt"] is n1["url"] is n1["scores"] is None
+    assert n1["redacted"] == ["text", "image"] and n1["prompt"] is n1["url"] is None
     assert n2["prompt"] == "the next words" and n2["url"]          # what came after stays public
     one = stranger.get(f"/api/map/chain/{cid}").get_json()
     assert [it["depth"] for it in one["items"]] == [0, 1, 2]
@@ -308,46 +318,48 @@ def test_hiding_needs_the_key_and_a_seed_is_never_hidden():
     c.post(f"/api/admin/nodes/{chain['id']}/{chain['seed']}", json={"redact_image": False}, headers=adm)
 
 
+def giver(n=1):
+    """n clients, each holding the seed of a chain of its own."""
+    server.store.clear_assignments()
+    server.store.close_all()
+    for i in range(n):
+        server.store.create_chain(f"for {i}", SEED)
+    out = [client() for _ in range(n)]
+    assert all(c.get("/api/given").get_json()["given"] for c in out)
+    return out
+
+
 def test_generations_per_ip():
+    a, b, c = giver(3)
     server.GENERATIONS_PER_IP_HOUR = 2
     try:
-        server.store.create_chain("f", SEED)
         here, there = {"X-Forwarded-For": "203.0.113.7"}, {"X-Forwarded-For": "198.51.100.9"}
-        a, b = client(), client()
-        assert a.get("/api/given").get_json()["given"] and b.get("/api/given").get_json()["given"]
-        for _ in range(2):
-            assert a.post("/api/generate", json={"prompt": "w"}, headers=here).status_code == 200
-        r = a.post("/api/generate", json={"prompt": "w"}, headers=here)
+        for x in (a, b):
+            assert x.post("/api/generate", json={"prompt": "w"}, headers=here).status_code == 200
+        r = c.post("/api/generate", json={"prompt": "w"}, headers=here)       # another person, same place
         assert r.status_code == 429 and r.get_json()["limit"] == "ip"
-        r = b.post("/api/generate", json={"prompt": "w"}, headers=here)       # another person, same place
-        assert r.status_code == 429
-        assert b.post("/api/generate", json={"prompt": "w"}, headers=there).status_code == 200
+        assert c.post("/api/generate", json={"prompt": "w"}, headers=there).status_code == 200
         assert "203.0.113.7" not in str(server.store.db.execute("SELECT * FROM hits").fetchall())
     finally:
         server.GENERATIONS_PER_IP_HOUR = 0
-        server.store.clear_assignments()
 
 
 def test_exempt_address():
+    people = giver(3)
     server.GENERATIONS_PER_IP_HOUR, server.RATE_EXEMPT_IPS = 1, {"192.0.2.1"}
     try:
-        server.store.create_chain("g", SEED)
         venue = {"X-Forwarded-For": "192.0.2.1"}
-        a = client()
-        assert a.get("/api/given").get_json()["given"]
-        for _ in range(3):   # over the hourly limit of 1, from the venue
-            assert a.post("/api/generate", json={"prompt": "w"}, headers=venue).status_code == 200
+        for x in people:   # over the hourly limit of 1, from the venue
+            assert x.post("/api/generate", json={"prompt": "w"}, headers=venue).status_code == 200
     finally:
         server.GENERATIONS_PER_IP_HOUR, server.RATE_EXEMPT_IPS = 0, set()
-        server.store.clear_assignments()
 
 
 def test_busy_uses_up_nothing(monkeypatch):
     import threading
     monkeypatch.setattr(server, "_making", threading.BoundedSemaphore(1))
     monkeypatch.setattr(server, "GENERATIONS_PER_IP_HOUR", 5)
-    server.store.create_chain("busy a", SEED)
-    server.store.create_chain("busy b", SEED)
+    a, b = giver(2)
     started, go = threading.Event(), threading.Event()
 
     def slow(prompt, aspect):
@@ -355,9 +367,6 @@ def test_busy_uses_up_nothing(monkeypatch):
         assert go.wait(10)
         return SEED
     monkeypatch.setitem(server.generator.GENERATORS, "fake", slow)
-    a, b = client(), client()
-    a.get("/api/given")
-    left = b.get("/api/given").get_json()["drafts_left"]
     hits = lambda: server.store.db.execute("SELECT COUNT(*) FROM hits").fetchone()[0]
     a_again = server.app.test_client()   # the same participant after a reload
     with a.session_transaction() as s, a_again.session_transaction() as s2:
@@ -374,24 +383,32 @@ def test_busy_uses_up_nothing(monkeypatch):
     before = hits()
     r = b.post("/api/generate", json={"prompt": "two"})
     assert r.status_code == 429 and r.get_json()["limit"] == "busy" and r.get_json()["retry_after"] > 0
-    assert hits() == before and b.get("/api/given").get_json()["drafts_left"] == left
+    assert hits() == before and b.get("/api/given").get_json()["given"]
+    # the day's last image is being made: its maker's page asks again and does not lose it
+    monkeypatch.setattr(server.store, "daily_generations", server.store.generations_on(server.store_today()))
+    assert making(a_again) is True
+    monkeypatch.setattr(server.store, "daily_generations", 0)
     go.set()
     t.join(10)
-    assert first[0].status_code == 200 and first[0].get_json()["making"] is False and not making(a_again)
-    assert b.post("/api/generate", json={"prompt": "two"}).status_code == 200   # free again
+    assert first[0].status_code == 200
+    g = a_again.get("/api/given").get_json()   # reloaded while it was made: it has gone, and can be seen
+    assert g["gone"] == first[0].get_json()["gone"] and g["given"] is None
+    assert a_again.get(g["gone"]["url"]).status_code == 200 and b.get(g["gone"]["url"]).status_code == 404
 
     def boom(prompt, aspect):
         raise RuntimeError("down")
     monkeypatch.setitem(server.generator.GENERATORS, "fake", boom)
-    assert [b.post("/api/generate", json={"prompt": "x"}).status_code for _ in range(2)] == [502, 502]   # given back
+    assert [b.post("/api/generate", json={"prompt": "x"}).status_code for _ in range(2)] == [502, 502]   # still theirs
     assert not making(b)
-    server.store.clear_assignments()
+    monkeypatch.setitem(server.generator.GENERATORS, "fake", lambda p, a: SEED)
+    assert b.post("/api/generate", json={"prompt": "other words"}).get_json()["gone"]["words"] == "other words"   # free again
 
 
 def test_a_second_make_while_the_first_is_running_waits(monkeypatch):
     """From another tab, or after a reload that gave up waiting: the words are written once all the same."""
     import threading
     server.store.clear_assignments()
+    server.store.close_all()
     server.store.create_chain("twice", SEED)
     started, go = threading.Event(), threading.Event()
 
@@ -414,11 +431,29 @@ def test_a_second_make_while_the_first_is_running_waits(monkeypatch):
     go.set()
     t.join(10), t2.join(10)
     assert answers[0].status_code == 429 and answers[0].get_json()["limit"] == "busy"
-    d = tab.post("/api/generate", json={"prompt": "other words"}).get_json()   # its turn: from the first words
-    assert [x["prompt"] for x in d["drafts"]] == ["first words"] * 2 and d["drafts_left"] == server.store.max_drafts - 2
-    # passed on once only
-    did = d["drafts"][0]["id"]
-    assert [c.post("/api/submit", json={"draft_id": did}).status_code for c in (a, tab)] == [200, 409]
+    # asked again: the image has gone on, made from the first words, and nothing else is made
+    chain = next(c for c in server.store.all_chains("open") if c["title"] == "twice")
+    held = server.node_url(chain["id"], chain["seed"])
+    ask = lambda: tab.post("/api/generate", json={"prompt": "other words", "given": held}).status_code   # noqa: E731
+    assert ask() == 409 and [n["prompt"] for n in server.store.load_chain(chain["id"])["nodes"].values()] == [None, "first words"]
+    # also when this person holds another image by now: the words are not about that one
+    server.store.create_chain("another", SEED)
+    g = tab.get("/api/given?next=1").get_json()
+    assert g["given"]["url"] != held and ask() == 409
+    server.store.clear_assignments()
+
+
+def test_gone_is_said_until_the_next_is_asked_for(monkeypatch):
+    c, = giver()
+    assert c.get("/api/given").get_json().get("gone") is None
+    gone = pass_on(c, "w")
+    assert c.get("/api/given").get_json()["gone"] == gone and not server.store.assignments()   # nothing new is held
+    assert c.get("/api/given?next=1").get_json()["given"] is None   # nothing free: their own image is not given
+    assert "gone" not in c.get("/api/given").get_json()   # and it is not said again
+    server.store.create_chain("later", SEED)
+    pass_on(c, "w")
+    monkeypatch.setattr(server, "GONE_SECONDS", -1)
+    assert "gone" not in c.get("/api/given").get_json()   # much later
     server.store.clear_assignments()
 
 
@@ -454,9 +489,8 @@ def test_skip_once_and_no_scores_for_the_participant(monkeypatch):
     assert r.status_code == 429 and r.get_json()["limit"] == "skip"
     again = c.get("/api/given").get_json()   # a reload
     assert again["given"]["url"] == second["given"]["url"] and again["can_skip"] is False
-    d = c.post("/api/generate", json={"prompt": "w"}).get_json()
-    assert d["drafts"] and "score" not in str(d)
-    assert server.store.all_drafts()[-1]["scores"]   # kept, for the closed chain and the research
+    assert "score" not in str(pass_on(c, "w"))
+    assert server.store.all_drafts()[-1]["scores"]   # kept, for the research
     server.store.clear_assignments()
 
 
@@ -474,10 +508,11 @@ def test_a_failed_generation_tells_the_public_nothing(monkeypatch):
     monkeypatch.setenv("GENERATOR", "comfy")
     server.store.create_chain("h", SEED)
     c = client()
-    left = c.get("/api/given").get_json()["drafts_left"]
+    given, used = c.get("/api/given").get_json()["given"]["url"], server.store.generations_on(server.store_today())
     r = c.post("/api/generate", json={"prompt": "w"})
     assert r.status_code == 502 and "raw provider" not in r.get_data(as_text=True)
-    assert c.get("/api/given").get_json()["drafts_left"] == left          # given back
+    assert c.get("/api/given").get_json()["given"]["url"] == given        # still theirs, nothing counted
+    assert server.store.generations_on(server.store_today()) == used
     e = [e for e in server.store.all_events() if e["kind"] == "generate_failed"][-1]
     assert e["data"] == {"error": "RuntimeError"} and e["node"]           # the kind of error only
     assert "raw provider" not in str(server.store.all_events())
@@ -539,13 +574,12 @@ def test_consent_before_any_words_leave():
     assert g["given"] and g["consent"] == {"version": server.CONSENT_VERSION, "agreed": False}
     r = c.post("/api/generate", json={"prompt": "w"})
     assert r.status_code == 403 and r.get_json()["limit"] == "consent"
-    assert c.get("/api/given").get_json()["drafts_left"] == g["drafts_left"]   # nothing counted
     assert c.post("/api/consent", json={"version": "an-old-one"}).status_code == 409
     assert c.post("/api/consent", json={"version": server.CONSENT_VERSION}).status_code == 200
     assert c.get("/api/given").get_json()["consent"]["agreed"] is True
     assert c.post("/api/generate", json={"prompt": "w"}).status_code == 200
     # a new version asks again
-    old, server.CONSENT_VERSION = server.CONSENT_VERSION, "draft-2"
+    old, server.CONSENT_VERSION = server.CONSENT_VERSION, "a-later-one"
     try:
         assert c.post("/api/generate", json={"prompt": "w"}).get_json()["limit"] == "consent"
     finally:
@@ -630,7 +664,6 @@ def test_archive_phase():
         assert c.post("/api/consent", json={"version": server.CONSENT_VERSION}).status_code == 410
         assert c.get("/privacy").status_code == 200
         assert c.post("/api/generate", json={"prompt": "x"}).status_code == 410
-        assert c.get("/draft/abc.png").status_code == 410
         assert c.post("/api/admin/chains/x", json={"status": "open"}, headers=adm).status_code == 410
         assert c.post("/api/admin/nodes/x/y", json={"hidden": True}, headers=adm).status_code == 404  # allowed, no such step
         assert c.post("/api/admin/reading/draft/mark", json={"chain": "x"}, headers=adm).status_code == 404  # curating too
@@ -649,7 +682,7 @@ def test_every_width_the_pages_ask_for_is_a_jpeg():
 
 
 def test_six_months(tmp_path, monkeypatch, capsys):
-    """The whole run on a fresh archive, fake generator and scorer: seeds, consent, images, a cap,
+    """The whole run on a fresh archive, fake generator and scorer: seeds, consent, images,
     a branch, chains closing by depth, a step taken down, a reading fixed, close-all, the map,
     the static copy; then the copy is checked for broken references and for anything private."""
     import json
@@ -658,7 +691,7 @@ def test_six_months(tmp_path, monkeypatch, capsys):
     from atlas import SHAPE_ITEM, Atlas
     from journey import ArchiveIndex
     from store import Store
-    st = Store(tmp_path / "data", max_drafts=2, max_depth=3, max_chain_days=0, daily_generations=0)
+    st = Store(tmp_path / "data", max_depth=3, max_chain_days=0, daily_generations=0)
     ix = ArchiveIndex(st)
     monkeypatch.setattr(server, "store", st)
     monkeypatch.setattr(server, "archive_ix", ix)
@@ -682,14 +715,7 @@ def test_six_months(tmp_path, monkeypatch, capsys):
     # three at once on two chains: the third is given an end already held, so a chain branches
     first = [client() for _ in range(3)]
     assert all(x.get("/api/given").get_json()["given"] for x in first)
-    over = first[0]   # this one hits the cap of images for one given image
-    assert over.post("/api/generate", json={"prompt": "overcap words"}).status_code == 200
-    assert over.post("/api/generate", json={"prompt": "overcap words"}).status_code == 200
-    r = over.post("/api/generate", json={"prompt": "overcap words"})
-    assert r.status_code == 429 and r.get_json()["limit"] == "image"
-    did = over.get("/api/given").get_json()["drafts"][0]["id"]
-    assert over.post("/api/submit", json={"draft_id": did}).status_code == 200
-    for i, x in enumerate(first[1:]):
+    for i, x in enumerate(first):
         pass_on(x, f"lifecycle start {i}")
     kids = {}
     for ch in st.all_chains():

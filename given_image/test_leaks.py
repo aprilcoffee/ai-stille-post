@@ -15,7 +15,7 @@ import pytest
 from test_server import SEED, client, pass_on, server   # same environment as test_server (set at import)
 
 OPEN_WORDS = "zqopenwordsq"        # passed on in a chain that stays open
-ABANDONED = "zqabandoneddraftq"    # a draft made, never chosen
+ABANDONED = "zqabandoneddraftq"    # an image whose chain was closed while it was being made
 CURATOR = "zqcuratornoteq"
 BRANCH = "zqbranchnoteq"
 RAW_ERROR = "zqrawprovidererrorq"
@@ -78,7 +78,7 @@ def world(tmp_path, monkeypatch, capsys):
     from atlas import Atlas
     from journey import ArchiveIndex
     from store import Store
-    st = Store(tmp_path / "data", max_drafts=2, max_depth=2, max_chain_days=0, daily_generations=0)
+    st = Store(tmp_path / "data", max_depth=2, max_chain_days=0, daily_generations=0)
     ix = ArchiveIndex(st)
     monkeypatch.setattr(server, "store", st)
     monkeypatch.setattr(server, "archive_ix", ix)
@@ -94,15 +94,11 @@ def world(tmp_path, monkeypatch, capsys):
     admin = server.app.test_client()
     here = {"environ_base": {"REMOTE_ADDR": IP}}   # every participant comes from one address
 
-    # a public chain and a private seed, both walked to the end (MAX_DEPTH 2); a draft never chosen
+    # a public chain and a private seed, both walked to the end (MAX_DEPTH 2)
     pub = st.create_chain("harbour", SEED)
     priv = st.create_chain("stairs", SEED, private=True)
     walker = client()
     walker.get("/api/given", **here)
-    lost = client()
-    assert lost.get("/api/given", **here).get_json()["given"]
-    assert lost.post("/api/generate", json={"prompt": ABANDONED}, **here).status_code == 200
-    lost.post("/api/skip", **here)                   # gave it back without choosing
     for i in range(8):
         x = client()
         if not x.get("/api/given", **here).get_json()["given"]:
@@ -111,6 +107,18 @@ def world(tmp_path, monkeypatch, capsys):
     st.clear_assignments()   # who only looked: their time runs out, and the chain they held closes
     st.close_due()
     assert all(c["status"] == "closed" for c in st.all_chains())
+
+    # an image that could not go on: its chain was closed by hand while it was being made
+    cut = st.create_chain("cut", SEED)
+    lost = client()
+    assert lost.get("/api/given", **here).get_json()["given"]
+
+    def closing(prompt, aspect):
+        st.save_chain({**st.load_chain(cut["id"]), "status": "closed"})
+        return dirty(prompt, aspect)
+    monkeypatch.setitem(server.generator.GENERATORS, "fake", closing)
+    assert lost.post("/api/generate", json={"prompt": ABANDONED}, **here).status_code == 409
+    monkeypatch.setitem(server.generator.GENERATORS, "fake", dirty)
 
     # a raw provider error, logged by kind only
     def boom(prompt, aspect):
@@ -157,8 +165,7 @@ def public_gets(st):
     chains = st.all_chains()
     fill = {"cid": [c["id"] for c in chains],
             "nid": sorted({n for c in chains for n in c["nodes"]}),
-            "rid": [r["id"] for r in st.readings()],
-            "did": [d["id"] for d in st.all_drafts()]}
+            "rid": [r["id"] for r in st.readings()]}
     for rule in server.app.url_map.iter_rules():
         if "GET" not in rule.methods or rule.endpoint == "static" or rule.rule.startswith(("/admin", "/api/admin")):
             continue
@@ -181,16 +188,17 @@ def test_live_run_leaks_nothing(world):
     seen = 0
     for path in public_gets(st):
         r = anyone.get(path)
-        if path.startswith(("/img/", "/draft/")):
+        if path.startswith("/img/"):
             nid = path.rsplit("/", 1)[-1].removesuffix(".png")
-            if path.startswith("/draft/") or nid in open_ids or nid == priv_seed:
-                assert r.status_code == 404, path   # open chain images, private seeds, drafts: nobody else's
+            if nid in open_ids or nid == priv_seed:
+                assert r.status_code == 404, path   # open chain images, private seeds: nobody else's
             continue
         body = r.get_data(as_text=True)
         seen += 1
         for m in forbidden:
             assert m not in body, (path, m)
         assert "curator_note" not in body and "branch_note" not in body, path
+        assert not re.search(r'"(scores?|similarity|match|to_seed)"', body), path   # for the research only
     assert seen >= 10
 
 
@@ -218,6 +226,8 @@ def test_archive_copy_leaks_nothing(world, capsys):
             # anything loaded from elsewhere: <script src>, <link href>, <img src>, url(), @import
             loads = re.findall(r'(?:src|<link[^>]+href)\s*=\s*"(https?:[^"]+)"|url\(\s*["\']?(https?:[^)"\']+)|@import', text)
             assert not loads, (p.name, loads)
+    for p in out.glob("api/**/*.json"):
+        assert not re.search(r'"(scores?|similarity|match|to_seed)"', p.read_text(encoding="utf-8")), p
     # the words of the chain that was open are public now (the whole archive is revealed at the end)
     assert OPEN_WORDS in (out / "api/archive.json").read_text(encoding="utf-8")
 
@@ -240,14 +250,14 @@ def test_research_bundle_stays_private(world):
 
 def test_log_keeps_no_words(world):
     log = world["log"]
-    assert "[submit]" in log and "chars=" in log
+    assert "[passed on]" in log and "chars=" in log
     for words in (OPEN_WORDS, ABANDONED, "closed words"):
         assert words not in log, words
     assert RAW_ERROR in log   # the provider's own error stays in the server log, for the admin
 
 
 def test_images_carry_pixels_only(world):
-    """Everything served comes from these files: the steps, the drafts, the JPEG and thumbnail copies."""
+    """Everything served comes from these files: the steps, the JPEG and thumbnail copies."""
     st, anyone = world["store"], server.app.test_client()
     files = [*st.chains_dir.rglob("*.png"), *st.drafts_dir.rglob("*.png")]
     assert len(files) >= 8

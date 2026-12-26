@@ -2,7 +2,7 @@
 
 Pages
 -----
-/          participate: you are given one image, describe it, generate, submit
+/          participate: you are given one image and describe it; the image made from your words goes on
 /chains    every chain as a (possibly branching) sequence, with prompts
 /screen    full-screen slideshow of the chains, for an installation
 /admin     add seed images, close/reopen chains, hide nodes, export
@@ -68,16 +68,20 @@ GENERATIONS_PER_IP_HOUR = int(os.environ.get("GENERATIONS_PER_IP_HOUR", 20))   #
 # addresses the hourly limit does not apply to (the venue's network: every visitor shares it)
 RATE_EXEMPT_IPS = {a.strip() for a in os.environ.get("RATE_EXEMPT_IPS", "").split(",") if a.strip()}
 TRUSTED_PROXIES = int(os.environ.get("TRUSTED_PROXIES", 0))   # proxies in front (Caddy, nginx): 1
-TAKING_PART = ("/api/given", "/api/skip", "/api/generate", "/api/submit", "/api/consent",
+TAKING_PART = ("/api/given", "/api/skip", "/api/generate", "/api/consent",
                "/api/returned")
 # the terms a participant agrees to before anything they write leaves this server (privacy page);
 # a new version asks everyone again
-CONSENT_VERSION = os.environ.get("CONSENT_VERSION", "draft-1")
+CONSENT_VERSION = os.environ.get("CONSENT_VERSION", "draft-2")
 MAX_PROMPT_CHARS = 1000
 # Images made at the same time. Each holds a server thread until it is done, so keep this below the
 # threads in gunicorn.conf.py, or the other pages wait too. 0: no limit.
 GENERATIONS_AT_ONCE = int(os.environ.get("GENERATIONS_AT_ONCE", 5))
 BUSY_RETRY_SECONDS = 10
+# After an image has gone on, its maker may see it this long; then it is closed to them like the rest of
+# an open chain. That it has gone is said for longer, so a page left open is not given a new image.
+LOOK_SECONDS = 2 * 60
+GONE_SECONDS = 15 * 60
 _making = threading.BoundedSemaphore(GENERATIONS_AT_ONCE or 1000)
 _making_for: set[tuple] = set()   # (participant, given step) whose image is being made now: one at a time
 _turn = threading.Lock()
@@ -85,7 +89,6 @@ _turn = threading.Lock()
 store = Store(
     DATA_DIR,
     lease_minutes=float(os.environ.get("LEASE_MINUTES", 30)),
-    max_drafts=int(os.environ.get("MAX_DRAFTS", 8)),
     branch_on_conflict=os.environ.get("BRANCH_ON_CONFLICT", "1") not in ("0", "false", "off"),
     daily_generations=int(os.environ.get("DAILY_GENERATIONS", 110)),
     max_depth=int(os.environ.get("MAX_DEPTH", 12)),
@@ -235,7 +238,7 @@ def archive_phase():
         return redirect("/chains")
     admin_write = (request.method == "POST" and p.startswith("/api/admin/")   # hiding a step and
                    and not p.startswith(("/api/admin/nodes/", "/api/admin/reading/")))   # curating stay possible
-    if p in TAKING_PART or p.startswith("/draft/") or admin_write:
+    if p in TAKING_PART or admin_write:
         abort(410, "The work has ended. What remains is its archive.")
     return None
 
@@ -274,7 +277,7 @@ SHAPE_NODE = ("id", "parent", "depth", "created_at")
 
 def public_node(chain: dict, n: dict, admin: bool) -> dict:
     out = {k: n.get(k) for k in ("id", "parent", "depth", "kind", "prompt",
-                                  "scores", "created_at", "hidden", "note")}
+                                  "created_at", "hidden", "note")}
     out["url"] = node_url(chain["id"], n["id"])
     if n.get("kind") == "seed" and chain.get("seed_private"):
         out["private"] = True  # the seed is not shown in the archive or on /screen
@@ -284,13 +287,12 @@ def public_node(chain: dict, n: dict, admin: bool) -> dict:
     if red:   # taken down: the step stays in the chain without it (admin still sees all)
         out["redacted"] = red
         if not admin:
-            out["scores"] = None
             if "text" in red:
                 out["prompt"] = None
             if "image" in red:
                 out["url"] = None
     if admin:   # never public: not in any public API or the static copy
-        out.update({k: n.get(k) for k in ("drafts_made", "seconds_spent", "author",
+        out.update({k: n.get(k) for k in ("scores", "seconds_spent", "author",
                                            "curator_note", "branch_note")})
     return out
 
@@ -307,13 +309,22 @@ def returned_to(pid: str) -> list[dict]:
     return [r for r in store.closed_steps_of(pid) if r["chain"] not in session.get("returned", [])]
 
 
+def gone_from(pid: str) -> dict | None:
+    """The image this participant's words made and that has just gone on. Its url only for the look."""
+    n = store.last_step_of(pid)
+    age = n and now() - n["created_at"]
+    if not n or age > GONE_SECONDS or n["id"] == session.get("onward"):
+        return None
+    return {"given": node_url(n["chain"], n["parent"]),
+            "url": node_url(n["chain"], n["id"]) if age <= LOOK_SECONDS else None,
+            "words": n["prompt"], "at": n["created_at"]}
+
+
 def given_payload(pid: str, x: dict | None) -> dict:
     if not x:
         # paused: no new image today, the rest is kept for the images already held
         out = {"given": None, "returned": returned_to(pid), "day_left": store.day_left(), "consent": consent_of(pid)}
         return {**out, "paused": "day"} if store.paused() else out
-    making = (pid, x["node"]) in _making_for   # read before the drafts: an image just finished is then never missed
-    drafts = store.drafts_for(pid, x)
     made_at = store.load_chain(x["chain"])["nodes"][x["node"]]["created_at"]
     return {
         # not its depth: that would tell how much came before
@@ -321,11 +332,7 @@ def given_payload(pid: str, x: dict | None) -> dict:
                   "waited_days": int((now() - made_at) // 86400),
                   "expires_in": round(x["expires"] - now())},
         "returned": [],   # waits until this image is passed on or let go
-        "drafts": [{"id": d["id"], "prompt": d["prompt"],
-                    "aspect_ratio": d.get("aspect_ratio"),
-                    "url": f"/draft/{d['id']}.png"} for d in drafts],
-        "making": making,   # this participant's own image only
-        "drafts_left": max(0, store.max_drafts - x["drafts"]),
+        "making": (pid, x["node"]) in _making_for,   # this participant's own image only
         "can_skip": not x["skipped"],   # one refusal, then an image stays until it is passed on
         "day_left": store.day_left(),
         "aspect_ratios": generator.ASPECT_RATIOS,
@@ -404,7 +411,9 @@ def img_node(cid, nid):
     # passed on: this person was given it and made its next step (the hand-over still shows it)
     passed = bool(pid and any(n.get("parent") == nid and n.get("author") == pid
                               for n in chain["nodes"].values()))
-    if not (admin or given or passed):
+    look = bool(pid and chain["nodes"][nid].get("author") == pid
+                and now() - chain["nodes"][nid]["created_at"] <= LOOK_SECONDS)   # it has just gone on
+    if not (admin or given or passed or look):
         if not ARCHIVE_PUBLIC or chain.get("status") != "closed":
             abort(404)   # an open chain is shape only: its images are seen by whoever is given them
         if chain.get("seed_private") and nid == chain["seed"]:
@@ -461,23 +470,23 @@ def _thumb(path: str, mtime: float, w: int) -> bytes:
     return buf.getvalue()
 
 
-@app.get("/draft/<did>.png")
-def img_draft(did):
-    if not did.isalnum():
-        abort(404)
-    img = store.draft_image(participant(), did)
-    if not img.exists():
-        abort(404)
-    return send_file(img, mimetype="image/png")
-
-
 # ------------------------------------------------------------ participant API
 @app.get("/api/given")
 def api_given():
+    """What this person holds. After their image has gone on: that ("gone"), and nothing new until the
+    page asks for it (?next=1), so an image is not held for a page nobody looks at."""
     held = store.assignments().get(session.get("pid", ""))
+    last = store.last_step_of(session.get("pid", ""))
+    if "next" in request.args and last:
+        session["onward"] = last["id"]   # not said again, also when no new image was free
+    gone = None if held else gone_from(session.get("pid", ""))
+    if gone:
+        return jsonify({**given_payload(participant(), None), "gone": gone, "returned": []})
     if session.get("shared") and not held:   # passed on or let go: whoever is here now is someone else
         session.pop("pid", None)
     pid = participant()
+    if held and (pid, held["node"]) in _making_for:   # the day's last image may be theirs: do not let it go
+        return jsonify(given_payload(pid, held))
     if not held and returned_to(pid):   # first what became of their words, then a new image
         return jsonify(given_payload(pid, None))
     store.given_for(pid)
@@ -524,54 +533,46 @@ def api_generate():
     if not store.agreed(pid, CONSENT_VERSION):   # the words leave this server when an image is made
         return jsonify({"error": "Please agree to how your words are kept and used before an image is made.",
                         "limit": "consent"}), 403
-    x = store.given_for(pid)
-    if not x:
-        abort(409, "There is no image to describe right now.")
+    x = store.assignments().get(pid)
+    # given: the image the words are about, so that words never answer another image given since
+    if not x or data.get("given") not in (None, node_url(x["chain"], x["node"])):
+        abort(409, "This image is no longer yours to describe.")
     mine = (pid, x["node"])
-    # their own first image still running (another tab, a reload) counts as busy: its words are not kept yet
+    # their own image still running (another tab, a reload) counts as busy: one image for one given image
     with _turn:
         turn = mine not in _making_for and _making.acquire(blocking=False)
         if turn:
             _making_for.add(mine)
-    if not turn:   # before anything is counted: the words and the try are kept
+    if not turn:   # before anything is counted: the words are kept on the page
         return jsonify({"error": "Many images are being made right now. Please try again in a moment.",
                         "limit": "busy", "retry_after": BUSY_RETRY_SECONDS}), 429
     try:
-        # You write once: after the first image, every other image for this given image is made from
-        # the same words (participate.js locks them too). The oldest draft holds them.
-        earlier = store.drafts_for(pid, x)
-        if earlier and earlier[-1].get("prompt"):
-            prompt = earlier[-1]["prompt"]
-        refused = _make_image(pid, x, prompt, aspect)
+        return _make_image(pid, x, prompt, aspect)
     finally:
         _making_for.discard(mine)
         _making.release()
-    return refused or jsonify(given_payload(pid, store.assignments().get(pid)))
 
 
 def _make_image(pid: str, x: dict, prompt: str, aspect: str):
-    """Make one image and keep it as a draft. Returns an answer only when a limit refuses it."""
+    """Make one image and pass it on at once: it is a step before anyone sees it, page open or not."""
     if (GENERATIONS_PER_IP_HOUR and request.remote_addr not in RATE_EXEMPT_IPS
             and not store.hit(ip_key(), GENERATIONS_PER_IP_HOUR, 3600)):
         return jsonify({"error": "Many images were made from here in the last hour. Please come back later.",
                         "limit": "ip"}), 429
     # counted before generating (so parallel requests cannot pass a cap), given back on failure
-    taken, why = store.take_draft(pid)
+    why = store.take_generation(pid, x)
     if why == "day":
         return jsonify({"error": "Today's images have all been made. Come back tomorrow.",
                         "limit": "day"}), 429
-    if why == "lease":   # the lease ran out between given_for and here
-        abort(409, "There is no image to describe right now.")
-    if not taken:
-        return jsonify({"error": f"You have used all {store.max_drafts} images for this one. "
-                                 "Choose one of them and pass it on.", "limit": "image"}), 429
+    if why == "lease":   # passed on from another tab, the lease ran out, or the image was taken down
+        abort(409, "This image is no longer yours to describe.")
     try:
         png = to_png(generator.generate(prompt, aspect))   # pixels only, no metadata
     except Exception as e:
         print(f"[generate] failed: {e}")   # the provider's own words stay in the log
-        store.refund_draft(pid)
+        store.refund_generation()
         store.event(pid, x, "generate_failed", {"error": type(e).__name__})   # the kind of error only
-        abort(502, "The image could not be made. This try was not counted; you can try again.")
+        abort(502, "The image could not be made. Your words are kept; you can send them again.")
     try:
         given_png = store.node_image(x["chain"], x["node"]).read_bytes()
         # to_seed (additive): similarity of the new image to the chain's seed image
@@ -584,21 +585,14 @@ def _make_image(pid: str, x: dict, prompt: str, aspect: str):
     except Exception as e:
         print(f"[score] failed: {e}")
         scores = None
-    store.save_draft(pid, x, png, {"prompt": prompt, "aspect_ratio": aspect, "scores": scores,
-                                   "generator": generator.name(), "scorer": embed_score.name()})
-
-
-@app.post("/api/submit")
-def api_submit():
-    pid = participant()
-    did = (request.get_json(force=True) or {}).get("draft_id", "")
-    try:
-        chain, node = store.submit(pid, did)
-    except ValueError as e:
-        abort(409, str(e))
-    print(f"[submit] chain={chain['id']} depth={node['depth']} node={node['id']} chars={len(node['prompt'] or '')}")   # never the words
+    passed = store.pass_on(pid, x, png, {"prompt": prompt, "aspect_ratio": aspect, "scores": scores,
+                                         "generator": generator.name(), "scorer": embed_score.name()})
+    if not passed:
+        abort(409, "The chain was closed while your image was being made.")
+    chain, node = passed
+    print(f"[passed on] chain={chain['id']} depth={node['depth']} node={node['id']} chars={len(prompt)}")   # never the words
     threading.Thread(target=embed_pending, daemon=True).start()   # its place on the map
-    return jsonify({"ok": True})
+    return jsonify({"gone": gone_from(pid)})
 
 
 # ------------------------------------------------------------- archive API
@@ -696,10 +690,9 @@ def healthz():
 def api_admin_status():
     a = store.assignments()
     return jsonify({
-        "assignments": [{"chain": x["chain"], "node": x["node"], "drafts": x["drafts"],
+        "assignments": [{"chain": x["chain"], "node": x["node"],
                          "expires_in": round(x["expires"] - now())} for x in a.values()],
         "settings": {"lease_minutes": store.lease_seconds / 60,
-                     "max_drafts": store.max_drafts,
                      "daily_generations": store.daily_generations,
                      "generations_today": store.generations_on(store_today()),
                      "branch_on_conflict": store.branch_on_conflict,
@@ -855,8 +848,8 @@ def api_admin_clear_assignments():
 @app.get("/api/admin/export.zip")
 @admin_only
 def api_admin_export():
-    """Everything, to keep (export.py): archive.db, chain.json per chain, every PNG including the
-    drafts, research.csv. Written to DATA_DIR/exports/ first, so it is never held in memory."""
+    """Everything, to keep (export.py): archive.db, chain.json per chain, every PNG,
+    research.csv. Written to DATA_DIR/exports/ first, so it is never held in memory."""
     path = export.write_bundle(store, DATA_DIR / "exports" / "archive.zip", app.secret_key)
     return send_file(path, mimetype="application/zip", as_attachment=True,
                      download_name="ekphrasis-slide-archive.zip")

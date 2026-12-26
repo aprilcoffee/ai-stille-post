@@ -3,7 +3,7 @@
     data/
       archive.db              # every record: chains, steps (nodes), drafts, who holds what
       chains/<chain_id>/nodes/<node_id>.png   # the image of each step
-      drafts/<participant>/<draft_id>.png     # every image made, chosen or not
+      drafts/<participant>/<draft_id>.png     # an image that could not be passed on
       thumbs/...              # smaller copies, made on demand (safe to delete)
 
 Moving to a server: stop the app, copy the whole DATA_DIR folder, start the app there. SQLite is
@@ -14,8 +14,9 @@ A chain is a tree of nodes. The seed is the root. Each participant submission is
 node they were given. Usually a chain stays linear; it branches when two participants were given
 the same node.
 
-Every draft (try) is kept, linked to the image it was made from (chain, given) and, once one is
-passed on, to the step it became (drafts.node). So the tries nobody chose stay in the record.
+Every image made is recorded in drafts, linked to the image it answers (chain, given) and to the
+step it became (drafts.node). An image goes on as soon as it is made; it stays a draft without a step
+only if its chain closed, or its given image was taken down, while it was being made.
 
 The Store hands out plain dicts in the same shape the JSON version did, so the rest of the app
 does not depend on how they are stored. An older data folder of JSON files (chains/*/chain.json,
@@ -59,7 +60,6 @@ CREATE TABLE IF NOT EXISTS nodes (
   author TEXT,                                   -- participant id (anonymous)
   aspect_ratio TEXT,
   scores TEXT,                                   -- JSON from embed_score
-  drafts_made INTEGER,
   seconds_spent INTEGER,
   hidden INTEGER NOT NULL DEFAULT 0,
   created_at REAL NOT NULL,
@@ -75,7 +75,7 @@ CREATE TABLE IF NOT EXISTS drafts (
   prompt TEXT,
   aspect_ratio TEXT,
   scores TEXT,
-  node TEXT,                                     -- the step it became, if passed on
+  node TEXT,                                     -- the step it became; NULL: it could not go on
   created_at REAL NOT NULL,
   extra TEXT
 );
@@ -93,7 +93,6 @@ CREATE TABLE IF NOT EXISTS assignments (
   node TEXT NOT NULL,
   assigned_at REAL NOT NULL,
   expires REAL NOT NULL,
-  drafts INTEGER NOT NULL DEFAULT 0,
   skipped TEXT                                   -- JSON list: the image refused before this one
 );
 CREATE TABLE IF NOT EXISTS consents (            -- who agreed to which version of the terms, when
@@ -139,7 +138,7 @@ CREATE TABLE IF NOT EXISTS daily (               -- generations counted per day,
 
 CHAIN_COLS = ("id", "title", "status", "seed", "seed_private", "created_at", "updated_at")
 NODE_COLS = ("id", "parent", "depth", "kind", "prompt", "note", "author", "aspect_ratio",
-             "scores", "drafts_made", "seconds_spent", "hidden", "created_at")
+             "scores", "seconds_spent", "hidden", "created_at")
 DRAFT_COLS = ("id", "participant", "chain", "given", "prompt", "aspect_ratio", "scores",
               "node", "created_at")
 JSON_COLS = {"scores"}
@@ -195,7 +194,7 @@ def _join(row: sqlite3.Row, cols: tuple[str, ...]) -> dict:
 
 class Store:
     def __init__(self, root: Path, lease_minutes: float = 30,
-                 max_drafts: int = 8, branch_on_conflict: bool = True,
+                 branch_on_conflict: bool = True,
                  daily_generations: int = 0, max_depth: int = 0, max_chain_days: float = 0):
         self.root = Path(root)
         self.chains_dir = self.root / "chains"
@@ -204,7 +203,6 @@ class Store:
         self.chains_dir.mkdir(parents=True, exist_ok=True)
         self.drafts_dir.mkdir(parents=True, exist_ok=True)
         self.lease_seconds = lease_minutes * 60
-        self.max_drafts = max_drafts
         self.branch_on_conflict = branch_on_conflict
         self.daily_generations = daily_generations   # 0: no site-wide cap
         self.max_depth = max_depth                   # 0: chains grow without end
@@ -405,7 +403,7 @@ class Store:
     @staticmethod
     def _assignment(r: sqlite3.Row) -> dict:
         return {"chain": r["chain"], "node": r["node"], "assigned_at": r["assigned_at"],
-                "expires": r["expires"], "drafts": r["drafts"],
+                "expires": r["expires"],
                 "skipped": json.loads(r["skipped"] or "[]")}
 
     def assignments(self) -> dict:
@@ -413,9 +411,9 @@ class Store:
         return {r["participant"]: self._assignment(r) for r in rows}
 
     def _put_assignment(self, db, pid: str, x: dict) -> None:
-        db.execute("INSERT OR REPLACE INTO assignments VALUES (?, ?, ?, ?, ?, ?, ?)",
-                   (pid, x["chain"], x["node"], x["assigned_at"], x["expires"], x["drafts"],
-                    json.dumps(x.get("skipped", []))))
+        db.execute("INSERT OR REPLACE INTO assignments (participant, chain, node, assigned_at, expires, skipped) "
+                   "VALUES (?, ?, ?, ?, ?, ?)",
+                   (pid, x["chain"], x["node"], x["assigned_at"], x["expires"], json.dumps(x.get("skipped", []))))
 
     def release(self, pid: str) -> None:
         with self.tx() as db:
@@ -446,8 +444,7 @@ class Store:
             for r in db.execute("SELECT * FROM assignments WHERE expires <= ?", (now(),)).fetchall():
                 x = self._assignment(r)   # let go: nothing passed on within the lease. Noticed only
                 # when someone is next given an image, so the event's time is late; expired_at is not
-                self._event(db, r["participant"], x, "lease_expired",
-                            {"drafts": x.get("drafts", 0), "expired_at": round(r["expires"], 3)})
+                self._event(db, r["participant"], x, "lease_expired", {"expired_at": round(r["expires"], 3)})
             db.execute("DELETE FROM assignments WHERE expires <= ?", (now(),))
             a = self.assignments()
             mine = a.get(pid)
@@ -457,8 +454,7 @@ class Store:
             if skip and skipped:
                 return mine
             if valid and not skip:
-                if self.day_left() == 0 and not self._made_for(pid, mine):
-                    # the day is used up and nothing was made for it yet: free the end for others
+                if self.day_left() == 0:   # the day is used up: free the end for others
                     db.execute("DELETE FROM assignments WHERE participant = ?", (pid,))
                     self._event_paused(db, pid, mine)
                     return None
@@ -492,11 +488,11 @@ class Store:
                 return None
 
             if skip:
-                self._event(db, pid, mine, "skip", {"drafts": mine.get("drafts", 0)})
+                self._event(db, pid, mine, "skip")
             random.shuffle(pool)  # tie-break between equally old ends
             cid, leaf = min(pool, key=lambda c: c[1]["created_at"])
             x = {"chain": cid, "node": leaf["id"], "assigned_at": now(),
-                 "expires": now() + self.lease_seconds, "drafts": 0,
+                 "expires": now() + self.lease_seconds,
                  "skipped": skipped}
             self._put_assignment(db, pid, x)
             # branch: the end was already held by someone else, so passing it on splits the chain
@@ -524,12 +520,8 @@ class Store:
         return [{**dict(r), "data": json.loads(r["data"]) if r["data"] else None}
                 for r in self.db.execute("SELECT * FROM events ORDER BY at, rowid")]
 
-    def _made_for(self, pid: str, x: dict) -> bool:
-        return self.db.execute("SELECT 1 FROM drafts WHERE participant = ? AND chain = ? AND given = ? LIMIT 1",
-                               (pid, x["chain"], x["node"])).fetchone() is not None
-
     def _paused(self, held: int) -> bool:
-        """No new image is given while today's images left would not cover one more try for each
+        """No new image is given while today's images left would not cover one for each
         image already held (so nobody writes and then meets the day's end)."""
         left = self.day_left()
         return left is not None and left <= held
@@ -553,33 +545,26 @@ class Store:
                 self._put_assignment(db, pid, x)
             return x
 
-    def take_draft(self, pid: str) -> tuple[dict | None, str]:
-        """Count one generation before it is made, for this image and for today.
-        Returns (assignment, "") or (None, why): why is "lease", "image" or "day".
-        Check and count in one transaction, so parallel requests cannot pass a cap together."""
+    def take_generation(self, pid: str, x: dict) -> str:
+        """Count one generation for today before it is made, and hold x until it is done.
+        Returns "" or why not: "lease" (x is no longer theirs to describe) or "day".
+        Check and count in one transaction, so parallel requests cannot pass the cap together."""
         with self.tx() as db:
-            r = db.execute("SELECT * FROM assignments WHERE participant = ? AND expires > ?",
-                           (pid, now())).fetchone()
-            if not r:
-                return None, "lease"
-            if r["drafts"] >= self.max_drafts:
-                return None, "image"
+            r = db.execute("SELECT * FROM assignments WHERE participant = ? AND chain = ? AND node = ? "
+                           "AND expires > ?", (pid, x["chain"], x["node"], now())).fetchone()
+            if not r or not self._still_valid(x):
+                return "lease"
             day = today()
             if self.daily_generations and self.generations_on(day) >= self.daily_generations:
-                return None, "day"
+                return "day"
             db.execute("INSERT INTO daily VALUES (?, 1) "
                        "ON CONFLICT(day) DO UPDATE SET generations = generations + 1", (day,))
-            x = self._assignment(r)
-            x["drafts"] += 1
-            x["expires"] = now() + self.lease_seconds
-            self._put_assignment(db, pid, x)
-            return x, ""
+            self._put_assignment(db, pid, {**self._assignment(r), "expires": now() + self.lease_seconds})
+            return ""
 
-    def refund_draft(self, pid: str) -> None:
-        """Give back a generation counted by take_draft that did not produce an image."""
+    def refund_generation(self) -> None:
+        """Give back a generation that did not produce an image."""
         with self.tx() as db:
-            db.execute("UPDATE assignments SET drafts = drafts - 1 WHERE participant = ? AND drafts > 0",
-                       (pid,))
             # shortcut: a failure that crosses midnight is given back to the new day; one slot, rare
             db.execute("UPDATE daily SET generations = generations - 1 WHERE day = ? AND generations > 0",
                        (today(),))
@@ -676,29 +661,15 @@ class Store:
         r = self.db.execute("SELECT generations FROM daily WHERE day = ?", (day,)).fetchone()
         return r[0] if r else 0
 
-    # ----------------------------------------------------------------- drafts
+    # ------------------------------------------------------------ images made
     def draft_image(self, pid: str, did: str) -> Path:
         return self.drafts_dir / pid / f"{did}.png"
 
-    def save_draft(self, pid: str, x: dict, png: bytes, info: dict) -> str:
-        did = new_id(12)
-        img = self.draft_image(pid, did)
-        img.parent.mkdir(parents=True, exist_ok=True)
-        img.write_bytes(png)
-        d = {**info, "id": did, "participant": pid, "chain": x["chain"], "given": x["node"],
-             "created_at": now()}
-        self._insert_draft(d)
-        return did
-
-    def _insert_draft(self, d: dict, db=None) -> None:
+    def _insert_draft(self, d: dict, db) -> None:
         vals, extra = _split(d, DRAFT_COLS)
         sql = (f"INSERT OR REPLACE INTO drafts ({', '.join(DRAFT_COLS)}, extra) "
                f"VALUES ({', '.join('?' * (len(DRAFT_COLS) + 1))})")
-        if db is not None:
-            db.execute(sql, (*vals, extra))
-        else:
-            with self.tx() as db2:
-                db2.execute(sql, (*vals, extra))
+        db.execute(sql, (*vals, extra))
 
     def _draft(self, r: sqlite3.Row) -> dict:
         d = _join(r, DRAFT_COLS)
@@ -706,68 +677,45 @@ class Store:
         d["chain"], d["given"] = r["chain"], r["given"]
         return d
 
-    def drafts_for(self, pid: str, x: dict) -> list[dict]:
-        """This participant's drafts for the image they hold, newest first."""
-        rows = self.db.execute(
-            "SELECT * FROM drafts WHERE participant = ? AND chain = ? AND given = ? "
-            "ORDER BY created_at DESC", (pid, x["chain"], x["node"]))
-        return [self._draft(r) for r in rows]
-
     def all_drafts(self) -> list[dict]:
         """Every image made, oldest first (for the research export)."""
         return [self._draft(r) for r in self.db.execute("SELECT * FROM drafts ORDER BY created_at")]
 
-    def tries_of(self, node: dict) -> list[dict]:
-        """Every image its author made for the same given image, the chosen one included."""
-        if not node.get("author") or not node.get("parent"):
-            return []
-        rows = self.db.execute(
-            "SELECT * FROM drafts WHERE participant = ? AND given = ? ORDER BY created_at",
-            (node["author"], node["parent"]))
-        return [self._draft(r) for r in rows]
-
-    # ----------------------------------------------------------------- submit
-    def submit(self, pid: str, did: str) -> tuple[dict, dict]:
+    def pass_on(self, pid: str, x: dict, png: bytes, info: dict) -> tuple[dict, dict] | None:
+        """The image just made from pid's words about x becomes the next step, whether or not their
+        page is still open or the lease still runs. Returns (chain, step), or None if the chain has
+        closed or x was taken down meanwhile: the image is then kept as a draft without a step."""
         with self.tx() as db:
-            r = db.execute("SELECT * FROM assignments WHERE participant = ? AND expires > ?",
-                           (pid, now())).fetchone()
-            if not r:
-                raise ValueError("Your image was released. Please start again.")
-            x = self._assignment(r)
-            dr = db.execute("SELECT * FROM drafts WHERE id = ? AND participant = ?", (did, pid)).fetchone()
-            img = self.draft_image(pid, did)
-            if not dr or not img.exists():
-                raise ValueError("Draft not found.")
-            info = self._draft(dr)
-            if info["chain"] != x["chain"] or info["given"] != x["node"]:
-                raise ValueError("That draft belongs to a different image.")
-            chain = self.load_chain(x["chain"])
-            if not chain or chain["status"] != "open":
-                raise ValueError("This chain has been closed.")
-            parent = chain["nodes"].get(x["node"])
-            if not parent:
-                raise ValueError("The given image no longer exists.")
-
-            nid = new_id()
-            dest = self.node_image(chain["id"], nid)
+            goes = self._still_valid(x)
+            d = {**info, "id": new_id(12), "participant": pid, "chain": x["chain"], "given": x["node"],
+                 "node": new_id() if goes else None, "created_at": now()}
+            dest = self.node_image(x["chain"], d["node"]) if goes else self.draft_image(pid, d["id"])
             dest.parent.mkdir(parents=True, exist_ok=True)
-            dest.write_bytes(img.read_bytes())
+            dest.write_bytes(png)
+            self._insert_draft(d, db)
+            db.execute("DELETE FROM assignments WHERE participant = ? AND chain = ? AND node = ?",
+                       (pid, x["chain"], x["node"]))
+            if not goes:
+                return None
+            chain = self.load_chain(x["chain"])
             node = {
-                "id": nid, "parent": parent["id"], "depth": parent["depth"] + 1,
+                "id": d["node"], "parent": x["node"], "depth": chain["nodes"][x["node"]]["depth"] + 1,
                 "kind": "submission", "prompt": info["prompt"],
-                "aspect_ratio": info.get("aspect_ratio"),
-                "scores": info.get("scores"),
-                "author": pid, "drafts_made": x["drafts"],
-                "seconds_spent": round(now() - x["assigned_at"]),
-                "created_at": now(), "hidden": False,
+                "aspect_ratio": info.get("aspect_ratio"), "scores": info.get("scores"), "author": pid,
+                "seconds_spent": round(d["created_at"] - x["assigned_at"]),
+                "created_at": d["created_at"], "hidden": False,
             }
-            chain["nodes"][nid] = node
+            chain["nodes"][node["id"]] = node
             chain["updated_at"] = now()
             self._write_chain(db, chain)
-            db.execute("UPDATE drafts SET node = ? WHERE id = ?", (nid, did))
-            db.execute("DELETE FROM assignments WHERE participant = ?", (pid,))
             self._close_if_due(db, chain)
             return chain, node
+
+    def last_step_of(self, pid: str) -> dict | None:
+        """The step this participant made last: {chain, id, parent, prompt, created_at}."""
+        r = self.db.execute("SELECT chain, id, parent, prompt, created_at FROM nodes WHERE author = ? "
+                            "ORDER BY created_at DESC LIMIT 1", (pid,)).fetchone()
+        return dict(r) if r else None
 
     # ------------------------------------------------------------- embeddings
     def put_embeddings(self, model: str, rows: list[tuple[str, str, list[float]]]) -> None:
