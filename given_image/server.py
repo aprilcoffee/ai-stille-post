@@ -588,7 +588,7 @@ def _make_image(pid: str, x: dict, prompt: str, aspect: str):
     passed = store.pass_on(pid, x, png, {"prompt": prompt, "aspect_ratio": aspect, "scores": scores,
                                          "generator": generator.name(), "scorer": embed_score.name()})
     if not passed:
-        abort(409, "The chain was closed while your image was being made.")
+        abort(409, "The image you described is no longer open. Your image was made but did not go on.")   # closed or taken down
     chain, node = passed
     print(f"[passed on] chain={chain['id']} depth={node['depth']} node={node['id']} chars={len(prompt)}")   # never the words
     threading.Thread(target=embed_pending, daemon=True).start()   # its place on the map

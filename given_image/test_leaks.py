@@ -117,7 +117,8 @@ def world(tmp_path, monkeypatch, capsys):
         st.save_chain({**st.load_chain(cut["id"]), "status": "closed"})
         return dirty(prompt, aspect)
     monkeypatch.setitem(server.generator.GENERATORS, "fake", closing)
-    assert lost.post("/api/generate", json={"prompt": ABANDONED}, **here).status_code == 409
+    r = lost.post("/api/generate", json={"prompt": ABANDONED}, **here)
+    assert r.status_code == 409 and "did not go on" in r.get_json()["error"]
     monkeypatch.setitem(server.generator.GENERATORS, "fake", dirty)
 
     # a raw provider error, logged by kind only
