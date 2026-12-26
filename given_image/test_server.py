@@ -136,6 +136,7 @@ def test_events_keep_no_words_and_stay_private():
     import io
     server.store.close_all()
     server.store.create_chain("ev", SEED)
+    server.store.create_chain("ev 2", SEED)
     c = client()
     c.get("/api/given")
     unsent = "wordswrittenbutneversent"
@@ -148,7 +149,7 @@ def test_events_keep_no_words_and_stay_private():
     assert {"given", "skip"} <= {r["kind"] for r in mine} and pid not in str(rows)   # the same keyed hash
     for path in ("/api/given", "/api/archive", "/api/map", "/api/readings", "/chains", "/healthz"):
         body = c.get(path).get_data(as_text=True)
-        assert "lease_expired" not in body and '"events"' not in body and "skip\"" not in body, path
+        assert "lease_expired" not in body and '"events"' not in body and '"skip"' not in body, path
     server.store.clear_assignments()
 
 
@@ -288,6 +289,26 @@ def test_busy_uses_up_nothing(monkeypatch):
 def test_the_limit_leaves_threads_free():
     import runpy
     assert 0 < server.GENERATIONS_AT_ONCE < runpy.run_path(str(server.ROOT / "gunicorn.conf.py"))["threads"]
+
+
+def test_skip_once_and_no_scores_for_the_participant(monkeypatch):
+    monkeypatch.setattr(server.embed_score, "MODE", "fake")
+    server.store.clear_assignments()
+    for t in ("skip a", "skip b", "skip c"):
+        server.store.create_chain(t, SEED)
+    c = client()
+    first = c.get("/api/given").get_json()
+    assert first["can_skip"] is True
+    second = c.post("/api/skip").get_json()
+    assert second["given"]["url"] != first["given"]["url"] and second["can_skip"] is False
+    r = c.post("/api/skip")
+    assert r.status_code == 429 and r.get_json()["limit"] == "skip"
+    again = c.get("/api/given").get_json()   # a reload
+    assert again["given"]["url"] == second["given"]["url"] and again["can_skip"] is False
+    d = c.post("/api/generate", json={"prompt": "w"}).get_json()
+    assert d["drafts"] and "score" not in str(d)
+    assert server.store.all_drafts()[-1]["scores"]   # kept, for the closed chain and the research
+    server.store.clear_assignments()
 
 
 def test_healthz():

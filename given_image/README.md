@@ -25,7 +25,9 @@ no groups: anyone can join at any time.
 
 - **Who gets what.** A participant is given the open chain end that has waited
   longest, so stalled chains get picked up first. Nobody is given an image they
-  made, and "Give me a different image" skips one.
+  made. A participant may refuse one image ("Not this one"); the next one stays with
+  them until it is passed on or its time runs out. The server holds this, so a reload does not
+  give a new refusal (a browser that clears its cookie is a new participant).
 - **Holding.** A given image is held for that participant for 30 minutes
   (renewed while their page is open), so two people normally don't work on the same end.
 - **Branching.** If every open end is already held, the next person is given
@@ -41,8 +43,9 @@ no groups: anyone can join at any time.
 - **Generations.** Each participant can generate up to 8 drafts per given image
   (`MAX_DRAFTS`), which caps API cost, then passes one on.
 - **Machine reading (SigLIP 2).** Every generation is scored by a multimodal
-  embedding model. The scores are stored with every step and never shown while someone chooses:
-  - *Resemblance to the given image* (shown on closed chains, small): cosine similarity between the new image and the one the participant was given, i.e. how far this step drifted in the machine's eyes.
+  embedding model and stored with every step. The participant is not shown or sent any score; the
+  resemblance is public once the chain is closed:
+  - *Resemblance to the given image* (shown for closed chains): cosine similarity between the new image and the one the participant was given, i.e. how far this step drifted in the machine's eyes.
   - *Match with the words* (stored only, for analysis): SigLIP's probability that the image and the description belong together.
 
   SigLIP reads at most 64 text tokens, so long descriptions are scored on their first ~45 words (the image is still generated from the full text).
