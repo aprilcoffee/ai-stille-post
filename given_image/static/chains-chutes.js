@@ -23,7 +23,11 @@ function chainsChutes(page) {
 
   // the chains on the field: all of them, or those with a kept branch in the reading
   const shown = () => page.lens ? page.chains.filter((c) => page.lens.kept.has(c.id)) : page.chains;
-  function drawField() {
+  // news (chains.js live): what happened since the last drawing. grown: ids of new steps, their line is seen
+  // growing; revealed: ids of chains that have just closed, their images light from the top down.
+  function drawField(news = { grown: new Set(), revealed: new Set() }) {
+    const field = $("field"), left = (col) => parseFloat(col.style.left);
+    const first = [...plane.children].find((col) => left(col) + parseFloat(col.style.width) > field.scrollLeft);   // stays where it is on the screen
     plane.textContent = "";
     let x = 40, deepest = 0;
     for (const c of shown()) {
@@ -35,8 +39,9 @@ function chainsChutes(page) {
       for (const n of c.nodes) {
         const p = c.nodes.find((m) => m.id === n.parent);
         if (!p) continue;
-        const seg = out(n) ? "seg out" : "seg";
-        if (L.at.get(p.id) !== L.at.get(n.id)) col.append(div(seg, `left:${lx(p)}px;top:${ly(p)}px;width:${lx(n) - lx(p) + 2}px;height:2px`));
+        const fork = L.at.get(p.id) !== L.at.get(n.id), grow = news.grown.has(n.id);
+        const seg = (out(n) ? "seg out" : "seg") + (grow ? fork ? " grow late" : " grow" : "");
+        if (fork) col.append(div(grow ? "seg grow across" : seg, `left:${lx(p)}px;top:${ly(p)}px;width:${lx(n) - lx(p) + 2}px;height:2px`));
         col.append(div(seg, `left:${lx(n)}px;top:${ly(p)}px;width:2px;height:${ly(n) - ly(p)}px`));
       }
       for (const n of c.nodes) {
@@ -57,7 +62,8 @@ function chainsChutes(page) {
           b.type = "button"; b.className = "shot"; b.dataset.nid = n.id;
           b.style.cssText = `left:${lx(n) + 12}px;top:${ly(n) - 34}px`;
           b.setAttribute("aria-label", `${c.title}, step ${n.depth}`);
-          b.innerHTML = `<img src="${esc(thumbUrl(c.id, n.id, 240))}" alt="" loading="lazy">`;
+          const lit = news.revealed.has(c.id);
+          b.innerHTML = `<img src="${esc(thumbUrl(c.id, n.id, 240))}" alt="" ${lit ? `class="lit" style="animation-delay:${n.depth * .5}s"` : 'loading="lazy"'}>`;
           col.append(b);
         } else if (!c.shape && gone(n, "image")) col.append(div("shot gone", `left:${lx(n) + 12}px;top:${ly(n) - 34}px`, "Image taken down."));
         else if (!c.shape && n.private) col.append(div("hush", `left:${lx(n) - 5}px;top:${ly(n) - 6}px`));
@@ -65,6 +71,7 @@ function chainsChutes(page) {
         if (end && !(c.shape && n.full)) {   // a full end on an open chain says nothing until the chain is revealed
           const kind = c.shape ? (n.being_described ? "now" : "wait") : CUT_TITLE[c.closed_by] ? "cut" : "bar";
           const e = div(`end ${kind}`, `left:${lx(n)}px;top:${ly(n) + (c.shape ? 0 : 40)}px`);
+          if (news.grown.has(n.id)) e.classList.add("lands");
           e.title = kind === "cut" ? CUT_TITLE[c.closed_by] : { now: "Being described now", wait: "Waiting for someone", bar: "Reached its length" }[kind];
           col.append(e);
         }
@@ -79,6 +86,8 @@ function chainsChutes(page) {
     }
     plane.style.width = `${x}px`;
     plane.style.height = `${TOP + (deepest + 1) * U + 40}px`;
+    const same = first && plane.querySelector(`.col[data-id="${CSS.escape(first.dataset.id)}"]`);
+    if (same) field.scrollLeft += left(same) - left(first);
     markColumn();
   }
   function markColumn() {

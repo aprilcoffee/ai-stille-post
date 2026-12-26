@@ -236,11 +236,44 @@
     sel.onchange = () => setLens(sel.value || null);
     $("view").before(sel);
   }
+  // ------------------------------------------------------------------ while the chains run
+  // Ask every 15 s, while the page is seen, whether anything changed; only then load the archive again.
+  // Every chain keeps its place, so one that closes lights up where its line was; a new chain comes last.
+  let changed = null;
+  const latest = async () => (await api("/api/latest")).changed;
+  async function live() {
+    if (document.hidden) return;
+    try {
+      const now = await latest();
+      if (now === changed) return;
+      const { chains } = await api("/api/archive");
+      changed = now;
+      if (!page.chains.length) { if (chains.length) location.reload(); return; }
+      const old = new Map(page.chains.map((c) => [c.id, c])), next = new Map(chains.map((c) => [c.id, c]));
+      const news = { grown: new Set(), revealed: new Set() };
+      for (const c of chains) {
+        const was = old.get(c.id), had = new Set(was ? was.nodes.map((n) => n.id) : []);
+        if (!was) continue;
+        if (was.shape && !c.shape) news.revealed.add(c.id);
+        else for (const n of c.nodes) if (!had.has(n.id)) news.grown.add(n.id);
+      }
+      page.chains = [...page.chains.filter((c) => next.has(c.id)).map((c) => next.get(c.id)), ...chains.filter((c) => !old.has(c.id))];
+      chutes.draw(news);
+      // shortcut: a map that is open now takes in the closed chain only after a reload, redraw it here if it is ever left running
+      if (news.revealed.size && mode === "field" && !page.reading) map.reset();
+      if (news.revealed.size) say(news.revealed.size === 1 ? "A chain has closed. It can be read now." : "Chains have closed. They can be read now.");
+    } catch { /* asked again in a moment */ }
+  }
+
   (async function start() {
     const m = STATIC ? location.hash.match(/^#\/([^/]+)(?:\/([^/]+))?/)        // read before setMode rewrites the address
       : location.pathname.match(/^\/chains\/([^/]+)(?:\/([^/]+))?/);
     setMode(mode);
     let data;
+    if (!STATIC) {
+      changed = await latest().catch(() => null);   // before the archive: what happens in between is then not missed
+      setInterval(live, 15_000);
+    }
     try { data = await api("/api/archive"); }
     catch { $("field-key").textContent = "The chains could not be loaded."; return; }
     page.chains = data.chains.slice().sort((a, b) => !!b.shape - !!a.shape || a.created_at - b.created_at);   // open chains first; open ends say being_described themselves
