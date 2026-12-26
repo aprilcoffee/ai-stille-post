@@ -61,6 +61,17 @@ function childrenMap(nodes) {
   return kids;
 }
 
+// The tree as lanes: a first child stays in its parent's lane, every other child opens a new lane.
+// at: step id -> lane; order: depth first, the oldest branch first.
+function lanes(nodes) {
+  const kids = childrenMap(nodes), at = new Map(), order = [];
+  const root = nodes.find((n) => !n.parent || !nodes.some((m) => m.id === n.parent));
+  let next = 0;
+  const walk = (n, lane) => { at.set(n.id, lane); order.push(n); (kids[n.id] || []).forEach((k, i) => walk(k, i ? ++next : lane)); };
+  if (root) walk(root, 0);
+  return { at, kids, order, count: next + 1, root };
+}
+
 // Motion (motion.dev) ships with the app in static/vendor, so it also works
 // offline at a venue. With reduced motion turned on, nothing animates.
 //

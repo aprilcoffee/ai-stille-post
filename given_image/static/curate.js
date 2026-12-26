@@ -1,5 +1,5 @@
 // Curating a reading (templates/curate.html). Admin only; the session holds the token.
-// The chutes are drawn as in chains.js (copied here, so that file stays the engineer's): one step one
+// The chutes are drawn as in chains-chutes.js (copied here): one step one
 // unit down, a first child keeps its parent's lane, every other child opens a new one.
 // A branch is the path from the seed to one end, named by that end: {chain, end}. Marks belong to the
 // draft reading (/api/admin/reading/draft): "keep", "out", or no value (undecided). Notes belong to the
@@ -14,7 +14,7 @@
   const say = (t) => { const a = $("announce"); a.textContent = ""; setTimeout(() => { a.textContent = t; }, 40); };
   const STOP = { depth: "reached its length", days: "cut by age", hand: "closed by hand", all: "closed with all" };
 
-  const U = 92, LANE = { full: 136, shape: 34 }, GAP = 56, TOP = 104;   // the filters take the room chains.js leaves above its heads
+  const U = 92, LANE = { full: 136, shape: 34 }, GAP = 56, TOP = 104;   // the filters take the room chains-chutes.js leaves above its heads
   const plane = $("plane"), strip = $("strip");
   let chains = [];               // every chain, oldest first; closed ones carry .L (lanes), .ends, .byId
   let draft = { title: "", intro: "", marks: {} };
@@ -36,16 +36,6 @@
     const walk = (n) => { const e = (c.L.kids[n.id] || []).flatMap(walk); const out = e.length ? e : [n]; c.below.set(n.id, out); return out; };
     if (c.L.root) walk(c.L.root);
     return c;
-  }
-  function lanes(nodes) {
-    const kids = {}, at = new Map();
-    for (const n of nodes) (kids[n.parent] ||= []).push(n);
-    for (const k in kids) kids[k].sort((a, b) => a.created_at - b.created_at);
-    const root = nodes.find((n) => !n.parent || !nodes.some((m) => m.id === n.parent));
-    let next = 0;
-    const walk = (n, lane) => { at.set(n.id, lane); (kids[n.id] || []).forEach((k, i) => walk(k, i ? ++next : lane)); };
-    if (root) walk(root, 0);
-    return { at, kids, count: next + 1, root };
   }
   const path = (c, end) => { const out = []; for (let n = c.byId.get(end); n; n = c.byId.get(n.parent)) out.unshift(n); return out; };
   // a step's state: kept if a kept branch runs through it, out if every branch through it is out

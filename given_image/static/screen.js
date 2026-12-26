@@ -67,17 +67,6 @@ function fitWords(box, text) {
   p.style.fontSize = `${size}px`;
   while (size > 12 && (p.scrollHeight > box.clientHeight || p.scrollWidth > box.clientWidth)) { size -= 1; p.style.fontSize = `${size}px`; }
 }
-function lanes(nodes) {
-  const kids = {}, lane = new Map();
-  for (const n of nodes) (kids[n.parent] ||= []).push(n);
-  for (const k in kids) kids[k].sort((a, b) => a.created_at - b.created_at);
-  const root = nodes.find((n) => !n.parent || !nodes.some((m) => m.id === n.parent));
-  let next = 0;
-  const order = [];
-  const walk = (n, l) => { lane.set(n.id, l); order.push(n); (kids[n.id] || []).forEach((k, i) => walk(k, i ? ++next : l)); };
-  if (root) walk(root, 0);
-  return { kids, lane, order, root };
-}
 const put = (cls, css, html = "") => { const d = document.createElement("div"); d.className = cls; d.style.cssText = css; d.innerHTML = html; return d; };
 const esc = (t) => String(t).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 
@@ -85,7 +74,7 @@ const esc = (t) => String(t).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&
 function build(chain) {
   const u = units(), L = lanes(chain.nodes);
   track.textContent = "";
-  const X = (n) => L.lane.get(n.id) * u.lane, imgY = (n) => n.depth * u.step + u.wordsH, wordsY = (n) => n.depth * u.step;
+  const X = (n) => L.at.get(n.id) * u.lane, imgY = (n) => n.depth * u.step + u.wordsH, wordsY = (n) => n.depth * u.step;
   const byId = new Map(chain.nodes.map((n) => [n.id, n])), pics = new Map();
   for (const n of chain.nodes) {
     const p = byId.get(n.parent);
