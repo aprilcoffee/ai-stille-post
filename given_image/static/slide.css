@@ -62,7 +62,7 @@ html:has(body.take) { height: 100%; }
 .seeing #ms .label { display: block; }
 /* the one refusal: plain words, gone once it has been used */
 .skip { position: absolute; z-index: 3; right: 0; top: -24px; border: 0; padding: 4px 0; background: transparent; cursor: pointer;
-  font: 500 13px/1 var(--ui); color: var(--grey); text-decoration: underline; text-underline-offset: 3px; transition: color .15s; }
+  font: 500 13px/1 var(--ui); color: var(--grey); text-decoration: underline; text-underline-offset: 3px; transition: color .15s, opacity .6s 2.5s, visibility 0s 2.5s; }
 .skip:hover { color: var(--ink); }
 .making .skip, .seeing .skip, .passing .skip, .done .skip { display: none; }
 
@@ -87,6 +87,12 @@ html:has(body.take) { height: 100%; }
 /* the words, typed. The type size never changes with their length. */
 #words { --head: 64px; position: relative; display: flex; flex-direction: column; min-height: 0; padding: 0 36px 0 40px; border-left: 1px solid var(--rule); }
 #words header { flex: none; height: var(--head); display: flex; justify-content: space-between; align-items: center; }
+/* why to write. It stays above the words until the image has gone on */
+#why { flex: none; margin: 10px 0 16px; max-width: 46ch; font: 400 clamp(17px, 1.4vw, 22px)/1.35 var(--type); letter-spacing: -.02em; }
+.done #why { display: none; }
+/* a new image is alone at first; then the words' side fades in, and the refusal comes last */
+#words { transition: opacity .6s var(--ease); }
+.alone #words, .alone .label, .alone .skip { opacity: 0; visibility: hidden; transition: none; }
 #box { position: relative; flex: 1; min-height: 0; margin-top: 10px; }
 .type { font-family: var(--type); font-weight: 400; color: var(--ink); white-space: pre-wrap; overflow-wrap: break-word;
   font-size: clamp(22px, 2.6vw, 44px); line-height: 1.25; letter-spacing: -.02em; }
@@ -148,7 +154,14 @@ html:has(body.take) { height: 100%; }
   #app.looking { transition: none; }
   #app:has(#prompt:focus) { --imgh: 40%; }   /* still enough of the image to describe it */
   #pic { padding: 30px 16px 22px; gap: 26px; }
-  .slot { width: 78%; }
+  .slot { width: 78%; transition: flex-grow .8s var(--ease), width .8s var(--ease); }
+  /* while you look and write, the given image has the whole width */
+  #app.looking { --imgh: 50%; }
+  .looking #pic, .telling #pic { padding-left: 0; padding-right: 0; gap: 0; }
+  .looking .slot, .telling .slot { width: 100%; }
+  .looking .label, .telling .label { left: 16px; } .looking .skip, .telling .skip { right: 16px; }
+  #why { font-size: 20px; margin: 0 0 4px; }
+  #app:not(.looking) #why, #app:has(#prompt:focus) #why { display: none; }
   #words { --head: 46px; padding: 0 16px; border-left: 0; border-top: 1px solid var(--rule); }
   .type { font-size: clamp(19px, 5.6vw, 26px); }
   #bar { min-height: 68px; padding: 8px 0 12px; }

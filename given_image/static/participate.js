@@ -128,7 +128,7 @@ function drawBar() {
   const ok = agreed();
   const say = (t) => `<p class="say">${t}</p>`;
   const html = {
-    looking: say("You see one image. You write once. You will not see what happens next until the chain has closed."),
+    looking: say("You write once. You will not see what happens next until the chain has closed."),
     telling: say(ok ? "Only your words reach the machine." : "Nothing is sent until you agree.") +
       `<button class="go" id="btn-make" type="button" aria-label="Make an image" title="Make an image (Enter)" aria-keyshortcuts="Enter" ${ok ? "" : "disabled"}>${ICON.make}</button>`,
     making: say(queued ? "Many images are being made right now. Yours is waiting its turn."
@@ -186,6 +186,16 @@ function arrive() {
   f.style.setProperty("--from", `${Math.round(top - f.getBoundingClientRect().bottom)}px`);
   if (!REDUCE) f.classList.add("arrive");
   followLine();
+}
+// A new image is alone on the page at first: 1.2 s to come down, then a while with nothing else.
+const ALONE_MS = 3600;
+let aloneTimer = 0;
+function endAlone() {
+  clearTimeout(aloneTimer);
+  if (!app.classList.contains("alone")) return;
+  app.classList.remove("alone");
+  // on a phone, or in a tall window, writing starts with a tap: focus takes the sentence away there (slide.css)
+  if (beat === "looking" && !matchMedia("(pointer: coarse), (max-aspect-ratio: 9/10)").matches) prompt.focus({ preventScroll: true });
 }
 // The chosen image goes down the line and out at the bottom.
 function slideOut() {
@@ -254,14 +264,20 @@ function render(next, { arrived = false } = {}) {
   clearTimeout(waitTimer);
   $("none").hidden = true; app.hidden = false;
   $("btn-skip").hidden = !data.can_skip;
+  const days = data.given.waited_days || 0;   // said only from one day on
+  $("waited").textContent = days ? `It has waited for ${days === 1 ? "a day" : `${days} days`}. ` : "";
   // used up while writing: say so where the words are (quiet, not an error); with images made, try again is off
   if (dayDone() && fresh) setStatus(DAY_DONE);
   else if ($("status").textContent === DAY_DONE) setStatus("");
   if (data.given.url !== givenUrl) {             // a new image is given (first load, skip, lease ran out)
     givenUrl = data.given.url;
     given.classList.remove("ready");
-    const comes = !(data.drafts || []).length && !data.making;   // given now, not found again after a reload
-    given.onload = () => { fitTo("gs", given); given.classList.add("ready"); if (comes) arrive(); };
+    // given now, not found again after a reload
+    const comes = !(data.drafts || []).length && !data.making && !(store.get(WORDS_KEY()) || "").trim();
+    clearTimeout(aloneTimer);
+    app.classList.toggle("alone", comes);
+    given.onload = () => { fitTo("gs", given); given.classList.add("ready"); if (comes) { arrive(); aloneTimer = setTimeout(endAlone, ALONE_MS); } };
+    given.onerror = endAlone;
     given.src = givenUrl;
     made.className = ""; made.removeAttribute("src"); chosen = null;
     $("tries").textContent = "";   // the old image's tries are not this one's
@@ -453,7 +469,7 @@ prompt.addEventListener("keydown", (e) => {
     return;
   }
   store.del(DONE_KEY);
-  load().then(() => { if (beat === "looking" && !matchMedia("(pointer: coarse)").matches) prompt.focus(); });
+  load();
 })();
 // keep the image held for this person while the page is open
 setInterval(() => { if (data && data.given && !busy && beat !== "making" && beat !== "done" && !document.hidden) api("/api/given").then((n) => { if (!n.given || n.given.url !== givenUrl || (n.drafts || []).length !== drafts().length) render(n); else data = n; }).catch(() => {}); }, 60_000);

@@ -9,7 +9,8 @@
 {#- Taking part (static/slide.css). Left (on a phone: above) the image you were given, which stays
     the whole time; a red line comes down to it from the top edge (where it came from is not shown); the image your words make appears below it, on the same left edge.
     Right (below) your words. The beats are classes on #app:
-      looking  an image is given, nothing written yet
+      looking  an image is given, nothing written yet. At first it is alone (.alone): it comes down, and
+               for a moment there is nothing else. Then why to write, and last the one refusal
       telling  there are words
       making   the words are locked and read, an image is being made (20-60 s)
       seeing   the made image is shown; tries as thumbnails; try again or pass it on
@@ -40,9 +41,10 @@
     <header>
       <a class="tag" href="/">Ekphrasis Slide</a>
     </header>
+    <p id="why">This image was passed to you. <span id="waited"></span>The next person will not see it. They will see what your words make of it.</p>
     <div id="box">
       <div id="ph" class="type" aria-hidden="true">Write what you see.</div>
-      <label class="visually-hidden" for="prompt">Describe the image you were given. You see one image. You write once. You will not see what happens next until the chain has closed.</label>
+      <label class="visually-hidden" for="prompt">Describe the image you were given. You write once. You will not see what happens next until the chain has closed.</label>
       <textarea id="prompt" class="type" maxlength="1000" spellcheck="false" autocomplete="off" enterkeyhint="send"></textarea>
       <div id="read" class="type" aria-hidden="true"></div>
     </div>
