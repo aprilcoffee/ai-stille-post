@@ -108,6 +108,8 @@ def world(tmp_path, monkeypatch, capsys):
         if not x.get("/api/given", **here).get_json()["given"]:
             break
         pass_on(x, f"closed words {i}")
+    st.clear_assignments()   # who only looked: their time runs out, and the chain they held closes
+    st.close_due()
     assert all(c["status"] == "closed" for c in st.all_chains())
 
     # a raw provider error, logged by kind only

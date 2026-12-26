@@ -604,6 +604,8 @@ def test_six_months(tmp_path, monkeypatch, capsys):
         if not x.get("/api/given").get_json()["given"]:
             break
         pass_on(x, f"lifecycle words {i}")
+    st.clear_assignments()   # who only looked: their time runs out, and the chain they held closes
+    st.close_due()
     assert all(ch["status"] == "closed" and ch["closed_by"] == "depth" for ch in st.all_chains())
 
     # a chain that is still open at the end

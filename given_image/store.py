@@ -351,8 +351,11 @@ class Store:
         return None
 
     def _close_if_due(self, db, chain: dict) -> bool:
-        """Close the chain (inside the caller's transaction) if it is due. A closed chain is public."""
+        """Close the chain (inside the caller's transaction) if it is due. A closed chain is public.
+        It waits for whoever holds an image from it, so nobody loses what they are writing."""
         why = self._due(chain)
+        if why and chain["id"] in {x["chain"] for x in self.assignments().values()}:
+            return False
         if why:
             chain.update(status="closed", closed_at=now(), closed_by=why, updated_at=now())
             self._write_chain(db, chain)
@@ -455,8 +458,8 @@ class Store:
                 return None
             candidates = []
             for chain in self.all_chains("open"):
-                if self._close_if_due(db, chain):
-                    continue
+                if self._close_if_due(db, chain) or self._due(chain):
+                    continue   # due but still held: it closes soon, nobody new is given an image from it
                 for leaf in self.leaves(chain):
                     if leaf.get("author") == pid or leaf["id"] in skipped or leaf.get("redact_image"):
                         continue   # a redacted image cannot be given: nobody may see it
@@ -519,15 +522,18 @@ class Store:
         return self._paused(len(self.assignments()))
 
     def touch(self, pid: str) -> dict | None:
-        """Extend the lease while the participant is working."""
+        """Extend the lease while the participant's page is open. Not once the chain is due: it waits
+        for them, but not for a page somebody left open."""
         with self.tx() as db:
             r = db.execute("SELECT * FROM assignments WHERE participant = ? AND expires > ?",
                            (pid, now())).fetchone()
             if not r:
                 return None
             x = self._assignment(r)
-            x["expires"] = now() + self.lease_seconds
-            self._put_assignment(db, pid, x)
+            chain = self.load_chain(x["chain"])
+            if not (chain and self._due(chain)):
+                x["expires"] = now() + self.lease_seconds
+                self._put_assignment(db, pid, x)
             return x
 
     def take_draft(self, pid: str) -> tuple[dict | None, str]:
