@@ -286,6 +286,40 @@ def test_busy_uses_up_nothing(monkeypatch):
     server.store.clear_assignments()
 
 
+def test_a_second_make_while_the_first_is_running_waits(monkeypatch):
+    """From another tab, or after a reload that gave up waiting: the words are written once all the same."""
+    import threading
+    server.store.clear_assignments()
+    server.store.create_chain("twice", SEED)
+    started, go = threading.Event(), threading.Event()
+
+    def slow(prompt, aspect):
+        started.set()
+        assert go.wait(10)
+        return SEED
+    monkeypatch.setitem(server.generator.GENERATORS, "fake", slow)
+    a, tab = client(), server.app.test_client()
+    with a.session_transaction() as s, tab.session_transaction() as s2:
+        s2.update(s)
+    a.get("/api/given")
+    t = threading.Thread(target=lambda: a.post("/api/generate", json={"prompt": "first words"}))
+    t.start()
+    assert started.wait(10)
+    answers = []
+    t2 = threading.Thread(target=lambda: answers.append(tab.post("/api/generate", json={"prompt": "other words"})))
+    t2.start()
+    t2.join(1)
+    go.set()
+    t.join(10), t2.join(10)
+    assert answers[0].status_code == 429 and answers[0].get_json()["limit"] == "busy"
+    d = tab.post("/api/generate", json={"prompt": "other words"}).get_json()   # its turn: from the first words
+    assert [x["prompt"] for x in d["drafts"]] == ["first words"] * 2 and d["drafts_left"] == server.store.max_drafts - 2
+    # passed on once only
+    did = d["drafts"][0]["id"]
+    assert [c.post("/api/submit", json={"draft_id": did}).status_code for c in (a, tab)] == [200, 409]
+    server.store.clear_assignments()
+
+
 def test_the_limit_leaves_threads_free():
     import runpy
     assert 0 < server.GENERATIONS_AT_ONCE < runpy.run_path(str(server.ROOT / "gunicorn.conf.py"))["threads"]

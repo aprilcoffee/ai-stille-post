@@ -77,7 +77,8 @@ MAX_PROMPT_CHARS = 1000
 GENERATIONS_AT_ONCE = int(os.environ.get("GENERATIONS_AT_ONCE", 5))
 BUSY_RETRY_SECONDS = 10
 _making = threading.BoundedSemaphore(GENERATIONS_AT_ONCE or 1000)
-_making_for: list[str] = []   # participants whose image is being made now (twice, if from two tabs)
+_making_for: set[tuple] = set()   # (participant, given step) whose image is being made now: one at a time
+_turn = threading.Lock()
 
 store = Store(
     DATA_DIR,
@@ -290,7 +291,7 @@ def given_payload(pid: str, x: dict | None) -> dict:
         # paused: no new image today, the rest is kept for the images already held
         out = {"given": None, "day_left": store.day_left(), "consent": consent_of(pid)}
         return {**out, "paused": "day"} if store.paused() else out
-    making = pid in _making_for   # read before the drafts: an image just finished is then never missed
+    making = (pid, x["node"]) in _making_for   # read before the drafts: an image just finished is then never missed
     drafts = store.drafts_for(pid, x)
     chain = store.load_chain(x["chain"]) or {}
     depth = (chain.get("nodes", {}).get(x["node"]) or {}).get("depth", 0)
@@ -482,19 +483,24 @@ def api_generate():
     x = store.given_for(pid)
     if not x:
         abort(409, "There is no image to describe right now.")
-    # You write once: after the first image, every other image for this given image is made from
-    # the same words (participate.js locks them too). The oldest draft holds them.
-    earlier = store.drafts_for(pid, x)
-    if earlier and earlier[-1].get("prompt"):
-        prompt = earlier[-1]["prompt"]
-    if not _making.acquire(blocking=False):   # before anything is counted: the words and the try are kept
+    mine = (pid, x["node"])
+    # their own first image still running (another tab, a reload) counts as busy: its words are not kept yet
+    with _turn:
+        turn = mine not in _making_for and _making.acquire(blocking=False)
+        if turn:
+            _making_for.add(mine)
+    if not turn:   # before anything is counted: the words and the try are kept
         return jsonify({"error": "Many images are being made right now. Please try again in a moment.",
                         "limit": "busy", "retry_after": BUSY_RETRY_SECONDS}), 429
-    _making_for.append(pid)
     try:
+        # You write once: after the first image, every other image for this given image is made from
+        # the same words (participate.js locks them too). The oldest draft holds them.
+        earlier = store.drafts_for(pid, x)
+        if earlier and earlier[-1].get("prompt"):
+            prompt = earlier[-1]["prompt"]
         refused = _make_image(pid, x, prompt, aspect)
     finally:
-        _making_for.remove(pid)
+        _making_for.discard(mine)
         _making.release()
     return refused or jsonify(given_payload(pid, store.assignments().get(pid)))
 
