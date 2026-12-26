@@ -253,6 +253,7 @@ function render(next, { arrived = false } = {}) {
   if (!data || !data.given || dayScreen) { showNone(dayScreen || dayDone() || (data && data.paused === "day")); return; }
   clearTimeout(waitTimer);
   $("none").hidden = true; app.hidden = false;
+  $("btn-skip").hidden = !data.can_skip;
   // used up while writing: say so where the words are (quiet, not an error); with images made, try again is off
   if (dayDone() && fresh) setStatus(DAY_DONE);
   else if ($("status").textContent === DAY_DONE) setStatus("");
@@ -416,12 +417,12 @@ async function another() {
   given.focus?.();
 }
 
-$("btn-skip").onclick = async () => {
+$("btn-skip").onclick = async () => {   // the one refusal: the words go only when another image has come
   if (busy) return;
-  busy = true;
-  store.del(WORDS_KEY());
-  try { render(await api("/api/skip", { method: "POST" })); announce("A different image is given to you."); }
-  catch (e) { setStatus(e.message, true); }
+  busy = true; setStatus("");
+  const words = WORDS_KEY();
+  try { const next = await api("/api/skip", { method: "POST" }); store.del(words); render(next); announce("Another image is given to you. This one stays."); }
+  catch (e) { setStatus(e.message, !(e.data && e.data.limit === "skip")); }   // nothing else to give, or refused already: not an error
   finally { busy = false; }
 };
 $("btn-retry").onclick = () => load();

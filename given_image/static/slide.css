@@ -60,10 +60,10 @@ html:has(body.take) { height: 100%; }
 .label { position: absolute; z-index: 3; left: 0; top: -20px; color: var(--grey); font: 700 11px/1 var(--ui); text-transform: uppercase; letter-spacing: .14em; }
 #ms .label { color: var(--red); display: none; }
 .seeing #ms .label { display: block; }
-.skip { position: absolute; z-index: 3; right: 0; top: -34px; width: 32px; height: 32px; display: grid; place-items: center; border: 0; cursor: pointer;
-  background: transparent; color: var(--grey); transition: color .15s; }
-.skip:hover { color: var(--red); }
-.skip svg.i { width: 20px; height: 20px; }
+/* the one refusal: plain words, gone once it has been used */
+.skip { position: absolute; z-index: 3; right: 0; top: -24px; border: 0; padding: 4px 0; background: transparent; cursor: pointer;
+  font: 500 13px/1 var(--ui); color: var(--grey); text-decoration: underline; text-underline-offset: 3px; transition: color .15s; }
+.skip:hover { color: var(--ink); }
 .making .skip, .seeing .skip, .passing .skip, .done .skip { display: none; }
 
 /* the made image fades in when it is ready, and out when another try replaces it */
