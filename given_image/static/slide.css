@@ -6,7 +6,9 @@
    the image made from your words, and after passing on it runs out past the bottom edge. Your
    words are never on it: they stay. In /chains it runs down through every image. Everything else is black on off-white paper,
    square, straight and still. The human words are typed. The machine's number is small and
-   grey, and only in closed chains: nobody chooses an image by it. Motion is a fade, only in answer to an action; none under reduced motion. */
+   grey, and only in closed chains: nobody chooses an image by it. The only
+   thing that travels is an image on the line: in from the top when it is given, out at the bottom when it is
+   passed on. None of it under reduced motion. */
 
 :root {
   --paper: #ECEAE5; --ink: #111; --red: #D7140C; --grey: #77746D; --rule: rgba(17,17,17,.16);
@@ -37,18 +39,24 @@ body.take { height: 100%; overflow: hidden; }
 html:has(body.take) { height: 100%; }
 #app { position: fixed; inset: 0 auto auto 0; width: 100vw; height: 100dvh; overflow: hidden; display: grid; grid-template-columns: 54fr 46fr; }
 
-#pic { position: relative; display: flex; flex-direction: column; gap: 28px; padding: 40px 16px 56px 32px; min-height: 0; }
+#pic { position: relative; overflow: hidden; display: flex; flex-direction: column; gap: 28px; padding: 40px 16px 56px 32px; min-height: 0; }
 .slot { position: relative; z-index: 1; min-height: 0; width: 72%; flex: 1 1 0; transition: flex-grow .8s var(--ease); }
 /* each print keeps its image's proportions: the whole given image is always seen, never cropped */
 .slot { container-type: size; display: flex; align-items: center; }
 .fit { position: relative; flex: none; width: min(100cqw, 100cqh * var(--ar, 1.3333)); height: min(100cqh, 100cqw / var(--ar, 1.3333)); }
 #gs .fit, #ms .fit { margin-right: auto; }   /* both prints on one left edge: straight, nothing staggered */
 #ms { flex-grow: 0; }
-.making #ms, .seeing #ms, .passing #ms { flex-grow: 1; }
+.making #ms, .seeing #ms, .passing #ms, .done #ms { flex-grow: 1; }   /* done: the place it left stays empty, the given image stays where it is */
+.looking .slot { transition: none; }   /* a new image arrives in a page already at rest */
+/* on the line: the given image comes down from above (--from), the chosen one goes down and out (--out); participate.js */
+#gs .fit:has(#given:not(.ready)), .done #ms .fit { visibility: hidden; }
+#gs .fit.arrive { animation: down 1.2s cubic-bezier(.2, .6, .2, 1) both; }
+@keyframes down { from { transform: translateY(var(--from)); } to { transform: none; } }
+#ms .fit.go { transform: translateY(var(--out)); transition: transform 1.2s cubic-bezier(.5, 0, .8, .5); }
+.passing #tries { display: none; }
 .making #ms .print::after { content: ""; position: absolute; left: 0; bottom: 0; height: 2px; width: 30%; background: var(--red); animation: scan 1.6s var(--ease) infinite; }
 @keyframes scan { from { transform: translateX(-100%); } to { transform: translateX(340%); } }
 #given, #made { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; display: block; }
-#given { opacity: 0; transition: opacity .4s; } #given.ready { opacity: 1; }
 .label { position: absolute; z-index: 3; left: 0; top: -20px; color: var(--grey); font: 700 11px/1 var(--ui); text-transform: uppercase; letter-spacing: .14em; }
 #ms .label { color: var(--red); display: none; }
 .seeing #ms .label { display: block; }
@@ -58,7 +66,7 @@ html:has(body.take) { height: 100%; }
 .skip svg.i { width: 20px; height: 20px; }
 .making .skip, .seeing .skip, .passing .skip, .done .skip { display: none; }
 
-/* the made image fades in when it is ready, and out when it is passed on or another try replaces it */
+/* the made image fades in when it is ready, and out when another try replaces it */
 #made { visibility: hidden; }
 #made.rest { visibility: visible; }
 #made.in { visibility: visible; animation: fade .6s var(--ease) both; }
@@ -136,7 +144,8 @@ html:has(body.take) { height: 100%; }
 /* a phone (or any tall screen): the images above, the words below */
 @media (max-aspect-ratio: 9/10) {
   #app { grid-template-columns: 1fr; grid-template-rows: var(--imgh, 44%) 1fr; transition: grid-template-rows .8s var(--ease); }
-  #app.making, #app.seeing, #app.passing { --imgh: 58%; }
+  #app.making, #app.seeing, #app.passing, #app.done { --imgh: 58%; }
+  #app.looking { transition: none; }
   #app:has(#prompt:focus) { --imgh: 40%; }   /* still enough of the image to describe it */
   #pic { padding: 30px 16px 22px; gap: 26px; }
   .slot { width: 78%; }

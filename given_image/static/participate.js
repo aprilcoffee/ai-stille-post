@@ -88,9 +88,9 @@ function drawLine() {
   chute.style.setProperty("--cy", `${Math.max(0, Math.round(end))}px`);
 }
 let lineUntil = 0;
-function followLine() {          // the prints move for .8s when a beat changes: keep the line on them
+function followLine() {          // the prints move for up to 1.2s: keep the line on them
   const first = !lineUntil || performance.now() > lineUntil;
-  lineUntil = performance.now() + 1000;
+  lineUntil = performance.now() + 1400;
   if (!first) return;
   const step = () => { drawLine(); if (performance.now() < lineUntil) requestAnimationFrame(step); else lineUntil = 0; };
   requestAnimationFrame(step);
@@ -179,7 +179,23 @@ function startReading(text) {
 }
 
 // ------------------------------------------------------------------ the made print, the tries
-function leave() {  // the shown image fades out (passed on, or making way for another try)
+// The given image comes down the line from above the page.
+function arrive() {
+  const f = $("gs").querySelector(".fit"), top = $("pic").getBoundingClientRect().top;
+  f.classList.remove("arrive");
+  f.style.setProperty("--from", `${Math.round(top - f.getBoundingClientRect().bottom)}px`);
+  if (!REDUCE) f.classList.add("arrive");
+  followLine();
+}
+// The chosen image goes down the line and out at the bottom.
+function slideOut() {
+  const f = $("ms").querySelector(".fit");
+  f.style.setProperty("--out", `${Math.round($("pic").getBoundingClientRect().bottom - f.getBoundingClientRect().top + 30)}px`);   // 30: its label
+  f.classList.add("go");
+  followLine();
+  return new Promise((res) => setTimeout(() => { made.className = ""; setBeat("done"); f.classList.remove("go"); res(); }, REDUCE ? 0 : 1200));
+}
+function leave() {  // the shown image fades out, making way for another try
   return new Promise((res) => {
     if (!made.classList.contains("in") && !made.classList.contains("rest")) { res(); return; }
     made.className = "rest"; void made.offsetWidth; made.className = "out";
@@ -243,7 +259,8 @@ function render(next, { arrived = false } = {}) {
   if (data.given.url !== givenUrl) {             // a new image is given (first load, skip, lease ran out)
     givenUrl = data.given.url;
     given.classList.remove("ready");
-    given.onload = () => { fitTo("gs", given); given.classList.add("ready"); };
+    const comes = !(data.drafts || []).length && !data.making;   // given now, not found again after a reload
+    given.onload = () => { fitTo("gs", given); given.classList.add("ready"); if (comes) arrive(); };
     given.src = givenUrl;
     made.className = ""; made.removeAttribute("src"); chosen = null;
     $("tries").textContent = "";   // the old image's tries are not this one's
@@ -376,11 +393,11 @@ async function passOn() {
   const d = draft(chosen);
   setBeat("passing");
   try {
-    await Promise.all([api("/api/submit", { json: { draft_id: chosen } }), leave()]);
+    await api("/api/submit", { json: { draft_id: chosen } });   // it goes only once it has been taken
     store.set(DONE_KEY, { given: givenUrl, words: lockedWords(), at: Date.now() });
     store.del(WORDS_KEY()); store.del(`es_shown_${givenUrl}`);
+    await slideOut();
     busy = false;
-    setBeat("done");
     announce("Passed on. Someone you will not meet will be given your image, not your words.");
     setTimeout(() => { const b = $("btn-another"); if (b) b.focus({ preventScroll: true }); }, 60);
   } catch (e) {
@@ -392,6 +409,7 @@ async function passOn() {
 async function another() {
   store.del(DONE_KEY);
   givenUrl = null; data = null; chosen = null;
+  given.classList.remove("ready");
   made.className = ""; made.removeAttribute("src");
   $("tries").textContent = "";
   await load();
