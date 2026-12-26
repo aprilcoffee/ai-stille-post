@@ -417,7 +417,12 @@ def _jpeg(cid: str, nid: str, src: Path, w: int) -> Path:
         img = img.resize((w, max(1, round(img.height * w / img.width))), Image.LANCZOS)
     tmp = out.with_name(f"{out.stem}.{secrets.token_hex(4)}.tmp")
     img.save(tmp, "JPEG", quality=82, optimize=True, progressive=True)
-    os.replace(tmp, out)
+    try:
+        os.replace(tmp, out)
+    except PermissionError:   # Windows: another request made the same copy first and is sending it
+        tmp.unlink()
+        if not out.exists():
+            raise
     return out
 
 

@@ -320,6 +320,19 @@ def test_a_second_make_while_the_first_is_running_waits(monkeypatch):
     server.store.clear_assignments()
 
 
+def test_a_copy_being_sent_is_used_not_replaced(tmp_path, monkeypatch):
+    src = tmp_path / "a.png"
+    src.write_bytes(SEED)
+    monkeypatch.setattr(server, "DATA_DIR", tmp_path)
+
+    def held(tmp, out):   # what Windows does while the first copy is being sent
+        out.write_bytes(b"the first copy")
+        raise PermissionError(5, "Access is denied")
+    monkeypatch.setattr(server.os, "replace", held)
+    out = server._jpeg("c", "n", src, 160)
+    assert out.read_bytes() == b"the first copy" and [p.name for p in out.parent.iterdir()] == [out.name]
+
+
 def test_the_limit_leaves_threads_free():
     import runpy
     assert 0 < server.GENERATIONS_AT_ONCE < runpy.run_path(str(server.ROOT / "gunicorn.conf.py"))["threads"]
