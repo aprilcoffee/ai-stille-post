@@ -473,7 +473,7 @@ def test_archive_phase():
 def test_every_width_the_pages_ask_for_is_a_jpeg():
     # any other width is answered with the full PNG: slow, and the static copy has no such file
     import re
-    js = "".join((server.ROOT / "static" / f).read_text(encoding="utf-8") for f in ("chains.js", "screen.js"))
+    js = "".join((server.ROOT / "static" / f).read_text(encoding="utf-8") for f in ("chains.js", "chains-chutes.js", "chains-map.js", "screen.js"))
     asked = {int(w) for w in re.findall(r"\bw\s*=\s*(\d+)|thumbUrl\([^()]*,\s*(\d+)\)", js) for w in w if w}
     assert asked and asked <= set(server.JPEG_WIDTHS), asked - set(server.JPEG_WIDTHS)
 
