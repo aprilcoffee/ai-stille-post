@@ -78,10 +78,11 @@ MAX_PROMPT_CHARS = 1000
 # threads in gunicorn.conf.py, or the other pages wait too. 0: no limit.
 GENERATIONS_AT_ONCE = int(os.environ.get("GENERATIONS_AT_ONCE", 5))
 BUSY_RETRY_SECONDS = 10
-# After an image has gone on, its maker may see it this long; then it is closed to them like the rest of
-# an open chain. That it has gone is said for longer, so a page left open is not given a new image.
-LOOK_SECONDS = 2 * 60
+# After an image has gone on, its maker may see it this long (they let it go when they choose, and a phone
+# may reload the tab meanwhile); then it is closed to them like the rest of an open chain. That it has
+# gone is said as long, so a page left open is not given a new image.
 GONE_SECONDS = 15 * 60
+LOOK_SECONDS = GONE_SECONDS
 _making = threading.BoundedSemaphore(GENERATIONS_AT_ONCE or 1000)
 _making_for: set[tuple] = set()   # (participant, given step) whose image is being made now: one at a time
 _turn = threading.Lock()
