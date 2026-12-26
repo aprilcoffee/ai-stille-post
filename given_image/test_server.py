@@ -30,7 +30,8 @@ def pass_on(c, words):
     r = c.post("/api/generate", json={"prompt": words})
     assert r.status_code == 200, r.get_json()
     did = r.get_json()["drafts"][0]["id"]
-    assert c.post("/api/submit", json={"draft_id": did}).status_code == 200
+    r = c.post("/api/submit", json={"draft_id": did})
+    assert r.status_code == 200 and r.get_json() == {"ok": True}   # not how deep, not which chain
 
 
 def leaks(d):
@@ -64,7 +65,9 @@ def test_open_chain_is_shape_only_then_whole_when_closed():
     # the participant still sees the image they passed on (the hand-over)
     assert p1.get(f"/img/{cid}/{seed}.png").status_code == 200
     # the next participant sees what they are given, nothing before it
-    assert p2.get("/api/given").get_json()["given"]["url"] == f"/img/{cid}/{step1}.png"
+    given = p2.get("/api/given").get_json()["given"]
+    assert given["url"] == f"/img/{cid}/{step1}.png"
+    assert set(given) == {"url", "expires_in"}   # not its depth: how much came before stays unknown
     assert p2.get(f"/img/{cid}/{step1}.png").status_code == 200
     assert p2.get(f"/img/{cid}/{seed}.png").status_code == 404
     # admin sees everything

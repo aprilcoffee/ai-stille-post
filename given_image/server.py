@@ -293,11 +293,9 @@ def given_payload(pid: str, x: dict | None) -> dict:
         return {**out, "paused": "day"} if store.paused() else out
     making = (pid, x["node"]) in _making_for   # read before the drafts: an image just finished is then never missed
     drafts = store.drafts_for(pid, x)
-    chain = store.load_chain(x["chain"]) or {}
-    depth = (chain.get("nodes", {}).get(x["node"]) or {}).get("depth", 0)
     return {
+        # not its depth: that would tell how much came before
         "given": {"url": node_url(x["chain"], x["node"]),
-                  "depth": depth,
                   "expires_in": round(x["expires"] - now())},
         "drafts": [{"id": d["id"], "prompt": d["prompt"],
                     "aspect_ratio": d.get("aspect_ratio"),
@@ -559,7 +557,7 @@ def api_submit():
         abort(409, str(e))
     print(f"[submit] chain={chain['id']} depth={node['depth']} node={node['id']} chars={len(node['prompt'] or '')}")   # never the words
     threading.Thread(target=embed_pending, daemon=True).start()   # its place on the map
-    return jsonify({"ok": True, "depth": node["depth"], "chain": chain["title"]})
+    return jsonify({"ok": True})
 
 
 # ------------------------------------------------------------- archive API
