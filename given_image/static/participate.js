@@ -1,14 +1,14 @@
 // Taking part (templates/participate.html, static/slide.css).
 //
 // The server holds everything that matters: the image given to this person (a lease), and the
-// images made for it (drafts, newest first in /api/given). The page keeps only what must survive
-// a reload and is not on the server yet: the words being written, that an image is being made,
-// and the "done" hand-over for a while after passing on.
+// images made for it (drafts, newest first in /api/given), and whether one is being made now
+// (making). The page keeps only what must survive a reload and is not on the server yet: the words
+// being written, and the "done" hand-over for a while after passing on.
 //
 // You write once. After the first image the words are locked, here and on the server
 // (server.py /api/generate uses the words of the first image), and "try again" makes another
-// image from the same words. Every image made stays a thumbnail with its number; the one
-// chosen is the one passed on.
+// image from the same words. Every image made stays a thumbnail; the one chosen is
+// the one passed on. The machine's score is not shown here: the choice is made by looking.
 
 const $ = (id) => document.getElementById(id);
 const app = $("app"), given = $("given"), made = $("made"), prompt = $("prompt"), read = $("read");
@@ -19,6 +19,7 @@ let data = null;        // the last /api/given payload
 let chosen = null;      // id of the draft shown and to be passed on
 let beat = "looking";
 let busy = false;       // a request is out
+let queued = false;     // too many images are being made: this one waits its turn (429, limit "busy")
 let givenUrl = null;
 
 const ICON = {
@@ -31,8 +32,6 @@ const DAY_DONE = "Today's images have all been made. Come back tomorrow.";   // 
 
 // ------------------------------------------------------------------ what survives a reload
 const WORDS_KEY = () => (givenUrl ? `es_words_${givenUrl}` : null);
-const MAKING_KEY = "es_making";        // {url, n, at}: an image was asked for; n drafts existed then
-const MAKING_KEEP_MS = 3 * 60 * 1000;  // longer than any generation
 const DONE_KEY = "es_done";            // {given, words, made, at}
 const DONE_KEEP_MS = 15 * 60 * 1000;
 const store = {
@@ -41,17 +40,14 @@ const store = {
   del(k) { try { sessionStorage.removeItem(k); } catch { /* private mode */ } },
 };
 
+const WAIT_MS = 3 * 60 * 1000;   // the longest wait for a turn, or for an image after a reload
+
 // ------------------------------------------------------------------ small things
 function announce(msg) { const a = $("announce"); a.textContent = ""; setTimeout(() => { a.textContent = msg; }, 50); }
 function setStatus(msg, error = false) { const s = $("status"); s.textContent = msg || ""; s.classList.toggle("error", !!error && !!msg); }
 const drafts = () => (data && data.drafts ? data.drafts.slice().reverse() : []);   // oldest first
 const draft = (id) => drafts().find((d) => d.id === id);
 const lockedWords = () => { const d = drafts(); return d.length ? d[0].prompt || "" : null; };
-function scoreOf(d) {
-  if (!d || !d.scores || d.scores.fake || !data || data.scorer === "fake") return null;
-  const s = d.scores.similarity;
-  return typeof s === "number" ? s : null;
-}
 function aspectForGiven() {
   const ratios = (data && data.aspect_ratios) || ["1:1"];
   if (!given.naturalWidth) return ratios.includes("4:3") ? "4:3" : ratios[0];
@@ -92,9 +88,9 @@ function drawLine() {
   chute.style.setProperty("--cy", `${Math.max(0, Math.round(end))}px`);
 }
 let lineUntil = 0;
-function followLine() {          // the prints move for .8s when a beat changes: keep the line on them
+function followLine() {          // the prints move for up to 1.2s: keep the line on them
   const first = !lineUntil || performance.now() > lineUntil;
-  lineUntil = performance.now() + 1000;
+  lineUntil = performance.now() + 1400;
   if (!first) return;
   const step = () => { drawLine(); if (performance.now() < lineUntil) requestAnimationFrame(step); else lineUntil = 0; };
   requestAnimationFrame(step);
@@ -107,7 +103,7 @@ $("pic").addEventListener("transitionend", followLine);
 // no consent field means the server does not ask, and the row stays hidden.
 const agreed = () => !(data && data.consent && !data.consent.agreed);
 function drawConsent() {
-  const box = $("consent"), ask = !agreed() && ["looking", "telling", "seeing"].includes(beat);
+  const box = $("consent"), ask = !agreed() && ["telling", "seeing"].includes(beat);   // not before there are words
   box.hidden = !ask;
   if (ask) $("agree").checked = false;
 }
@@ -132,10 +128,11 @@ function drawBar() {
   const ok = agreed();
   const say = (t) => `<p class="say">${t}</p>`;
   const html = {
-    looking: say("You see one image. You write once. You will not see what happens next."),
+    looking: say("You see one image. You write once. You will not see what happens next until the chain has closed."),
     telling: say(ok ? "Only your words reach the machine." : "Nothing is sent until you agree.") +
       `<button class="go" id="btn-make" type="button" aria-label="Make an image" title="Make an image (Enter)" aria-keyshortcuts="Enter" ${ok ? "" : "disabled"}>${ICON.make}</button>`,
-    making: say("An image is being made from your words alone. It can take up to a minute."),
+    making: say(queued ? "Many images are being made right now. Yours is waiting its turn."
+      : "An image is being made from your words alone. It can take up to a minute."),
     seeing: say(drafts().length > 1 ? "Choose the image to pass on."
       : left && !dayDone() ? "Pass it on, or make another from the same words." : "Pass it on.") +
       `<button class="alt" id="btn-again" type="button" aria-label="Try again: another image from the same words, ${left} left" title="Try again: same words, another image" ${left && !dayDone() && ok ? "" : "disabled"}>${ICON.again}<span class="n" aria-hidden="true">${left}</span></button>` +
@@ -181,8 +178,24 @@ function startReading(text) {
   cancelAnimationFrame(raf); raf = requestAnimationFrame(reading);
 }
 
-// ------------------------------------------------------------------ the made print, the tries, the stamp
-function leave() {  // the shown image fades out (passed on, or making way for another try)
+// ------------------------------------------------------------------ the made print, the tries
+// The given image comes down the line from above the page.
+function arrive() {
+  const f = $("gs").querySelector(".fit"), top = $("pic").getBoundingClientRect().top;
+  f.classList.remove("arrive");
+  f.style.setProperty("--from", `${Math.round(top - f.getBoundingClientRect().bottom)}px`);
+  if (!REDUCE) f.classList.add("arrive");
+  followLine();
+}
+// The chosen image goes down the line and out at the bottom.
+function slideOut() {
+  const f = $("ms").querySelector(".fit");
+  f.style.setProperty("--out", `${Math.round($("pic").getBoundingClientRect().bottom - f.getBoundingClientRect().top + 30)}px`);   // 30: its label
+  f.classList.add("go");
+  followLine();
+  return new Promise((res) => setTimeout(() => { made.className = ""; setBeat("done"); f.classList.remove("go"); res(); }, REDUCE ? 0 : 1200));
+}
+function leave() {  // the shown image fades out, making way for another try
   return new Promise((res) => {
     if (!made.classList.contains("in") && !made.classList.contains("rest")) { res(); return; }
     made.className = "rest"; void made.offsetWidth; made.className = "out";
@@ -198,7 +211,7 @@ function showDraft(id, { animate = false, fresh = false } = {}) {
   const d = draft(id);
   if (!d) return;
   chosen = id;
-  const go = () => { landing(animate); drawTries(fresh); stamp(d, animate); };
+  const go = () => { landing(animate); drawTries(fresh); };
   if (made.getAttribute("src") === d.url && made.complete) go();
   else { made.onload = () => { made.onload = null; fitTo("ms", made); go(); }; made.src = d.url; }
 }
@@ -207,30 +220,17 @@ function drawTries(fresh) {
   t.textContent = "";
   if (all.length < 2) return;
   all.forEach((d, i) => {
-    const s = scoreOf(d);
     const b = document.createElement("button");
     b.type = "button";
     b.dataset.id = d.id;
     b.setAttribute("aria-pressed", String(d.id === chosen));
-    b.setAttribute("aria-label", `Image ${i + 1} of ${all.length}${s != null ? `, ${s.toFixed(2)} like the given image` : ""}${d.id === chosen ? ", chosen" : ""}`);
+    b.setAttribute("aria-label", `Image ${i + 1} of ${all.length}${d.id === chosen ? ", chosen" : ""}`);
     if (fresh && i === all.length - 1) b.classList.add("new");
     const img = document.createElement("img"); img.src = d.url; img.alt = "";
-    b.append(img, s != null ? s.toFixed(2) : "");
+    b.append(img);
     b.onclick = () => { if (busy || d.id === chosen) return; showDraft(d.id, { animate: true }); keepShown(); };
     t.append(b);
   });
-}
-function stamp(d, animate) {
-  const st = $("score"), s = scoreOf(d);
-  st.hidden = s == null;
-  if (s == null) return;
-  $("score-value").textContent = s.toFixed(2);
-  const m = st.querySelector(".meter i");
-  m.style.transition = "none"; st.style.setProperty("--s", 0); void m.offsetWidth; m.style.transition = "";
-  if (animate && !REDUCE) {
-    st.style.transition = "none"; st.style.setProperty("--st", 1.6); st.style.setProperty("--so", 0); void st.offsetWidth; st.style.transition = "";
-    setTimeout(() => { st.style.setProperty("--st", 1); st.style.setProperty("--so", 1); st.style.setProperty("--s", s); }, 850);
-  } else { st.style.setProperty("--st", 1); st.style.setProperty("--so", 1); st.style.setProperty("--s", s); }
 }
 function keepShown() { if (givenUrl && chosen) store.set(`es_shown_${givenUrl}`, chosen); }
 
@@ -248,32 +248,31 @@ function render(next, { arrived = false } = {}) {
   data = next;
   const fresh = !data || !data.given || !(data.drafts || []).length;
   // the day's images are used up and nothing is made or written yet: say so before anyone writes
-  const dayScreen = dayDone() && fresh && !store.get(MAKING_KEY) && !prompt.value.trim() &&
+  const dayScreen = dayDone() && fresh && !(data && data.making) && !prompt.value.trim() &&
     !(data && data.given && (store.get(`es_words_${data.given.url}`) || "").trim());
   if (!data || !data.given || dayScreen) { showNone(dayScreen || dayDone() || (data && data.paused === "day")); return; }
   clearTimeout(waitTimer);
   $("none").hidden = true; app.hidden = false;
+  $("btn-skip").hidden = !data.can_skip;
   // used up while writing: say so where the words are (quiet, not an error); with images made, try again is off
   if (dayDone() && fresh) setStatus(DAY_DONE);
   else if ($("status").textContent === DAY_DONE) setStatus("");
   if (data.given.url !== givenUrl) {             // a new image is given (first load, skip, lease ran out)
     givenUrl = data.given.url;
     given.classList.remove("ready");
-    given.onload = () => { fitTo("gs", given); given.classList.add("ready"); };
+    const comes = !(data.drafts || []).length && !data.making;   // given now, not found again after a reload
+    given.onload = () => { fitTo("gs", given); given.classList.add("ready"); if (comes) arrive(); };
     given.src = givenUrl;
     made.className = ""; made.removeAttribute("src"); chosen = null;
-    $("tries").textContent = ""; $("score").hidden = true;   // the old image's tries are not this one's
+    $("tries").textContent = "";   // the old image's tries are not this one's
     prompt.value = "";
   }
   const all = drafts();
-  const making = store.get(MAKING_KEY);
-  const stillMaking = making && making.url === givenUrl && Date.now() - making.at < MAKING_KEEP_MS && all.length <= making.n;
-  if (making && !stillMaking) store.del(MAKING_KEY);
   if (all.length) {
     const words = lockedWords();
     buildRead(words); tokens.forEach((t) => t.classList.add("r"));
     if (prompt.value !== words) prompt.value = words;
-    if (stillMaking) { setBeat("making"); startReading(words); poll(); return; }
+    if (data.making) { setBeat("making"); startReading(words); poll(); return; }
     const kept = store.get(`es_shown_${givenUrl}`);
     const id = arrived ? data.drafts[0].id : (draft(chosen) ? chosen : draft(kept) ? kept : data.drafts[0].id);
     setBeat("seeing");
@@ -282,7 +281,7 @@ function render(next, { arrived = false } = {}) {
     keepShown();
     return;
   }
-  if (stillMaking) {
+  if (data.making) {
     const w = (store.get(WORDS_KEY()) || "").trim();
     if (w) { prompt.value = w; setBeat("making"); startReading(w); poll(); return; }
   }
@@ -298,17 +297,22 @@ async function load(path = "/api/given", opts) {
 
 // after a reload while an image was being made: ask until it is there
 let pollTimer = 0;
-function poll() {
+function poll(until = Date.now() + WAIT_MS) {
   clearTimeout(pollTimer);
   pollTimer = setTimeout(async () => {
     if (beat !== "making" || busy) return;
     try {
       const next = await api("/api/given");
-      const m = store.get(MAKING_KEY);
-      if (next.drafts && m && next.drafts.length > m.n) { store.del(MAKING_KEY); render(next, { arrived: true }); announce("The image made from your words is here."); return; }
-      if (!m) { render(next); return; }
+      const arrived = (next.drafts || []).length > drafts().length;
+      if (arrived || !next.making || Date.now() > until) {
+        const late = !arrived && next.making;
+        render({ ...next, making: false }, { arrived });
+        if (arrived) announce("The image made from your words is here.");
+        else if (late) setStatus("This image is taking too long. Your words are kept here.");
+        return;
+      }
     } catch { /* keep asking */ }
-    poll();
+    poll(until);
   }, 3000);
 }
 
@@ -334,7 +338,26 @@ async function recover(e, stay) {
     return;
   }
   stay();
+  if (e.data && e.data.limit === "busy") { setStatus("It is still busy. Your words are kept here."); return; }
   setStatus(e.message, !(e.data && e.data.limit === "day"));   // the day's end is not an error
+}
+
+// Ask for one image. If too many are being made, ask again until it is this one's turn: the page stays
+// as it is while an image is made, only the sentence says it waits. A turn is refused at once, so an
+// answer that takes longer than a moment means the image is being made.
+const setQueued = (q) => { if (q !== queued) { queued = q; if (beat === "making") drawBar(); } };
+async function generate(body) {
+  const until = Date.now() + WAIT_MS;
+  for (;;) {
+    const taken = setTimeout(() => setQueued(false), 1500);
+    try { return await api("/api/generate", { json: body }); }
+    catch (e) {
+      if (!(e.data && e.data.limit === "busy") || Date.now() > until) throw e;
+      clearTimeout(taken);
+      setQueued(true);
+      await new Promise((r) => setTimeout(r, (e.data.retry_after || 10) * 1000));
+    } finally { clearTimeout(taken); }
+  }
 }
 
 async function make() {
@@ -344,7 +367,6 @@ async function make() {
   busy = true; setStatus("");
   const n = drafts().length;
   store.set(WORDS_KEY(), words);
-  store.set(MAKING_KEY, { url: givenUrl, n, at: Date.now() });
   if (n) await leave(); else made.className = "";
   prompt.blur();
   setBeat("making");
@@ -353,15 +375,13 @@ async function make() {
   try {
     const aspect = aspectForGiven(), [aw, ah] = aspect.split(":").map(Number);
     if (aw && ah) $("ms").style.setProperty("--ar", (aw / ah).toFixed(4));
-    const next = await api("/api/generate", { json: { prompt: words, aspect_ratio: aspect } });
-    store.del(MAKING_KEY);
-    busy = false;
+    const next = await generate({ prompt: words, aspect_ratio: aspect });
+    busy = queued = false;
     render(next, { arrived: true });
     announce("The image made from your words is here. Try again, or pass it on.");
     setTimeout(() => { const p = $("btn-pass"); if (p) p.focus({ preventScroll: true }); }, 60);
   } catch (e) {
-    store.del(MAKING_KEY);
-    busy = false;
+    busy = queued = false;
     cancelAnimationFrame(raf);
     await recover(e, () => { if (n) { setBeat("seeing"); showDraft(chosen, { animate: false }); } else setBeat("telling"); });
   }
@@ -374,11 +394,11 @@ async function passOn() {
   const d = draft(chosen);
   setBeat("passing");
   try {
-    await Promise.all([api("/api/submit", { json: { draft_id: chosen } }), leave()]);
+    await api("/api/submit", { json: { draft_id: chosen } });   // it goes only once it has been taken
     store.set(DONE_KEY, { given: givenUrl, words: lockedWords(), at: Date.now() });
     store.del(WORDS_KEY()); store.del(`es_shown_${givenUrl}`);
+    await slideOut();
     busy = false;
-    setBeat("done");
     announce("Passed on. Someone you will not meet will be given your image, not your words.");
     setTimeout(() => { const b = $("btn-another"); if (b) b.focus({ preventScroll: true }); }, 60);
   } catch (e) {
@@ -390,18 +410,19 @@ async function passOn() {
 async function another() {
   store.del(DONE_KEY);
   givenUrl = null; data = null; chosen = null;
+  given.classList.remove("ready");
   made.className = ""; made.removeAttribute("src");
-  $("tries").textContent = ""; $("score").hidden = true;
+  $("tries").textContent = "";
   await load();
   given.focus?.();
 }
 
-$("btn-skip").onclick = async () => {
+$("btn-skip").onclick = async () => {   // the one refusal: the words go only when another image has come
   if (busy) return;
-  busy = true;
-  store.del(WORDS_KEY());
-  try { render(await api("/api/skip", { method: "POST" })); announce("A different image is given to you."); }
-  catch (e) { setStatus(e.message, true); }
+  busy = true; setStatus("");
+  const words = WORDS_KEY();
+  try { const next = await api("/api/skip", { method: "POST" }); store.del(words); render(next); announce("Another image is given to you. This one stays."); }
+  catch (e) { setStatus(e.message, !(e.data && e.data.limit === "skip")); }   // nothing else to give, or refused already: not an error
   finally { busy = false; }
 };
 $("btn-retry").onclick = () => load();

@@ -1,7 +1,7 @@
 /* Ekphrasis Slide: the installation (/screen). The slide language on a dark ground for projection:
    a deep warm grey of the paper's family, the human words typed (Courier Prime) in paper colour,
    one red line, one small grey line in a corner (Archivo Narrow). screen.js places everything and
-   moves #track; the only motion is the view travelling along the line. */
+   moves #track; the only motion is the view travelling along the line. An image comes out of the dark as the view sets off to it. */
 :root {
   --ground: #1b1a18; --paper: #ECEAE5; --red: #D7140C; --grey: #8c8a84;
   --type: "Courier Prime", "Courier New", monospace;
@@ -16,7 +16,8 @@ html:has(body.screen), body.screen { background: var(--ground); color: var(--pap
 #track.away { opacity: 0; }
 
 #track .seg { position: absolute; background: var(--red); }
-#track .pic { position: absolute; display: flex; align-items: center; }
+#track .pic { position: absolute; display: flex; align-items: center; transition: opacity .8s var(--curve); }
+#track .pic.unseen { opacity: 0; }   /* the view has not set off to it yet (screen.js) */
 #track .pic img { display: block; max-width: 100%; max-height: 100%; }
 #track .hush { position: absolute; width: 18px; height: 18px; border: 2px solid var(--grey); }   /* a private seed: not shown */
 #track .words { position: absolute; display: flex; align-items: center; padding: 2vh 0; }
@@ -31,5 +32,5 @@ html:has(body.screen), body.screen { background: var(--ground); color: var(--pap
 .screen-where b { font-weight: 700; color: var(--paper); }
 
 @media (prefers-reduced-motion: reduce) {
-  #track, #track.cut { transition: none; }
+  #track, #track.cut, #track .pic { transition: none; }
 }

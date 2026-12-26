@@ -72,14 +72,16 @@
         (page.lens ? `; ${inIt} of ${d.items.length} in this reading` : "") +
         (d.private_seed ? ". The first image is private: the chain starts with words about it." : "");
       // in a reading, each run of steps not in it is folded into one line that opens it
+      const steps = new Map(d.items.map((s) => [s.id, s])), walked = new Set(d.items.map((s) => s.parent));
+      const row = (s) => rowHtml(s, steps, walked);
       let html = "", run = [];
       const flush = () => {
         if (!run.length) return;
         html += `<li class="r-more"><button type="button">${run.length} more ${run.length === 1 ? "step" : "steps"}, not in this reading</button></li>` +
-          run.map((s) => rowHtml(s).replace('class="r-step', 'hidden class="r-out r-step')).join("");
+          run.map((s) => row(s).replace('class="r-step', 'hidden class="r-out r-step')).join("");
         run = [];
       };
-      for (const s of d.items) { if (inLens(cid, s.id)) { flush(); html += rowHtml(s); } else run.push(s); }
+      for (const s of d.items) { if (inLens(cid, s.id)) { flush(); html += row(s); } else run.push(s); }
       flush();
       stepsEl.innerHTML = html;
       say(`${d.title}, ${d.steps} steps.`);
@@ -88,13 +90,18 @@
       $("read-meta").textContent = "This chain could not be read.";
     }
   }
-  function rowHtml(s) {
+  // one step: the words, then the image they made, below the image they describe (the step above).
+  // A branch starts elsewhere in the list, so the image its words describe is shown again, small.
+  // steps: id -> step; walked: the ids that have a step after them (the line ends at the others)
+  function rowHtml(s, steps, walked) {
+    const from = s.branch && steps.get(s.parent), ratio = (x) => `style="aspect-ratio:${x.w || 4} / ${x.h || 3}"`;
+    const again = from ? `<div class="r-again">${from.url ? `<img src="${esc(asset(`${from.url}?w=320`))}" alt="" loading="lazy" ${ratio(from)}>` : ""}<span>Step ${from.depth} again: someone else wrote this about it.</span></div>` : "";
+    const words = s.prompt ? esc(s.prompt) : gone(s, "text") ? `<span class="r-gone">Words taken down.</span>` : s.depth ? "" : `<span class="r-seed">The first image.</span>`;
     const score = s.score != null ? `<span class="r-score" title="How alike the machine finds this image and the one it was made from">${s.score.toFixed(2)}</span>` : "";
-    return `<li class="r-step${s.branch ? " branch" : ""}" data-nid="${esc(s.id)}">` +
-      `<span class="r-n">${s.depth}${s.branch ? `<small>branch</small>` : ""}</span>` +
-      `<p class="r-words">${s.prompt ? esc(s.prompt) : gone(s, "text") ? `<span class="r-gone">Words taken down.</span>` : `<span class="r-seed">The first image.</span>`}</p>` +
-      (s.url ? `<button class="r-img" type="button" aria-label="Show step ${s.depth} on the map"><img src="${esc(asset(`${s.url}?w=320`))}" alt="" loading="lazy" style="aspect-ratio:${s.w || 4} / ${s.h || 3}">${score}</button>`
-        : `<span class="r-img gone" style="aspect-ratio:${s.w || 4} / ${s.h || 3}">${gone(s, "image") ? "Image taken down." : ""}</span>`) +
+    return `<li class="r-step${s.branch ? " branch" : ""}${walked.has(s.id) ? "" : " end"}" data-nid="${esc(s.id)}">` + again +
+      `<p class="r-words">${words}</p><span class="r-n">${s.depth}</span>` +
+      (s.url ? `<button class="r-img" type="button" aria-label="Show step ${s.depth} on the map"><img src="${esc(asset(`${s.url}?w=960`))}" alt="" loading="lazy" ${ratio(s)}></button>`
+        : `<span class="r-img gone" ${ratio(s)}>${gone(s, "image") ? "Image taken down." : ""}</span>`) + score +
       `</li>`;
   }
   function markFocus(nid, scroll) {
@@ -102,7 +109,7 @@
     if (page.reading) page.reading.focus = nid;
     for (const li of stepsEl.querySelectorAll(".r-step.on")) li.classList.remove("on");
     const li = stepsEl.querySelector(`.r-step[data-nid="${CSS.escape(nid)}"]`);
-    if (li) { li.classList.add("on"); if (scroll) li.scrollIntoView({ block: "nearest", behavior: REDUCE ? "auto" : "smooth" }); }
+    if (li) { li.classList.add("on"); if (scroll) li.querySelector(".r-img").scrollIntoView({ block: "center", behavior: REDUCE ? "auto" : "smooth" }); }
     place();
   }
   function close() {
@@ -236,7 +243,7 @@
     let data;
     try { data = await api("/api/archive"); }
     catch { $("field-key").textContent = "The chains could not be loaded."; return; }
-    page.chains = data.chains.slice().sort((a, b) => a.created_at - b.created_at);   // open ends say being_described themselves
+    page.chains = data.chains.slice().sort((a, b) => !!b.shape - !!a.shape || a.created_at - b.created_at);   // open chains first; open ends say being_described themselves
     if (!page.chains.length) { $("field-key").textContent = "No chain has started yet."; return; }
     try { readings = (await api("/api/readings")).readings || []; } catch { readings = []; }
     let rid = params.get("reading");

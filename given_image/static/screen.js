@@ -11,6 +11,7 @@
 //   then for every step, depth first: the words, with the image they describe above them, held for
 //   their reading time; then the image those words made, held (?seconds)
 //   at the end of a branch, the view travels back up to the fork and down the next branch.
+// An image is dark until the view sets off to it: while its words are read, nobody sees yet what they made.
 // Every move goes from rest to rest along the line (one curve, --move in screen.css). Between chains
 // the track goes dark and the next chain is put in place. Newly closed chains are played first.
 // Every image is loaded and decoded before the view travels to it.
@@ -74,15 +75,16 @@ function build(chain) {
   const u = units(), L = lanes(chain.nodes);
   track.textContent = "";
   const X = (n) => L.at.get(n.id) * u.lane, imgY = (n) => n.depth * u.step + u.wordsH, wordsY = (n) => n.depth * u.step;
-  const byId = new Map(chain.nodes.map((n) => [n.id, n]));
+  const byId = new Map(chain.nodes.map((n) => [n.id, n])), pics = new Map();
   for (const n of chain.nodes) {
     const p = byId.get(n.parent);
     if (p) {   // the line: from the middle of the parent image down to the middle of this one
       if (X(p) !== X(n)) track.append(put("seg", `left:${X(p) + u.lineX}px;top:${imgY(p) + u.imgH / 2}px;width:${X(n) - X(p) + 2}px;height:2px`));
       track.append(put("seg", `left:${X(n) + u.lineX}px;top:${imgY(p) + u.imgH / 2}px;width:2px;height:${u.step}px`));
     }
-    if (n.url) track.append(put("pic", `left:${X(n)}px;top:${imgY(n)}px;width:${u.imgW}px;height:${u.imgH}px`, `<img alt="" src="${esc(asset(n.url))}">`));
-    else if (gone(n, "image")) track.append(put("pic gone", `left:${X(n)}px;top:${imgY(n)}px;width:${u.imgW}px;height:${u.imgH}px`, "Image taken down."));
+    const pic = (cls, html) => { const d = put(`pic unseen${cls}`, `left:${X(n)}px;top:${imgY(n)}px;width:${u.imgW}px;height:${u.imgH}px`, html); pics.set(n.id, d); track.append(d); };
+    if (n.url) pic("", `<img alt="" src="${esc(asset(n.url))}">`);
+    else if (gone(n, "image")) pic(" gone", "Image taken down.");
     else track.append(put("hush", `left:${X(n) + u.lineX - 8}px;top:${imgY(n) + u.imgH / 2 - 9}px`));
     if (n.prompt) {
       const box = put("words", `left:${X(n)}px;top:${wordsY(n)}px;width:${u.imgW}px;height:${u.wordsH}px`, `<p>${esc(n.prompt)}</p>`);
@@ -105,12 +107,13 @@ function build(chain) {
     // a part taken down keeps its stop, held briefly: the chain went on from it
     if (n.prompt) stops.push({ kind: "words", x: cx(n), y: wordsY(n) + u.wordsH / 2, hold: wordsHoldMs(n.prompt), node: n });
     else if (gone(n, "text")) stops.push({ kind: "words gone", x: cx(n), y: wordsY(n) + u.wordsH / 2, hold: T.gone, node: n });
-    if (n.url) stops.push({ kind: "image", x: cx(n), y: imgY(n) + u.imgH / 2, hold: T.hold, node: n, url: asset(n.url) });
-    else if (gone(n, "image")) stops.push({ kind: "image gone", x: cx(n), y: imgY(n) + u.imgH / 2, hold: T.gone, node: n });
+    if (n.url) stops.push({ kind: "image", x: cx(n), y: imgY(n) + u.imgH / 2, hold: T.hold, node: n, url: asset(n.url), pic: pics.get(n.id) });
+    else if (gone(n, "image")) stops.push({ kind: "image gone", x: cx(n), y: imgY(n) + u.imgH / 2, hold: T.gone, node: n, pic: pics.get(n.id) });
     prev = n;
   }
   return stops;
 }
+function go(s) { s.pic?.classList.remove("unseen"); look(s.x, s.y); }
 function look(x, y) { track.style.transform = `translate(${Math.round(innerWidth / 2 - x)}px, ${Math.round(innerHeight / 2 - y)}px)`; }
 async function ready(url) { const p = new Image(); p.src = url; try { await p.decode(); } catch { /* shown when it comes */ } }
 
@@ -126,7 +129,7 @@ async function play(chain) {
   const stops = build(chain);
   if (!stops.length) return;
   await Promise.all(stops.filter((s) => s.url).slice(0, 2).map((s) => ready(s.url)));
-  look(stops[0].x, stops[0].y);
+  go(stops[0]);
   document.getElementById("s-title").textContent = chain.title || "";
   document.getElementById("s-when").textContent = when(chain);
   void track.offsetWidth;
@@ -136,7 +139,7 @@ async function play(chain) {
   track.classList.remove("cut");
   for (let i = 0; i < stops.length; i++) {
     const s = stops[i];
-    if (i) { if (s.url) await ready(s.url); look(s.x, s.y); log(`to ${s.kind}`, { depth: s.node.depth }); await sleep(T.move); }
+    if (i) { if (s.url) await ready(s.url); go(s); log(`to ${s.kind}`, { depth: s.node.depth }); await sleep(T.move); }
     const next = stops.slice(i + 1).find((x) => x.url);
     if (next) ready(next.url);   // decode the next image while this one is held
     await sleep(s.hold);
