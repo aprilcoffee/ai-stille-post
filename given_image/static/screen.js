@@ -163,19 +163,22 @@ async function closedChains() {
     }
     return list
       .sort((a, b) => (b.closed_at || b.updated_at || 0) - (a.closed_at || a.updated_at || 0));   // newest closed first
-  } catch { return null; }   // server unreachable: try again shortly
+  } catch { return null; }   // server unreachable
 }
 
 (async function loop() {
+  const played = new Set();   // in this round
+  let list = [];
   for (;;) {
-    const list = await closedChains();
-    if (!list || !list.length) { log("nothing closed yet; waiting"); await sleep(10_000); continue; }
-    for (const c of list) {
-      await play(c);
-      track.classList.add("away");
-      document.getElementById("s-title").textContent = ""; document.getElementById("s-when").textContent = "";
-      log("dark", { ms: T.dark });
-      await sleep(T.dark);
-    }
+    list = await closedChains() || list;   // looked up again after every chain; unreachable: go on with the last list
+    if (!list.length) { log("nothing closed yet; waiting"); await sleep(10_000); continue; }
+    let c = list.find((x) => !played.has(x.id));   // newest first: one that has just closed is next
+    if (!c) { played.clear(); c = list[0]; }
+    played.add(c.id);
+    await play(c);
+    track.classList.add("away");
+    document.getElementById("s-title").textContent = ""; document.getElementById("s-when").textContent = "";
+    log("dark", { ms: T.dark });
+    await sleep(T.dark);
   }
 })();
