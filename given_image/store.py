@@ -297,6 +297,23 @@ class Store:
             by_chain.setdefault(r["chain"], []).append(r)
         return [self._chain_from(r, by_chain.get(r["id"], [])) for r in rows]
 
+    def last_change(self) -> float:
+        """When a chain last started, grew, closed, reopened or was edited."""
+        return self.db.execute("SELECT MAX(updated_at) FROM chains").fetchone()[0] or 0
+
+    def closed_steps_of(self, pid: str) -> list[dict]:
+        """[{chain, step}]: the closed chains this participant wrote in, the last closed first, with
+        their latest step there that is still visible."""
+        out = []
+        for r in self.db.execute("SELECT DISTINCT n.chain FROM nodes n JOIN chains c ON c.id = n.chain "
+                                 "WHERE n.author = ? AND c.status = 'closed'", (pid,)).fetchall():
+            chain = self.load_chain(r["chain"])
+            mine = [n for n in self.visible_nodes(chain).values() if n.get("author") == pid]
+            if mine:
+                step = max(mine, key=lambda n: n["created_at"])
+                out.append((chain.get("closed_at") or 0, {"chain": chain["id"], "step": step["id"]}))
+        return [x for _, x in sorted(out, key=lambda o: o[0], reverse=True)]
+
     def chain_versions(self) -> dict[str, float]:
         """{chain id: updated_at}: cheap, for caches that rebuild only what changed."""
         return {r["id"]: r["updated_at"] for r in self.db.execute("SELECT id, updated_at FROM chains")}
@@ -351,8 +368,11 @@ class Store:
         return None
 
     def _close_if_due(self, db, chain: dict) -> bool:
-        """Close the chain (inside the caller's transaction) if it is due. A closed chain is public."""
+        """Close the chain (inside the caller's transaction) if it is due. A closed chain is public.
+        It waits for whoever holds an image from it, so nobody loses what they are writing."""
         why = self._due(chain)
+        if why and chain["id"] in {x["chain"] for x in self.assignments().values()}:
+            return False
         if why:
             chain.update(status="closed", closed_at=now(), closed_by=why, updated_at=now())
             self._write_chain(db, chain)
@@ -455,8 +475,8 @@ class Store:
                 return None
             candidates = []
             for chain in self.all_chains("open"):
-                if self._close_if_due(db, chain):
-                    continue
+                if self._close_if_due(db, chain) or self._due(chain):
+                    continue   # due but still held: it closes soon, nobody new is given an image from it
                 for leaf in self.leaves(chain):
                     if leaf.get("author") == pid or leaf["id"] in skipped or leaf.get("redact_image"):
                         continue   # a redacted image cannot be given: nobody may see it
@@ -519,15 +539,18 @@ class Store:
         return self._paused(len(self.assignments()))
 
     def touch(self, pid: str) -> dict | None:
-        """Extend the lease while the participant is working."""
+        """Extend the lease while the participant's page is open. Not once the chain is due: it waits
+        for them, but not for a page somebody left open."""
         with self.tx() as db:
             r = db.execute("SELECT * FROM assignments WHERE participant = ? AND expires > ?",
                            (pid, now())).fetchone()
             if not r:
                 return None
             x = self._assignment(r)
-            x["expires"] = now() + self.lease_seconds
-            self._put_assignment(db, pid, x)
+            chain = self.load_chain(x["chain"])
+            if not (chain and self._due(chain)):
+                x["expires"] = now() + self.lease_seconds
+                self._put_assignment(db, pid, x)
             return x
 
     def take_draft(self, pid: str) -> tuple[dict | None, str]:

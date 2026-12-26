@@ -40,6 +40,12 @@ no groups: anyone can join at any time.
   reader never sees, and the server answers 404 to anyone else asking for the
   seed image. Set it with `python server.py add-seed --private photo.jpg`, the
   checkbox when uploading in `/admin`, or "Keep seed private" on an existing chain.
+- **The return.** When a chain someone wrote in has closed, `/` tells them once, before it gives
+  them a new image, and links to their step. Only in the same browser. What they were told is kept
+  in their own cookie, not on the server.
+- **A shared device.** Open `/?shared=1` on a device many visitors use: after each passing on it is a
+  new participant, with their own consent and no return. Opening that address again does the same
+  for someone who walked away.
 - **Generations.** Each participant can generate up to 8 drafts per given image
   (`MAX_DRAFTS`), which caps API cost, then passes one on.
 - **Machine reading (SigLIP 2).** Every generation is scored by a multimodal
@@ -98,7 +104,7 @@ restarted. `/admin` shows the same, and how many steps have no place on the map 
 | `RATE_EXEMPT_IPS` | — | Comma-separated addresses the hourly limit does not apply to, e.g. the venue's network, where every visitor shares one address. The daily cap still applies. |
 | `TRUSTED_PROXIES` | `0` | How many proxies (Caddy, nginx) stand in front of the app; `1` behind one. Needed for the limit above, else every request comes from the proxy's address. Never set it higher than true: the address could then be faked. |
 | `MAX_DEPTH` | `12` | A chain grows this many steps: an end this deep is not given out, and the chain closes when every end has reached it. `0`: no limit. (Not decided yet.) |
-| `MAX_CHAIN_DAYS` | `30` | A chain closes this many days after it started (checked every minute), wherever its ends are, so a stalled end does not hold it open. `0`: no limit. (Not decided yet.) |
+| `MAX_CHAIN_DAYS` | `30` | A chain closes this many days after it started (checked every minute), wherever its ends are, so a stalled end does not hold it open. It waits only for people who hold an image from it: they can still pass on, nobody new joins. `0`: no limit. (Not decided yet.) |
 | `BRANCH_ON_CONFLICT` | `1` | `0` = never split chains. |
 | `GENERATOR` | `stability` | `comfy` to generate on Comfy Cloud with SD3.5 open weights (chosen for the six months), `fake` for placeholder images. |
 | `FAKE_POOL` | — | With `GENERATOR=fake`: a folder of PNGs to return instead of placeholders (for demos). |
@@ -283,6 +289,8 @@ Commands run on `APP-HOST` in the app folder, with the same `.env` the app uses.
 **Month 6: the end**
 
 1. `python server.py close-all`: every open chain closes; nobody is holding an image any more.
+   Leave some days before the next step: only while `/` is still there are people told that the
+   chain they wrote in has closed.
 2. Set `PHASE=archive` in `.env` and restart: taking part ends, the archive stays readable,
    hiding a step and curation still work.
 3. `python server.py embed`: every step gets its place on the map (slow on a CPU; it can run

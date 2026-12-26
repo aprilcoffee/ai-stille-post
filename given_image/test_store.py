@@ -213,6 +213,32 @@ def test_a_chain_closes_on_time_without_visitors(tmp_path):
     assert s.load_chain(new["id"])["status"] == "open"
 
 
+def test_a_due_chain_waits_for_whoever_holds_its_image(tmp_path):
+    s = Store(tmp_path, max_chain_days=1)
+
+    def held_and_due(pid):
+        cid = s.create_chain("t", png())["id"]
+        assert s.given_for(pid)["chain"] == cid
+        c = s.load_chain(cid)
+        c["created_at"] -= 2 * 86400
+        s.save_chain(c)
+        return cid
+    # passed on: the step is kept, then it closes at once
+    cid = held_and_due("p1")
+    assert s.close_due() == 0 and s.given_for("p2") is None   # nobody new joins it
+    assert s.given_for("p1")["chain"] == cid
+    pass_on(s, "p1")
+    c = s.load_chain(cid)
+    assert c["status"] == "closed" and len(c["nodes"]) == 2
+    # let go: it closes when the time to write has run out, which an open page no longer extends
+    cid = held_and_due("p1")
+    until = s.assignments()["p1"]["expires"]
+    assert s.close_due() == 0 and s.touch("p1")["expires"] == until
+    with s.tx() as db:
+        db.execute("UPDATE assignments SET expires = 0")
+    assert s.close_due() == 1 and s.load_chain(cid)["closed_by"] == "days"
+
+
 def test_a_taken_down_image_is_not_given(tmp_path):
     s = Store(tmp_path)
     chain = s.create_chain("t", png())
