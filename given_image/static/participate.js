@@ -334,10 +334,10 @@ async function recover(e, stay) {
   if (next && (!next.given || next.given.url !== givenUrl)) {
     store.del(WORDS_KEY());
     render(next);
-    setStatus("This image is no longer yours to describe: it has gone to someone else or its chain was closed." +
-      (next.given ? " Here is another one." : ""), true);
-    // nothing else to give: the empty page says what became of their words
-    if (app.hidden && e.status === 409) $("none-wait").querySelector("h1").textContent = e.message;
+    // 409: the server knows what became of their words
+    const why = e.status === 409 ? e.message : "The image you were describing is no longer with you.";
+    if (app.hidden) $("none-wait").querySelector("h1").textContent = why;   // nothing else to give
+    else setStatus(`${why} Here is another one.`, true);
     return;
   }
   if (next) data = next;
