@@ -211,15 +211,21 @@
     if (page.reading) readChain(page.reading.id, page.reading.focus);
     place();
   }
-  const fieldKey = $("field-key").innerHTML;
+  // once no chain is open (the finished archive, the static copy) the texts no longer speak of open ones
+  const fieldKey = $("field-key").innerHTML, fieldLabel = $("field").ariaLabel;
+  const anyOpen = () => page.chains.some((c) => c.shape);
   function drawKey() {
+    const open = anyOpen();
+    $("field").ariaLabel = open ? fieldLabel : "Every chain, as a line going down, with its images.";
+    $("key").querySelector(".only")?.toggleAttribute("hidden", !open);
     $("field-key").classList.toggle("lens", !!page.lens);
     $("field-key").innerHTML = page.lens
       ? `<b>${esc(page.lens.title || "A reading")}</b><span class="when">, ${esc(new Date(page.lens.fixed_at * 1000).toLocaleDateString("en-GB", { day: "numeric", month: "long", year: "numeric" }))}</span>` +
         (page.lens.intro ? `<span class="intro">${esc(page.lens.intro)}</span>` +
           (page.lens.intro.length > 240 ? `<button type="button" class="more" aria-expanded="false">Read the introduction</button>` : "") : "") +
         `<span class="how">Red: the branches kept in this reading. Grey: the rest of their chains. Its end shows the whole archive there.</span>`
-      : fieldKey;
+      : open ? fieldKey
+      : `Each red line is a chain, going down one step at a time. Every image after the first was made only from the words someone wrote about the one above it.<br><span class="how">Click a chain to read it.</span>`;
   }
   $("field-key").addEventListener("click", (e) => {   // a long introduction opens in place
     const b = e.target.closest(".more"); if (!b) return;
@@ -257,8 +263,10 @@
         if (was.shape && !c.shape) news.revealed.add(c.id);
         else for (const n of c.nodes) if (!had.has(n.id)) news.grown.add(n.id);
       }
+      const open = anyOpen();
       page.chains = [...page.chains.filter((c) => next.has(c.id)).map((c) => next.get(c.id)), ...chains.filter((c) => !old.has(c.id))];
       chutes.draw(news);
+      if (anyOpen() !== open) drawKey();
       // shortcut: a map that is open now takes in the closed chain only after a reload, redraw it here if it is ever left running
       if (news.revealed.size && mode === "field" && !page.reading) map.reset();
       if (news.revealed.size) say(news.revealed.size === 1 ? "A chain has closed. It can be read now." : "Chains have closed. They can be read now.");
@@ -275,7 +283,7 @@
       setInterval(live, 15_000);
     }
     try { data = await api("/api/archive"); }
-    catch { $("field-key").textContent = "The chains could not be loaded."; return; }
+    catch { changed = null; $("field-key").textContent = "The chains could not be loaded."; return; }   // live tries again
     page.chains = data.chains.slice().sort((a, b) => !!b.shape - !!a.shape || a.created_at - b.created_at);   // open chains first; open ends say being_described themselves
     if (!page.chains.length) { $("field-key").textContent = "No chain has started yet."; return; }
     try { readings = (await api("/api/readings")).readings || []; } catch { readings = []; }
